@@ -171,7 +171,11 @@ quint32 DaSector::VisualSeed() const
 	// Again we incorporate the galaxy's visualSeed, otherwise randFunc would only produce 12 different galaxies.
 	double noiseXY = AuNoise::IntegerNoise(randFunc, round(gloc.x), round(gloc.y));	// Range is -1 to 1
 	double noiseZG = AuNoise::IntegerNoise(randFunc, round(gloc.z), visualSeed);		// Range is -1 to 1
+#if defined(Q_OS_MACOS)
+	visualSeed += (quint32)(qint64)(noiseXY * 0xffffffff) + (quint32)(qint64)(noiseZG * 0xffffffff);
+#else
 	visualSeed += (quint32)(noiseXY * 0xffffffff) + (quint32)(noiseZG * 0xffffffff);
+#endif
 	if(visualSeed)
 		return visualSeed;
 
