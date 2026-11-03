@@ -10,6 +10,10 @@
 AuBuildGridControls::AuBuildGridControls(const QString& gridToolTip, QWidget* parent) : QWidget(parent)
 {
 	m_Grid = new QCheckBox(tr("Grid"), this);
+	#if defined(Q_OS_MACOS)
+	// Reserve the full checkbox rect; native Mac layout margins crowd the dropdown.
+	m_Grid->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+	#endif
 	m_Grid->setToolTip(gridToolTip);
 	m_Size = new QComboBox(this);
 	m_Size->setFixedWidth(50);
