@@ -328,6 +328,11 @@ public:
 	void RenderPreTerrain(const AuMatrix4x4& projection, AuAtomRenderInfo& ari,
 		AuModelMatrixHash& matrices, const DaPerson* sceneAtom);
 	bool GraphicsReady() const;
+	struct NpcOcclusionFrame;
+	QSharedPointer<const NpcOcclusionFrame> PrepareLegacyNpcOcclusion(const DaWorldLL& world,
+		const AuPoint& eyeWorld, const AuMatrix4x4& worldClip, bool frustumCulling) const;
+	static bool LegacyNpcOccluded(const NpcOcclusionFrame& frame, const AuBox& worldBounds,
+		const AuPoint& worldPoint, const AuPoint& eyeWorld, bool checkWallOcclusion);
 	unsigned int SunShadowFamilies() const override;
 	unsigned int SunShadowVariants(int family) const override;
 	void RenderSunShadowDepth(AuAtomRenderInfo& ari, AuModelMatrixHash& matrices, const DaPerson* sceneAtom,

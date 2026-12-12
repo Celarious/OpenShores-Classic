@@ -181,6 +181,18 @@ public:
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // NOTE: OpenGL context must be current when calling all NnnGL() functions.
 
+// Spatial index-range chunk for frustum and horizon culling inside a single indexed VAO.
+struct AuGLVAOChunk
+{
+	GLuint								firstIndex;
+	GLsizei								indexCount;
+	AuPoint								boundsMin;
+	AuPoint								boundsMax;
+	AuPoint								sphereDir;				// Unit centroid direction from origin for sphere horizon culling.
+	float								cosRadius;				// Lower bound on dot(sphereDir, unitVert) across chunk vertices.
+	float								sinRadius;				// sqrt(1 - cosRadius^2).
+};
+
 class AUGL_DLL AuGLVAO
 {
 private:
@@ -406,6 +418,29 @@ public:
 		m_Indices = indices.count();
 	}
 
+	inline void AllocateIndexBuffer(GLuint indexCount)
+	{
+		if(!m_VAO || !indexCount)
+			return;
+		m_GLf->glBindVertexArray(m_VAO);
+		if(!m_IndexBuffer)
+			m_GLf->glGenBuffers(1, &m_IndexBuffer);
+		m_GLf->glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_IndexBuffer);
+		m_GLf->glBufferData(GL_ELEMENT_ARRAY_BUFFER, indexCount * sizeof(GLuint), 0, GL_STATIC_DRAW);
+		m_GLf->glBindVertexArray(0);
+		m_Indices = indexCount;
+	}
+
+	inline void UploadIndexSubData(GLuint indexOffset, GLuint count, const GLuint* data)
+	{
+		if(!m_VAO || !m_IndexBuffer || !count || !data)
+			return;
+		m_GLf->glBindVertexArray(m_VAO);
+		m_GLf->glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_IndexBuffer);
+		m_GLf->glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, indexOffset * sizeof(GLuint), count * sizeof(GLuint), data);
+		m_GLf->glBindVertexArray(0);
+	}
+
 	// Selects no vertex array as the current OpenGL vertex array.
 	inline void DeselectGL() const
 	{
@@ -430,6 +465,39 @@ public:
 		for(GLuint buffer=0; buffer<m_BufferCount; buffer++)
 			m_GLf->glDisableVertexAttribArray(buffer);
 	}
+
+	inline void DrawGLRange(GLsizei count, const GLvoid* offset) const
+	{
+		if(!count || !m_Indices)
+			return;
+		for(GLuint buffer=0; buffer<m_BufferCount; buffer++)
+			m_GLf->glEnableVertexAttribArray(buffer);
+
+		m_GLf->glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT, offset);
+		AuRenderCounters::s_DrawCalls++;
+		AuRenderCounters::s_Vertices += static_cast<GLuint>(count);
+
+		for(GLuint buffer=0; buffer<m_BufferCount; buffer++)
+			m_GLf->glDisableVertexAttribArray(buffer);
+	}
+
+	inline void DrawGLMulti(const GLsizei* counts, const GLvoid* const* offsets, GLsizei drawCount, GLuint totalIndices) const
+	{
+		if(!drawCount || !m_Indices)
+			return;
+		for(GLuint buffer=0; buffer<m_BufferCount; buffer++)
+			m_GLf->glEnableVertexAttribArray(buffer);
+
+		m_GLf->glMultiDrawElements(GL_TRIANGLES, counts, GL_UNSIGNED_INT, offsets, drawCount);
+		AuRenderCounters::s_DrawCalls++;
+		AuRenderCounters::s_Vertices += totalIndices;
+
+		for(GLuint buffer=0; buffer<m_BufferCount; buffer++)
+			m_GLf->glDisableVertexAttribArray(buffer);
+	}
+
+	void DrawGLChunks(const QVector<AuGLVAOChunk>& chunks, const AuViewFrustum* frustum,
+			const AuPoint* eyeLocal = 0, double horizonRadius = 0, double maxChunkRadius = 0) const;
 
 	inline void DrawGLInstanced(GLsizei count) const
 	{

@@ -38,6 +38,7 @@
 #include "deprocesscomponent.h"
 #include "aulegacyshipequipment.h"
 #include "aulegacysccollision.h"
+#include "aulegacyscnpcocclusion.h"
 #include "aulegacyshipdetails.h"
 #include "aunoise.h"
 #include "autriangle.h"
@@ -82,7 +83,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <limits>
+#include <unordered_map>
 
 namespace
 {
@@ -949,13 +953,31 @@ struct DaLegacyCity::Runtime
 	struct RenderData
 	{
 		QVector<PreparedDraw> draws;
-		AuModelTexFogVertexData distantVertices;
-		QVector4D distantColor;
+		QVector<AuLegacyShip::Rendering::Vertex> distantVertices;
+		QColor distantColor;
 	};
-	struct DistantDraw
+	struct DistantChunk
 	{
-		AuGLVAO vao;
-		QVector4D color;
+		quint32 development = 0;
+		GLuint firstIndex = 0;
+		GLsizei indexCount = 0;
+		AuPoint boundsMin, boundsMax;
+	};
+	struct BuildingNpcOcclusion
+	{
+		struct Room
+		{
+			int deck = 0;
+			bool sealedBasement = false;
+			QRectF bounds;
+			QPolygonF boundary;
+		};
+		QVector<Room> rooms;
+		QSet<int> openBayDecks;
+		QVector<AuLegacyBd::Geometry::OpaqueWallQuad> walls;
+		QVector<QPair<AuPoint, AuPoint> > depthMaskBounds;
+		AuPoint localMin, localMax;
+		bool hasSealedBasements = false;
 	};
 	struct Building
 	{
@@ -967,6 +989,7 @@ struct DaLegacyCity::Runtime
 		AuLegacyBd::Paths::Graph paths;
 		QVector<LegacyBuildingStation> stations;
 		QSharedPointer<const RenderData> render;
+		QSharedPointer<const BuildingNpcOcclusion> npcOcclusion;
 		double viewRadius = 0;
 	};
 	struct Job
@@ -1080,8 +1103,17 @@ struct DaLegacyCity::Runtime
 	QVector<AuLegacyCity::Development> geometryState;
 	QVector<Building> buildings;
 	QHash<quint32, int> buildingIndex;
-	QVector<DrawBatch> drawBatches;
-	QHash<quint32, DistantDraw> distantDraws;
+	QVector<DrawBatch> interiorBatches;
+	QVector<DrawBatch> exteriorBatches;
+	std::atomic<bool> hasTurrets{false};
+	QVector<AuMatrix4x4> buildingPlacements;
+	quint64 placementRevision = 0;
+	const DaWorldLL* placementWorld = nullptr;
+	AuGLVAO cityDistantVAO;
+	QVector<DistantChunk> distantChunks;
+	quint64 distantRevision = 0;
+	AuMatrix4x4 distantTransform;
+	bool distantTransformValid = false;
 	QHash<quint32, QSharedPointer<const RenderData>> drawnModels;
 	QHash<quint32, Upload> uploads;
 	QVector<FlagDraw> flagDraws;
@@ -1491,9 +1523,10 @@ struct DaLegacyCity::Runtime
 	static void PackRenderVertices(AuModelTexFogVertexData& packed, const QVector<AuLegacyShip::Rendering::Vertex>& vertices,
 		int first, int end, const QVector2D& inset, float shininess)
 	{
-		packed.normal.reserve((end - first) * 3);
-		packed.position.reserve((end - first) * 3);
-		packed.texCoordShine.reserve((end - first) * 3);
+		const int addFloats = (end - first) * 3;
+		packed.normal.reserve(packed.normal.size() + addFloats);
+		packed.position.reserve(packed.position.size() + addFloats);
+		packed.texCoordShine.reserve(packed.texCoordShine.size() + addFloats);
 		for(int i = first; i + 2 < end; i += 3)
 			// CPU collision uses CCW. The original renderer submits CW.
 			for(int corner : {0, 2, 1})
@@ -1510,58 +1543,198 @@ struct DaLegacyCity::Runtime
 			}
 	}
 
+	static QSharedPointer<const BuildingNpcOcclusion> PrepareNpcOcclusion(const Building& building)
+	{
+		const auto& dev = building.state;
+		if(!dev.constructed || dev.demolished || dev.IsDestroyed()
+			|| dev.industryId == 1 || dev.industryId == 2 || dev.industryId == 10 || dev.industryId == 129)
+			return QSharedPointer<const BuildingNpcOcclusion>();
+
+		QSharedPointer<BuildingNpcOcclusion> data(new BuildingNpcOcclusion);
+		bool hasBounds = false;
+		const auto expandBounds = [&](const AuPoint& p)
+		{
+			if(!hasBounds) { data->localMin = data->localMax = p; hasBounds = true; }
+			else
+			{
+				data->localMin.x = qMin(data->localMin.x, p.x);
+				data->localMin.y = qMin(data->localMin.y, p.y);
+				data->localMin.z = qMin(data->localMin.z, p.z);
+				data->localMax.x = qMax(data->localMax.x, p.x);
+				data->localMax.y = qMax(data->localMax.y, p.y);
+				data->localMax.z = qMax(data->localMax.z, p.z);
+			}
+		};
+
+		for(const auto& floor : building.mesh.floors)
+		{
+			if(floor.roof || !floor.ceiling || floor.boundary.size() < 3) continue;
+			BuildingNpcOcclusion::Room room;
+			room.deck = floor.deck;
+			room.sealedBasement = floor.sealedBasement;
+			room.bounds = floor.boundary.boundingRect();
+			room.boundary = floor.boundary;
+			if(room.sealedBasement) data->hasSealedBasements = true;
+			const double z0 = floor.deck * AuLegacyBd::DeckHeight;
+			const double z1 = z0 + AuLegacyBd::DeckHeight;
+			expandBounds(AuPoint(room.bounds.left(), room.bounds.top(), z0));
+			expandBounds(AuPoint(room.bounds.right(), room.bounds.bottom(), z1));
+			data->rooms.append(room);
+		}
+		for(const auto& opening : building.mesh.wallOpenings)
+			if(opening.detailType == 9) data->openBayDecks.insert(opening.deck);
+
+		data->walls = AuLegacyBd::Geometry::BuildOpaqueExteriorWalls(building.mesh);
+		for(const auto& wall : data->walls)
+		{
+			const double z0 = wall.startDeck * AuLegacyBd::DeckHeight;
+			const double z1 = (wall.endDeck + 1) * AuLegacyBd::DeckHeight;
+			expandBounds(AuPoint(wall.a.x(), wall.a.y(), z0));
+			expandBounds(AuPoint(wall.b.x(), wall.b.y(), z1));
+		}
+
+		if(data->hasSealedBasements)
+		{
+			for(const auto& batch : building.mesh.batches)
+			{
+				if(!batch.depthOnly || batch.vertices.isEmpty()) continue;
+				AuPoint bmin(batch.vertices.first().position.x(), batch.vertices.first().position.y(),
+					batch.vertices.first().position.z());
+				AuPoint bmax = bmin;
+				for(const auto& v : batch.vertices)
+				{
+					bmin.x = qMin(bmin.x, double(v.position.x()));
+					bmin.y = qMin(bmin.y, double(v.position.y()));
+					bmin.z = qMin(bmin.z, double(v.position.z()));
+					bmax.x = qMax(bmax.x, double(v.position.x()));
+					bmax.y = qMax(bmax.y, double(v.position.y()));
+					bmax.z = qMax(bmax.z, double(v.position.z()));
+				}
+				data->depthMaskBounds.append(qMakePair(bmin, bmax));
+			}
+		}
+		if(!hasBounds || (data->rooms.isEmpty() && data->walls.isEmpty()))
+			return QSharedPointer<const BuildingNpcOcclusion>();
+		return data;
+	}
+
 	static QSharedPointer<const RenderData> PrepareRender(const Building& building,
 		QHash<quint16, QImage>& atlases, QHash<QString, QImage>& textures)
 	{
 		QSharedPointer<RenderData> result(new RenderData);
 		const quint16 material = building.state.materialId;
 		const quint16 atlasMaterial = building.state.industryId == 2 && material == 23 ? 76 : material;
-		for(const auto& batch : building.mesh.batches)
+		// Merge batches within the same building that share identical render state.
+		struct MergeGroup
 		{
-			if(batch.collisionOnly || batch.empireFlag) continue;
-			PreparedDraw prepared;
-			prepared.draw.development = building.state.id;
-			prepared.draw.turretId = batch.turretId;
-			prepared.draw.twoSided = batch.twoSided; prepared.draw.interior = batch.interior;
-			prepared.draw.exteriorGlass = batch.exteriorGlass;
-			prepared.draw.depthOnly = batch.depthOnly;
-			prepared.draw.castsShadow = batch.castsShadow;
-			prepared.draw.windowEffect = batch.textureSlot == 39 ? 3
+			PreparedDraw templateDraw;
+			QVector2D inset;
+			QVector<int> batchIndices;
+			int totalVertices = 0;
+		};
+		QHash<QString, int> groupMap;
+		QVector<MergeGroup> groups;
+		for(int bi = 0; bi < building.mesh.batches.size(); ++bi)
+		{
+			const auto& batch = building.mesh.batches.at(bi);
+			if(batch.collisionOnly || batch.empireFlag || batch.vertices.size() < 3) continue;
+			const quint8 windowEffect = batch.textureSlot == 39 ? 3
 				: batch.exteriorGlass ? BuildingWindowEffect(building.state.industryId) : 0;
-			prepared.draw.sealedBasement = batch.sealedBasement;
-			prepared.draw.exteriorLens = batch.textureSlot == 37 ? 1 : batch.textureSlot == 38 ? 2 : 0;
-			prepared.draw.tint = batch.tint; prepared.draw.selfIllumination = batch.selfIllumination;
-			prepared.buildingAtlas = batch.textureFile.isEmpty() && batch.textureSlot >= 0;
-			prepared.textureKey = QStringLiteral("legacy-city/%1/%2/%3").arg(material).arg(batch.textureSlot).arg(batch.textureFile);
-			if(!textures.contains(prepared.textureKey))
+			const quint8 exteriorLens = batch.textureSlot == 37 ? 1 : batch.textureSlot == 38 ? 2 : 0;
+			const QString textureKey = QStringLiteral("legacy-city/%1/%2/%3").arg(material).arg(batch.textureSlot).arg(batch.textureFile);
+			const QString mergeKey = QStringLiteral("%1|%2|%3|%4|%5|%6|%7|%8|%9|%10|%11,%12,%13,%14|%15")
+				.arg(textureKey).arg(batch.turretId).arg(batch.twoSided).arg(batch.interior)
+				.arg(batch.exteriorGlass).arg(batch.depthOnly).arg(batch.castsShadow)
+				.arg(windowEffect).arg(batch.sealedBasement).arg(exteriorLens)
+				.arg(batch.tint.x()).arg(batch.tint.y()).arg(batch.tint.z()).arg(batch.tint.w())
+				.arg(batch.selfIllumination);
+			int groupIndex = groupMap.value(mergeKey, -1);
+			if(groupIndex < 0)
 			{
-				QImage texture;
-				if(!batch.textureFile.isEmpty()) texture.load(batch.textureFile);
-				else if(batch.textureSlot < 0)
-				{ texture = QImage(1, 1, QImage::Format_ARGB32); texture.fill(Qt::white); }
-				else
+				groupIndex = groups.size();
+				groupMap.insert(mergeKey, groupIndex);
+				MergeGroup group;
+				auto& prepared = group.templateDraw;
+				prepared.draw.development = building.state.id;
+				prepared.draw.turretId = batch.turretId;
+				prepared.draw.twoSided = batch.twoSided;
+				prepared.draw.interior = batch.interior;
+				prepared.draw.exteriorGlass = batch.exteriorGlass;
+				prepared.draw.depthOnly = batch.depthOnly;
+				prepared.draw.castsShadow = batch.castsShadow;
+				prepared.draw.windowEffect = windowEffect;
+				prepared.draw.sealedBasement = batch.sealedBasement;
+				prepared.draw.exteriorLens = exteriorLens;
+				prepared.draw.tint = batch.tint;
+				prepared.draw.selfIllumination = batch.selfIllumination;
+				prepared.buildingAtlas = batch.textureFile.isEmpty() && batch.textureSlot >= 0;
+				prepared.textureKey = textureKey;
+				if(!textures.contains(textureKey))
 				{
-					if(!atlases.contains(atlasMaterial)) atlases.insert(atlasMaterial, QImage(AuLegacyBd::Geometry::MaterialAtlas(atlasMaterial)));
-					texture = AuLegacyBd::Geometry::MaterialTile(atlases.value(atlasMaterial), batch.textureSlot);
+					QImage texture;
+					if(!batch.textureFile.isEmpty()) texture.load(batch.textureFile);
+					else if(batch.textureSlot < 0)
+					{ texture = QImage(1, 1, QImage::Format_ARGB32); texture.fill(Qt::white); }
+					else
+					{
+						if(!atlases.contains(atlasMaterial)) atlases.insert(atlasMaterial, QImage(AuLegacyBd::Geometry::MaterialAtlas(atlasMaterial)));
+						texture = AuLegacyBd::Geometry::MaterialTile(atlases.value(atlasMaterial), batch.textureSlot);
+					}
+					textures.insert(textureKey, texture);
 				}
-				textures.insert(prepared.textureKey, texture);
+				prepared.texture = textures.value(textureKey);
+				group.inset = prepared.buildingAtlas ? AuLegacyBd::Geometry::TextureInset(batch.textureSlot) : QVector2D();
+				groups.append(std::move(group));
 			}
-			prepared.texture = textures.value(prepared.textureKey);
-			const QVector2D inset = prepared.buildingAtlas ? AuLegacyBd::Geometry::TextureInset(batch.textureSlot) : QVector2D();
-			// Bound each GL upload, including exceptionally large authored rooms.
-			const int chunkVertices = 12288;
-			for(int first = 0; first + 2 < batch.vertices.size(); first += chunkVertices)
-			{
-				PreparedDraw chunk = prepared;
-				const int end = qMin(first + chunkVertices, batch.vertices.size());
-				PackRenderVertices(chunk.vertices, batch.vertices, first, end, inset, batch.shininess);
-				result->draws.append(std::move(chunk));
-			}
+			groups[groupIndex].batchIndices.append(bi);
+			groups[groupIndex].totalVertices += (batch.vertices.size() / 3) * 3;
 		}
-		const auto distant = AuLegacyBd::Geometry::BuildDistantExterior(building.mesh);
-		if(!distant.isEmpty())
+		// Bound each GL upload, including exceptionally large authored rooms.
+		const int chunkVertices = 12288;
+		for(const auto& group : groups)
 		{
-			PackRenderVertices(result->distantVertices, distant, 0, distant.size(), QVector2D(), 0);
+			PreparedDraw chunk = group.templateDraw;
+			int chunkVertCount = 0;
+			int remaining = group.totalVertices;
+			const int initialReserve = qMin(remaining, chunkVertices);
+			chunk.vertices.normal.reserve(initialReserve * 3);
+			chunk.vertices.position.reserve(initialReserve * 3);
+			chunk.vertices.texCoordShine.reserve(initialReserve * 3);
+			for(int bi : group.batchIndices)
+			{
+				const auto& batch = building.mesh.batches.at(bi);
+				int first = 0;
+				while(first + 2 < batch.vertices.size())
+				{
+					const int space = chunkVertices - chunkVertCount;
+					const int end = qMin(first + space, batch.vertices.size());
+					const int count = ((end - first) / 3) * 3;
+					if(count <= 0) break;
+					PackRenderVertices(chunk.vertices, batch.vertices, first, first + count, group.inset, batch.shininess);
+					chunkVertCount += count;
+					remaining -= count;
+					first += count;
+					if(chunkVertCount >= chunkVertices)
+					{
+						result->draws.append(std::move(chunk));
+						chunk = group.templateDraw;
+						chunkVertCount = 0;
+						if(remaining > 0)
+						{
+							const int nextReserve = qMin(remaining, chunkVertices);
+							chunk.vertices.normal.reserve(nextReserve * 3);
+							chunk.vertices.position.reserve(nextReserve * 3);
+							chunk.vertices.texCoordShine.reserve(nextReserve * 3);
+						}
+					}
+				}
+			}
+			if(chunkVertCount > 0)
+				result->draws.append(std::move(chunk));
+		}
+		result->distantVertices = AuLegacyBd::Geometry::BuildDistantExterior(building.mesh);
+		if(!result->distantVertices.isEmpty())
+		{
 			QColor color(155, 145, 133);
 			const auto tile = AuLegacyBd::Geometry::TextureTile(13);
 			const auto atlas = atlases.constFind(atlasMaterial);
@@ -1575,7 +1748,7 @@ struct DaLegacyCity::Runtime
 				}
 				color = QColor(red / 16, green / 16, blue / 16);
 			}
-			result->distantColor = QVector4D(color.redF(), color.greenF(), color.blueF(), 1);
+			result->distantColor = color;
 		}
 		return result;
 	}
@@ -1687,7 +1860,11 @@ struct DaLegacyCity::Runtime
 				&& (!prepareRender || (*found)->render || !hasEnclosures))
 			{
 				Building building = **found; building.state = dev;
-				if(prepareRender && !building.render) building.render = PrepareRender(building, atlases, textures);
+				if(prepareRender && !building.render)
+				{
+					building.render = PrepareRender(building, atlases, textures);
+					building.npcOcclusion = PrepareNpcOcclusion(building);
+				}
 				buildings.append(std::move(building)); continue;
 			}
 			const auto design = dev.Blueprint();
@@ -1824,23 +2001,81 @@ struct DaLegacyCity::Runtime
 				sightMesh.batches.append(imported);
 			}
 			building.sight.reset(new AuLegacyScGeometry::CollisionWorld(sightMesh));
-			if(prepareRender) building.render = PrepareRender(building, atlases, textures);
+			if(prepareRender)
+			{
+				building.render = PrepareRender(building, atlases, textures);
+				building.npcOcclusion = PrepareNpcOcclusion(building);
+			}
 			buildings.append(std::move(building));
 		}
+	}
+
+	void EnsurePlacements(const DaWorldLL& world)
+	{
+		if(placementWorld == &world && placementRevision == revision
+			&& buildingPlacements.size() == buildings.size())
+			return;
+		buildingPlacements.resize(buildings.size());
+		for(int i = 0; i < buildings.size(); ++i)
+		{
+			const auto& dev = buildings[i].state;
+			AuMatrix4x4 placement;
+			world.BuildingConstructionTransform(world.LocOfLL(dev.location, dev.altitudeMSL),
+				dev.facingRadians, nullptr, AuPoint(), placement);
+			buildingPlacements[i] = placement;
+		}
+		placementWorld = &world;
+		placementRevision = revision;
+	}
+
+	void FinalizeDrawBatches()
+	{
+		// Terrain masks follow visible interiors, as in the original VAO.
+		// Group by sealedBasement and texture to minimize uniform and bind churn.
+		std::stable_sort(interiorBatches.begin(), interiorBatches.end(),
+			[](const DrawBatch& a, const DrawBatch& b)
+			{
+				if(a.depthOnly != b.depthOnly) return a.depthOnly < b.depthOnly;
+				if(a.sealedBasement != b.sealedBasement) return a.sealedBasement < b.sealedBasement;
+				if(a.texture != b.texture) return a.texture < b.texture;
+				if(a.twoSided != b.twoSided) return a.twoSided < b.twoSided;
+				return a.development < b.development;
+			});
+		std::stable_sort(exteriorBatches.begin(), exteriorBatches.end(),
+			[](const DrawBatch& a, const DrawBatch& b)
+			{
+				if(a.texture != b.texture) return a.texture < b.texture;
+				if(a.twoSided != b.twoSided) return a.twoSided < b.twoSided;
+				if(a.windowEffect != b.windowEffect) return a.windowEffect < b.windowEffect;
+				return a.development < b.development;
+			});
+		bool anyTurret = false;
+		for(const auto& batch : exteriorBatches) if(batch.turretId) { anyTurret = true; break; }
+		if(!anyTurret)
+			for(const auto& batch : interiorBatches) if(batch.turretId) { anyTurret = true; break; }
+		hasTurrets.store(anyTurret, std::memory_order_release);
 	}
 
 	void DeleteDraw(AuAtomRenderInfo& ari, const AuId& id)
 	{
 		if(ari.re) for(const auto& console : consoles) console->DeleteDeviceObjects(*ari.re);
 		consoles.clear();
-		for(auto& batch : drawBatches) if(batch.vao.VAO()) batch.vao.DeleteGL();
-		for(auto& distant : distantDraws) if(distant.vao.VAO()) distant.vao.DeleteGL();
-		distantDraws.clear();
+		for(auto& batch : interiorBatches) if(batch.vao.VAO()) batch.vao.DeleteGL();
+		for(auto& batch : exteriorBatches) if(batch.vao.VAO()) batch.vao.DeleteGL();
+		if(cityDistantVAO.VAO()) cityDistantVAO.DeleteGL();
+		distantChunks.clear();
+		distantRevision = 0;
+		distantTransformValid = false;
+		buildingPlacements.clear();
+		placementRevision = 0;
+		placementWorld = nullptr;
 		for(auto& upload : uploads) for(auto& batch : upload.draws) if(batch.vao.VAO()) batch.vao.DeleteGL();
 		for(auto& flag : flagDraws) if(flag.vao.VAO()) flag.vao.DeleteGL();
 		flagDraws.clear();
 		if(navBeaconVAO.VAO()) navBeaconVAO.DeleteGL();
-		drawBatches.clear(); drawnModels.clear(); uploads.clear(); drawRevision = 0;
+		interiorBatches.clear(); exteriorBatches.clear();
+		hasTurrets.store(false, std::memory_order_release);
+		drawnModels.clear(); uploads.clear(); drawRevision = 0;
 		if(ari.re) ari.re->DeleteTextures(id.GetID());
 	}
 
@@ -1858,21 +2093,31 @@ struct DaLegacyCity::Runtime
 				it = uploads.erase(it);
 			}
 			else ++it;
-		for(int i = drawBatches.size() - 1; i >= 0; --i)
-			if(!wanted.contains(drawBatches[i].development))
-			{
-				if(drawBatches[i].vao.VAO()) drawBatches[i].vao.DeleteGL();
-				drawBatches.removeAt(i);
-			}
+		bool batchesChanged = false;
+		const auto pruneMissing = [&](QVector<DrawBatch>& list)
+		{
+			for(int i = list.size() - 1; i >= 0; --i)
+				if(!wanted.contains(list[i].development))
+				{
+					if(list[i].vao.VAO()) list[i].vao.DeleteGL();
+					list.removeAt(i);
+					batchesChanged = true;
+				}
+		};
+		pruneMissing(interiorBatches);
+		pruneMissing(exteriorBatches);
 		for(auto it = drawnModels.begin(); it != drawnModels.end(); )
 			if(!wanted.contains(it.key())) it = drawnModels.erase(it); else ++it;
-		for(auto it = distantDraws.begin(); it != distantDraws.end(); )
-			if(!wanted.contains(it.key()))
-			{
-				it->vao.DeleteGL();
-				it = distantDraws.erase(it);
-			}
-			else ++it;
+
+		const auto removeDevelopment = [](QVector<DrawBatch>& list, quint32 devId)
+		{
+			for(int i = list.size() - 1; i >= 0; --i)
+				if(list[i].development == devId)
+				{
+					if(list[i].vao.VAO()) list[i].vao.DeleteGL();
+					list.removeAt(i);
+				}
+		};
 
 		QElapsedTimer& budget = ari.mm.LegacyUploadBudget();
 		for(const auto& building : buildings)
@@ -1880,12 +2125,12 @@ struct DaLegacyCity::Runtime
 			const auto source = building.render;
 			if(!source || drawnModels.value(building.state.id) == source) continue;
 			if(!budget.isValid()) budget.start();
-			if(budget.nsecsElapsed() >= 4000000) return;
+			if(budget.nsecsElapsed() >= 4000000) { if(batchesChanged) FinalizeDrawBatches(); return; }
 			auto& upload = uploads[building.state.id];
 			upload.source = source;
 			while(upload.next < source->draws.size())
 			{
-				if(budget.nsecsElapsed() >= 4000000) return;
+				if(budget.nsecsElapsed() >= 4000000) { if(batchesChanged) FinalizeDrawBatches(); return; }
 				const auto& prepared = source->draws[upload.next];
 				DrawBatch draw = prepared.draw;
 				draw.texture = ari.re->UseTexture(id.GetID(), prepared.textureKey);
@@ -1896,40 +2141,156 @@ struct DaLegacyCity::Runtime
 						prepared.texture, prepared.buildingAtlas ? GL_NEAREST : GL_LINEAR,
 						prepared.buildingAtlas ? GL_NEAREST : GL_LINEAR_MIPMAP_LINEAR, true);
 					if(prepared.buildingAtlas) ari.re->SetTextureAnisotropy(draw.texture);
-					if(budget.nsecsElapsed() >= 4000000) return;
+					if(budget.nsecsElapsed() >= 4000000) { if(batchesChanged) FinalizeDrawBatches(); return; }
 				}
 				draw.vao.CreateForModelTexFog(*ari.re, prepared.vertices, GL_STATIC_DRAW);
 				upload.draws.append(draw); ++upload.next;
 			}
-			const quint32 development = building.state.id;
-			if(!source->distantVertices.position.isEmpty() && budget.nsecsElapsed() >= 4000000) return;
-			const auto previousDistant = distantDraws.find(development);
-			if(previousDistant != distantDraws.end())
-			{
-				previousDistant->vao.DeleteGL();
-				distantDraws.erase(previousDistant);
-			}
-			DistantDraw distant;
-			distant.vao.CreateForModelTexFog(*ari.re, source->distantVertices, GL_STATIC_DRAW);
-			if(distant.vao.VAO())
-			{
-				distant.color = source->distantColor;
-				distantDraws.insert(development, distant);
-			}
-			for(int i = drawBatches.size() - 1; i >= 0; --i)
-				if(drawBatches[i].development == building.state.id)
-				{
-					if(drawBatches[i].vao.VAO()) drawBatches[i].vao.DeleteGL();
-					drawBatches.removeAt(i);
-				}
-			drawBatches += upload.draws;
+			removeDevelopment(interiorBatches, building.state.id);
+			removeDevelopment(exteriorBatches, building.state.id);
+			for(const auto& draw : upload.draws)
+				(draw.interior ? interiorBatches : exteriorBatches).append(draw);
 			drawnModels.insert(building.state.id, source);
 			uploads.remove(building.state.id);
-			// Terrain masks follow visible interiors, as in the original VAO.
-			std::stable_sort(drawBatches.begin(), drawBatches.end(),
-				[](const DrawBatch& a, const DrawBatch& b) { return a.depthOnly < b.depthOnly; });
+			batchesChanged = true;
 		}
+		if(batchesChanged) FinalizeDrawBatches();
 		drawRevision = revision;
+	}
+
+	void UpdateDistantVAO(AuOpenGLFunctions& GLf, const DaWorldLL& world, const AuMatrix4x4& cityTransform)
+	{
+		if(distantTransformValid && distantRevision == revision
+			&& std::memcmp(distantTransform.GLMatrix(), cityTransform.GLMatrix(), 16 * sizeof(double)) == 0)
+			return;
+		if(cityDistantVAO.VAO()) cityDistantVAO.DeleteGL();
+		distantChunks.clear();
+		distantRevision = revision;
+		distantTransform = cityTransform;
+		distantTransformValid = true;
+
+		struct DistantVertKey
+		{
+			GLfloat v[10];
+			bool operator==(const DistantVertKey& o) const { return std::memcmp(v, o.v, sizeof v) == 0; }
+		};
+		struct DistantVertHash
+		{
+			size_t operator()(const DistantVertKey& k) const { return qHashBits(k.v, sizeof k.v); }
+		};
+
+		EnsurePlacements(world);
+		const AuMatrix4x4 cityInverse = cityTransform.Inverse();
+		QVector<GLfloat> interleaved;
+		QVector<GLuint> indices;
+		std::unordered_map<DistantVertKey, GLuint, DistantVertHash> seen;
+		bool hasCityBounds = false;
+		AuPoint cityMin, cityMax;
+
+		for(int bi = 0; bi < buildings.size(); ++bi)
+		{
+			const auto& building = buildings[bi];
+			const auto source = building.render;
+			if(!source || source->distantVertices.size() < 3) continue;
+			const AuMatrix4x4 localPlacement = cityInverse * buildingPlacements[bi];
+
+			const QColor color = source->distantColor.isValid() ? source->distantColor : QColor(155, 145, 133);
+			const quint32 rgb = (quint32(color.red() & 0xff) << 16)
+				| (quint32(color.green() & 0xff) << 8)
+				| quint32(color.blue() & 0xff);
+			const GLfloat packedColor = GLfloat(rgb + 1u);
+			const GLfloat wallFlag = BuildingWindowEffect(building.state.industryId) == 1 ? 1.0f : 2.0f;
+
+			const GLuint firstIndex = GLuint(indices.size());
+			bool hasBounds = false;
+			AuPoint bmin, bmax;
+			seen.clear();
+			const auto& verts = source->distantVertices;
+			seen.reserve(size_t(verts.size()));
+
+			for(int i = 0; i + 2 < verts.size(); i += 3)
+			{
+				// CPU geometry uses CCW. The legacy renderer submits CW.
+				for(int corner : {0, 2, 1})
+				{
+					const auto& v = verts.at(i + corner);
+					const AuPoint cp = localPlacement.Project(v.position.x(), v.position.y(), v.position.z());
+					AuPoint cn = localPlacement.ProjectVector(v.normal.x(), v.normal.y(), v.normal.z());
+					cn.Unit();
+
+					const bool isWall = std::abs(v.normal.z()) < 0.25f;
+					GLfloat u = 0.0f, vCoord = 0.0f;
+					if(isWall)
+					{
+						const float tx = -v.normal.y(), ty = v.normal.x();
+						u = (v.position.x() * tx + v.position.y() * ty) / 8.0f;
+						vCoord = v.position.z() / 8.0f;
+					}
+					const GLfloat wFlag = isWall ? wallFlag : 0.0f;
+
+					const auto zeroClean = [](GLfloat f) -> GLfloat { return f == 0.0f ? 0.0f : f; };
+					const DistantVertKey key = {{
+						zeroClean(GLfloat(cn.x)), zeroClean(GLfloat(cn.y)), zeroClean(GLfloat(cn.z)),
+						zeroClean(GLfloat(cp.x)), zeroClean(GLfloat(cp.y)), zeroClean(GLfloat(cp.z)),
+						zeroClean(u), zeroClean(vCoord), packedColor, wFlag
+					}};
+					auto it = seen.find(key);
+					GLuint idx = 0;
+					if(it != seen.end())
+						idx = it->second;
+					else
+					{
+						idx = GLuint(interleaved.size() / 10);
+						seen.emplace(key, idx);
+						for(int k = 0; k < 10; ++k) interleaved.append(key.v[k]);
+					}
+					indices.append(idx);
+					if(!hasBounds) { bmin = bmax = cp; hasBounds = true; }
+					else
+					{
+						bmin.x = qMin(bmin.x, cp.x); bmin.y = qMin(bmin.y, cp.y); bmin.z = qMin(bmin.z, cp.z);
+						bmax.x = qMax(bmax.x, cp.x); bmax.y = qMax(bmax.y, cp.y); bmax.z = qMax(bmax.z, cp.z);
+					}
+				}
+			}
+			const GLsizei indexCount = GLsizei(GLuint(indices.size()) - firstIndex);
+			if(indexCount > 0 && hasBounds)
+			{
+				DistantChunk chunk;
+				chunk.development = building.state.id;
+				chunk.firstIndex = firstIndex;
+				chunk.indexCount = indexCount;
+				chunk.boundsMin = bmin;
+				chunk.boundsMax = bmax;
+				distantChunks.append(chunk);
+				if(!hasCityBounds) { cityMin = bmin; cityMax = bmax; hasCityBounds = true; }
+				else
+				{
+					cityMin.x = qMin(cityMin.x, bmin.x); cityMin.y = qMin(cityMin.y, bmin.y); cityMin.z = qMin(cityMin.z, bmin.z);
+					cityMax.x = qMax(cityMax.x, bmax.x); cityMax.y = qMax(cityMax.y, bmax.y); cityMax.z = qMax(cityMax.z, bmax.z);
+				}
+			}
+		}
+
+		if(indices.isEmpty() || interleaved.isEmpty()) return;
+		const quint64 vertexCount = quint64(interleaved.size()) / 10;
+		const quint64 bytes = quint64(interleaved.size()) * sizeof(GLfloat);
+		if(vertexCount > quint64(std::numeric_limits<GLuint>::max())
+			|| bytes > quint64(std::numeric_limits<GLsizeiptr>::max()))
+			return;
+
+		cityDistantVAO.CreateGL(GLf, GLuint(vertexCount), 3);
+		if(hasCityBounds) cityDistantVAO.SetBounds(cityMin, cityMax);
+		cityDistantVAO.SelectGL();
+		const GLsizei stride = GLsizei(10 * sizeof(GLfloat));
+		GLf.glBindBuffer(GL_ARRAY_BUFFER, cityDistantVAO.Buffer(0));
+		GLf.glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(bytes), interleaved.constData(), GL_STATIC_DRAW);
+		GLf.glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, 0);
+		GLf.glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<const void*>(3 * sizeof(GLfloat)));
+		GLf.glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<const void*>(6 * sizeof(GLfloat)));
+		GLf.glBindBuffer(GL_ARRAY_BUFFER, 0);
+		cityDistantVAO.DeselectGL();
+		cityDistantVAO.SetIndices(indices);
 	}
 };
 
@@ -5903,13 +6264,12 @@ void DaLegacyCity::GetRenderLightsRecursive(const DaPerson& person, const AuMatr
 	powered = powered || world->AtomType() == ATOM_WorldRingSection;
 	const AuMatrix4x4 worldModel = model * Transform().Inverse();
 	const double maximumDistance = 1000 * FeetPerMeter();
-	QMutexLocker lock(&m_Runtime->lock); m_Runtime->Ensure(*this);
-	for(const auto& building : m_Runtime->buildings)
+	QMutexLocker lock(&m_Runtime->lock); m_Runtime->Ensure(*this); m_Runtime->EnsurePlacements(*world);
+	for(int bi = 0; bi < m_Runtime->buildings.size(); ++bi)
 	{
+		const auto& building = m_Runtime->buildings[bi];
 		if(building.mesh.exteriorLights.isEmpty()) continue;
-		AuMatrix4x4 placement;
-		world->BuildingConstructionTransform(world->LocOfLL(building.state.location, building.state.altitudeMSL),
-			building.state.facingRadians, nullptr, AuPoint(), placement);
+		const AuMatrix4x4& placement = m_Runtime->buildingPlacements[bi];
 		if(!ExteriorLightsOn(*world, building.state, placement)) continue;
 		const AuMatrix4x4 lightModel = worldModel * placement;
 		for(const auto& light : building.mesh.exteriorLights)
@@ -6016,8 +6376,14 @@ void DaLegacyCity::RenderBuildingFires(const AuMatrix4x4& projection, AuAtomRend
 	const auto model = matrices.constFind(Id());
 	if(!g_Au.IsLegacyGeneration() || !ari.re || !world || model == matrices.cend()) return;
 	const AuMatrix4x4 worldModel = model->Matrix() * Transform().Inverse();
-	const auto state = Snapshot();
-	for(const auto& building : state.developments)
+	QVector<AuLegacyCity::Development> burning;
+	{
+		QReadLocker stateLock(&m_CityLock);
+		for(const auto& dev : m_City.developments)
+			if(!dev.demolished && (dev.onFire || dev.IsSmoldering())) burning.append(dev);
+	}
+	if(burning.isEmpty()) return;
+	for(const auto& building : burning)
 	{
 		if(building.demolished || (!building.onFire && !building.IsSmoldering())) continue;
 		AuMatrix4x4 placement;
@@ -6055,6 +6421,191 @@ bool DaLegacyCity::GraphicsReady() const
 		&& m_Runtime->drawRevision == m_Runtime->revision && m_Runtime->uploads.isEmpty();
 }
 
+struct DaLegacyCity::NpcOcclusionFrame
+{
+	struct Building
+	{
+		AuMatrix4x4 worldInverse;
+		AuPoint worldMin, worldMax;
+		bool insideVisible = true;
+		bool sealedBasementVisible = true;
+		QSharedPointer<const Runtime::BuildingNpcOcclusion> data;
+		QVector<AuLegacyScNpcOcclusion::Face> worldWalls;
+	};
+	AuPoint cityMin, cityMax;
+	QVector<Building> buildings;
+};
+
+QSharedPointer<const DaLegacyCity::NpcOcclusionFrame> DaLegacyCity::PrepareLegacyNpcOcclusion(const DaWorldLL& world,
+	const AuPoint& eyeWorld, const AuMatrix4x4& worldClip, bool frustumCulling) const
+{
+	QMutexLocker lock(&m_Runtime->lock);
+	if(m_Runtime->buildings.isEmpty()) return QSharedPointer<const NpcOcclusionFrame>();
+
+	QSharedPointer<NpcOcclusionFrame> frame(new NpcOcclusionFrame);
+	const auto* catalogue = AuLegacyCityCatalogue::BuiltIn();
+	bool hasCityBounds = false;
+	const double maxRangeSq = 3000.0 * 3000.0;
+
+	m_Runtime->EnsurePlacements(world);
+	for(int bi = 0; bi < m_Runtime->buildings.size(); ++bi)
+	{
+		const auto& building = m_Runtime->buildings[bi];
+		const auto& occ = building.npcOcclusion;
+		if(!occ) continue;
+		const AuMatrix4x4& placement = m_Runtime->buildingPlacements[bi];
+		const double dist2 = placement.Translation().Distance2(eyeWorld);
+		if(dist2 > maxRangeSq) continue;
+
+		const double radius = catalogue ? qMax(0.0, TerrainLevelRadius(building.state.industryId,
+			*catalogue, building.state.constructionProcessId)) : 0;
+		const double interiorRange = radius + 50 * FeetPerMeter();
+		const bool insideVisible = dist2 < interiorRange * interiorRange;
+		const AuMatrix4x4 worldInverse = placement.Inverse();
+
+		bool sealedBasementVisible = !insideVisible ? false : true;
+		if(insideVisible && occ->hasSealedBasements)
+		{
+			const AuPoint localEye = worldInverse.Project(eyeWorld);
+			if(localEye.z >= 1.0 && frustumCulling)
+			{
+				sealedBasementVisible = false;
+				AuViewFrustum maskFrustum;
+				maskFrustum.Set(worldClip * placement, false);
+				for(const auto& maskBox : occ->depthMaskBounds)
+					if(maskFrustum.IntersectsBox(maskBox.first, maskBox.second))
+					{
+						sealedBasementVisible = true;
+						break;
+					}
+			}
+		}
+		// Near buildings with transparent windows and visible basements never occlude NPCs.
+		if(insideVisible && sealedBasementVisible) continue;
+
+		NpcOcclusionFrame::Building entry;
+		entry.worldInverse = worldInverse;
+		entry.insideVisible = insideVisible;
+		entry.sealedBasementVisible = sealedBasementVisible;
+		entry.data = occ;
+
+		// Transform local AABB corners into world-space AABB for fast rejection.
+		const double xs[2] = {occ->localMin.x, occ->localMax.x};
+		const double ys[2] = {occ->localMin.y, occ->localMax.y};
+		const double zs[2] = {occ->localMin.z, occ->localMax.z};
+		bool firstCorner = true;
+		for(int ix = 0; ix < 2; ++ix)
+			for(int iy = 0; iy < 2; ++iy)
+				for(int iz = 0; iz < 2; ++iz)
+				{
+					const AuPoint wp = placement.Project(xs[ix], ys[iy], zs[iz]);
+					if(firstCorner) { entry.worldMin = entry.worldMax = wp; firstCorner = false; }
+					else
+					{
+						entry.worldMin.x = qMin(entry.worldMin.x, wp.x);
+						entry.worldMin.y = qMin(entry.worldMin.y, wp.y);
+						entry.worldMin.z = qMin(entry.worldMin.z, wp.z);
+						entry.worldMax.x = qMax(entry.worldMax.x, wp.x);
+						entry.worldMax.y = qMax(entry.worldMax.y, wp.y);
+						entry.worldMax.z = qMax(entry.worldMax.z, wp.z);
+					}
+				}
+
+		// Only buildings outside interiorRange (opaque windows) act as wall occluders.
+		if(!insideVisible && !occ->walls.isEmpty())
+		{
+			entry.worldWalls.reserve(occ->walls.size());
+			for(const auto& wall : occ->walls)
+			{
+				const double base = wall.startDeck * AuLegacyBd::DeckHeight;
+				const double top = (wall.endDeck + 1) * AuLegacyBd::DeckHeight;
+				AuPoint normal = placement.ProjectVector(wall.b.y() - wall.a.y(), wall.a.x() - wall.b.x(), 0);
+				if(normal.Length2() < 1e-12) continue;
+				normal.Unit();
+				const AuPoint p0 = placement.Project(wall.a.x(), wall.a.y(), base);
+				// Pre-filter back-facing walls once per frame.
+				if((eyeWorld - p0).Dot(normal) <= 0.05) continue;
+				AuLegacyScNpcOcclusion::Face face;
+				// Clockwise order viewed from front (outward normal), matching AuLegacyScNpcOcclusion::Covers.
+				face.points[0] = p0;
+				face.points[1] = placement.Project(wall.a.x(), wall.a.y(), top);
+				face.points[2] = placement.Project(wall.b.x(), wall.b.y(), top);
+				face.points[3] = placement.Project(wall.b.x(), wall.b.y(), base);
+				face.normal = normal;
+				face.count = 4;
+				entry.worldWalls.append(face);
+			}
+		}
+
+		if(!hasCityBounds)
+		{
+			frame->cityMin = entry.worldMin;
+			frame->cityMax = entry.worldMax;
+			hasCityBounds = true;
+		}
+		else
+		{
+			frame->cityMin.x = qMin(frame->cityMin.x, entry.worldMin.x);
+			frame->cityMin.y = qMin(frame->cityMin.y, entry.worldMin.y);
+			frame->cityMin.z = qMin(frame->cityMin.z, entry.worldMin.z);
+			frame->cityMax.x = qMax(frame->cityMax.x, entry.worldMax.x);
+			frame->cityMax.y = qMax(frame->cityMax.y, entry.worldMax.y);
+			frame->cityMax.z = qMax(frame->cityMax.z, entry.worldMax.z);
+		}
+		frame->buildings.append(std::move(entry));
+	}
+	if(frame->buildings.isEmpty()) return QSharedPointer<const NpcOcclusionFrame>();
+	return frame;
+}
+
+bool DaLegacyCity::LegacyNpcOccluded(const NpcOcclusionFrame& frame, const AuBox& worldBounds,
+	const AuPoint& worldPoint, const AuPoint& eyeWorld, bool checkWallOcclusion)
+{
+	if(frame.buildings.isEmpty()) return false;
+	const bool inCityBox = worldPoint.x >= frame.cityMin.x - 1.0 && worldPoint.x <= frame.cityMax.x + 1.0
+		&& worldPoint.y >= frame.cityMin.y - 1.0 && worldPoint.y <= frame.cityMax.y + 1.0
+		&& worldPoint.z >= frame.cityMin.z - 1.0 && worldPoint.z <= frame.cityMax.z + 1.0;
+
+	if(inCityBox)
+	{
+		for(const auto& b : frame.buildings)
+		{
+			if(b.data->rooms.isEmpty()) continue;
+			if(worldPoint.x < b.worldMin.x - 1.0 || worldPoint.x > b.worldMax.x + 1.0
+				|| worldPoint.y < b.worldMin.y - 1.0 || worldPoint.y > b.worldMax.y + 1.0
+				|| worldPoint.z < b.worldMin.z - 1.0 || worldPoint.z > b.worldMax.z + 1.0)
+				continue;
+			const AuPoint local = b.worldInverse.Project(worldPoint);
+			if(local.x < b.data->localMin.x || local.x > b.data->localMax.x
+				|| local.y < b.data->localMin.y || local.y > b.data->localMax.y
+				|| local.z < b.data->localMin.z || local.z > b.data->localMax.z)
+				continue;
+			const int deck = int(std::floor(local.z / AuLegacyBd::DeckHeight));
+			const QPointF plan(local.x, local.y);
+			for(const auto& room : b.data->rooms)
+			{
+				if(room.deck != deck) continue;
+				if(!room.bounds.contains(plan)) continue;
+				if(!room.boundary.containsPoint(plan, Qt::OddEvenFill)) continue;
+				if(room.sealedBasement && !b.sealedBasementVisible) return true;
+				if(!b.insideVisible && !b.data->openBayDecks.contains(deck)) return true;
+			}
+		}
+	}
+
+	if(!checkWallOcclusion) return false;
+	if(!AuLegacyScNpcOcclusion::SegmentBox(eyeWorld, worldPoint, frame.cityMin, frame.cityMax)) return false;
+	for(const auto& b : frame.buildings)
+	{
+		if(b.worldWalls.isEmpty()) continue;
+		if(!AuLegacyScNpcOcclusion::SegmentBox(eyeWorld, worldPoint, b.worldMin, b.worldMax)) continue;
+		for(const auto& face : b.worldWalls)
+			if(AuLegacyScNpcOcclusion::Covers(face, worldBounds, eyeWorld))
+				return true;
+	}
+	return false;
+}
+
 unsigned int DaLegacyCity::SunShadowFamilies() const
 {
 	return 1u << SSF_Structures;
@@ -6075,49 +6626,54 @@ void DaLegacyCity::RenderSunShadowDepth(AuAtomRenderInfo& ari, AuModelMatrixHash
 	const auto cityModel = matrices.constFind(Id());
 	if(!world || cityModel == matrices.cend()) return;
 	const AuMatrix4x4 worldModel = cityModel->Matrix() * Transform().Inverse();
-	DaAtomList stationOccupants;
-	world->ListNormalSubatoms(stationOccupants);
 	QHash<quint64, AuMatrix4x4> turretModels;
-	RenderTurretMatrices(stationOccupants, turretModels);
+	if(m_Runtime->hasTurrets.load(std::memory_order_acquire))
+	{
+		DaAtomList stationOccupants;
+		world->ListNormalSubatoms(stationOccupants);
+		RenderTurretMatrices(stationOccupants, turretModels);
+	}
 
 	QMutexLocker lock(&m_Runtime->lock);
 	// Reuse uploaded geometry. Shadow passes must not start model jobs or
 	// upload meshes while a depth shader is selected.
+	m_Runtime->EnsurePlacements(*world);
 	QHash<quint32, AuMatrix4x4> buildingModels;
-	for(const auto& building : m_Runtime->buildings)
-	{
-		AuMatrix4x4 placement;
-		world->BuildingConstructionTransform(world->LocOfLL(building.state.location, building.state.altitudeMSL),
-			building.state.facingRadians, nullptr, AuPoint(), placement);
-		buildingModels.insert(building.state.id, worldModel * placement);
-	}
+	buildingModels.reserve(m_Runtime->buildings.size());
+	for(int bi = 0; bi < m_Runtime->buildings.size(); ++bi)
+		buildingModels.insert(m_Runtime->buildings[bi].state.id, worldModel * m_Runtime->buildingPlacements[bi]);
 	const auto& shader = ari.re->GLSL().ModelDepthAlphaShader();
-	for(const auto& draw : m_Runtime->drawBatches)
+	const auto renderBatches = [&](const QVector<Runtime::DrawBatch>& batches)
 	{
-		// Entrance masks hide terrain; they are not physical surfaces.
-		// Sealed basements have no sunlight and cannot cast sun shadows.
-		if(draw.depthOnly || !draw.castsShadow || (draw.sealedBasement && pass.m_Cascade < SUN_SHADOW_CASCADES)
-			|| !draw.vao.VAO()) continue;
-		const auto found = buildingModels.constFind(draw.development);
-		if(found == buildingModels.cend()) continue;
-		AuMatrix4x4 model = *found;
-		const auto turret = turretModels.constFind((quint64(draw.development) << 32) | draw.turretId);
-		if(draw.turretId && turret != turretModels.cend()) model = worldModel * *turret;
-		AuPoint minimum, maximum;
-		if(draw.vao.GetBounds(minimum, maximum))
+		for(const auto& draw : batches)
 		{
-			const AuPoint center = model.Project((minimum + maximum) * .5);
-			const double radius = minimum.Distance(maximum) * .5;
-			if(!pass.Asked(center.x, center.y, center.z, radius)
-				|| !pass.Reaches(center.x, center.y, center.z, radius)) continue;
+			// Entrance masks hide terrain; they are not physical surfaces.
+			// Sealed basements have no sunlight and cannot cast sun shadows.
+			if(draw.depthOnly || !draw.castsShadow || (draw.sealedBasement && pass.m_Cascade < SUN_SHADOW_CASCADES)
+				|| !draw.vao.VAO()) continue;
+			const auto found = buildingModels.constFind(draw.development);
+			if(found == buildingModels.cend()) continue;
+			AuMatrix4x4 model = *found;
+			const auto turret = turretModels.constFind((quint64(draw.development) << 32) | draw.turretId);
+			if(draw.turretId && turret != turretModels.cend()) model = worldModel * *turret;
+			AuPoint minimum, maximum;
+			if(draw.vao.GetBounds(minimum, maximum))
+			{
+				const AuPoint center = model.Project((minimum + maximum) * .5);
+				const double radius = minimum.Distance(maximum) * .5;
+				if(!pass.Asked(center.x, center.y, center.z, radius)
+					|| !pass.Reaches(center.x, center.y, center.z, radius)) continue;
+			}
+			shader.SetModelView(model);
+			// Ordinary openings are cut out. Window effects replace transparent
+			// atlas pixels with glass, independent of camera-proximity fading.
+			shader.SetTexture(draw.texture, draw.windowEffect ? 0.f : .91f);
+			draw.vao.SelectGL(); draw.vao.DrawGL(); draw.vao.DeselectGL();
+			pass.Drew();
 		}
-		shader.SetModelView(model);
-		// Ordinary openings are cut out. Window effects replace transparent
-		// atlas pixels with glass, independent of camera-proximity fading.
-		shader.SetTexture(draw.texture, draw.windowEffect ? 0.f : .91f);
-		draw.vao.SelectGL(); draw.vao.DrawGL(); draw.vao.DeselectGL();
-		pass.Drew();
-	}
+	};
+	renderBatches(m_Runtime->exteriorBatches);
+	renderBatches(m_Runtime->interiorBatches);
 }
 
 void DaLegacyCity::RenderTurretMatrices(const DaAtomList& stationOccupants, QHash<quint64, AuMatrix4x4>& turretModels)
@@ -6158,15 +6714,28 @@ void DaLegacyCity::RenderTurretMatrices(const DaAtomList& stationOccupants, QHas
 			if(!m_Runtime->turretAims.contains(animation.key())) animation = m_Runtime->turretAnimations.erase(animation);
 			else ++animation;
 	}
-	const auto developments = Snapshot().developments;
-	for(auto angles = turretAngles.cbegin(); angles != turretAngles.cend(); ++angles)
+	if(!turretAngles.isEmpty())
 	{
-		const quint32 id = quint32(angles.key() >> 16);
-		const auto development = std::find_if(developments.cbegin(), developments.cend(),
-			[id](const AuLegacyCity::Development& value) { return value.id == id; });
-		AuMatrix4x4 gun, muzzle; quint64 key = 0;
-		if(development != developments.cend() && TurretMatrices(*development, quint16(angles.key()),
-			float(angles->x), float(angles->y), gun, muzzle, &key) && !playerTurrets.contains(key)) turretModels.insert(key, gun);
+		QVector<AuLegacyCity::Development> matched;
+		{
+			QReadLocker stateLock(&m_CityLock);
+			for(auto angles = turretAngles.cbegin(); angles != turretAngles.cend(); ++angles)
+			{
+				const quint32 id = quint32(angles.key() >> 16);
+				const auto development = std::find_if(m_City.developments.cbegin(), m_City.developments.cend(),
+					[id](const AuLegacyCity::Development& value) { return value.id == id; });
+				if(development != m_City.developments.cend()) matched.append(*development);
+			}
+		}
+		for(auto angles = turretAngles.cbegin(); angles != turretAngles.cend(); ++angles)
+		{
+			const quint32 id = quint32(angles.key() >> 16);
+			const auto development = std::find_if(matched.cbegin(), matched.cend(),
+				[id](const AuLegacyCity::Development& value) { return value.id == id; });
+			AuMatrix4x4 gun, muzzle; quint64 key = 0;
+			if(development != matched.cend() && TurretMatrices(*development, quint16(angles.key()),
+				float(angles->x), float(angles->y), gun, muzzle, &key) && !playerTurrets.contains(key)) turretModels.insert(key, gun);
+		}
 	}
 }
 
@@ -6177,11 +6746,15 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 	const auto* world = dynamic_cast<const DaWorldLL*>(Parent());
 	const auto model = matrices.constFind(Id());
 	if(!world || model == matrices.cend()) return;
+	const bool needTurrets = m_Runtime->hasTurrets.load(std::memory_order_acquire);
 	DaAtomList stationOccupants;
-	world->ListNormalSubatoms(stationOccupants);
+	if(needTurrets || (beforeTerrain && sceneAtom))
+		world->ListNormalSubatoms(stationOccupants);
 	QHash<quint64, AuMatrix4x4> turretModels;
-	RenderTurretMatrices(stationOccupants, turretModels);
-	UpdateSiteTerrain(ari);
+	if(needTurrets)
+		RenderTurretMatrices(stationOccupants, turretModels);
+	if(!beforeTerrain)
+		UpdateSiteTerrain(ari);
 	if(!ari.IsViewTopDown() && world->AtomType() == ATOM_WorldGlobe)
 	{
 		const AuMatrix4x4 worldModel = model->Matrix() * Transform().Inverse();
@@ -6194,13 +6767,13 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 	quint32 controllingEmpire;
 	{
 		QReadLocker stateLock(&m_CityLock);
-		flags = m_City.flags;
+		if(!beforeTerrain) flags = m_City.flags;
 		powered = m_City.capacitor > 0;
 		controllingEmpire = m_City.controllingEmpire;
 	}
 	powered = powered || world->AtomType() == ATOM_WorldRingSection;
 	// DaCity::EnclosureNeeded 0x28f190, also used by CreateDeviceObjects.
-	const bool enclosureNeeded = AuLegacyCity::EnclosureNeeded(*world, Transform().Translation()) != 0;
+	const bool enclosureNeeded = beforeTerrain ? false : (AuLegacyCity::EnclosureNeeded(*world, Transform().Translation()) != 0);
 	const bool terrainReady = ari.mm.LegacyTerrainReady(world->Id());
 	const bool decorationsReady = ari.mm.LegacyDecorationsReady(world->Id());
 	QMutexLocker lock(&m_Runtime->lock);
@@ -6248,6 +6821,7 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 	}
 	if(m_Runtime->minePostJob) ari.mm.DeferLegacySceneWork();
 	m_Runtime->UploadDraw(ari, Id());
+	m_Runtime->EnsurePlacements(*world);
 	auto& shader = ari.re->GLSL().ModelTexColorShader();
 	shader.Select(projection, *ari.re);
 	float ambientR, ambientG, ambientB, fogDensity, fogR, fogG, fogB;
@@ -6262,9 +6836,10 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 	{
 		const Runtime::Building* building = nullptr;
 		AuMatrix4x4 placement, model;
+		AuPoint ambientUp;
 		AuViewFrustum frustum, maskFrustum;
-		bool inRange = true, insideVisible = false, dark = false, sealedBasementVisible = false;
-		const Runtime::DistantDraw* distant = nullptr;
+		bool inRange = true, insideVisible = false, darkKnown = false, dark = false, sealedBasementVisible = false;
+		bool distantEligible = false;
 	};
 	QHash<quint32, BuildingView> buildingViews;
 	buildingViews.reserve(m_Runtime->buildings.size());
@@ -6272,12 +6847,12 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 	const double viewRange = g_Au.BuildingViewRangeFt();
 	const bool useDistant = !beforeTerrain && g_Au.LegacyBuildingLODTest();
 	bool hasDistant = false;
-	for(const auto& building : m_Runtime->buildings)
+	for(int bi = 0; bi < m_Runtime->buildings.size(); ++bi)
 	{
+		const auto& building = m_Runtime->buildings[bi];
 		auto& view = buildingViews[building.state.id];
 		view.building = &building;
-		world->BuildingConstructionTransform(world->LocOfLL(building.state.location, building.state.altitudeMSL),
-			building.state.facingRadians, nullptr, AuPoint(), view.placement);
+		view.placement = m_Runtime->buildingPlacements[bi];
 		view.model = worldModel * view.placement;
 		const double distanceSquared = view.model.Translation().Length2();
 		const double exteriorRange = viewRange + building.viewRadius;
@@ -6288,13 +6863,8 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 			const double distantRange = exteriorRange + 800 * FeetPerMeter();
 			if(useDistant && distanceSquared <= distantRange * distantRange)
 			{
-				const auto it = m_Runtime->distantDraws.constFind(building.state.id);
-				if(it != m_Runtime->distantDraws.cend() && (!ari.re->FrustumCulling()
-					|| it->vao.IntersectsFrustum(AuViewFrustum(projection * view.model))))
-				{
-					view.distant = &it.value();
-					hasDistant = true;
-				}
+				view.distantEligible = true;
+				hasDistant = true;
 			}
 			continue;
 		}
@@ -6304,7 +6874,8 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 			*catalogue, building.state.constructionProcessId)) : 0;
 		const double interiorRange = radius + 50 * FeetPerMeter();
 		view.insideVisible = distanceSquared < interiorRange * interiorRange;
-		view.dark = ExteriorLightsOn(*world, building.state, view.placement);
+		view.ambientUp = view.model.ProjectVector(0, 0, 1);
+		view.ambientUp.Unit();
 		if(ari.re->FrustumCulling())
 		{
 			const AuMatrix4x4 clip = projection * view.model;
@@ -6317,10 +6888,12 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 	if(beforeTerrain)
 	{
 		// Above grade, terrain occludes sealed basements everywhere except through
-		// visible depth-only entrance masks.
-		for(const auto& draw : m_Runtime->drawBatches)
+		// visible depth-only entrance masks (sorted at the tail of interiorBatches).
+		for(int i = m_Runtime->interiorBatches.size() - 1; i >= 0; --i)
 		{
-			if(!draw.depthOnly || !draw.vao.VAO()) continue;
+			const auto& draw = m_Runtime->interiorBatches[i];
+			if(!draw.depthOnly) break;
+			if(!draw.vao.VAO()) continue;
 			const auto found = buildingViews.find(draw.development);
 			if(found == buildingViews.end() || !found->inRange || !found->insideVisible
 				|| found->sealedBasementVisible) continue;
@@ -6350,18 +6923,43 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 	ari.re->glGetFloatv(GL_POLYGON_OFFSET_FACTOR, &polygonOffsetFactor);
 	ari.re->glGetFloatv(GL_POLYGON_OFFSET_UNITS, &polygonOffsetUnits);
 	bool fogDisabled = false;
-	for(const auto& draw : m_Runtime->drawBatches)
+	bool basementAmbient = false;
+	bool sunsDisabled = sunsBlocked;
+	bool sunsMutated = sunsBlocked;
+	GLuint currentTexture = 0;
+	bool winStateValid = false;
+	int curWinEffect = 0, curWinLighting = 0;
+	bool curWinInside = false;
+	bool modelValid = false;
+	quint64 currentModelKey = 0;
+	bool tintValid = false;
+	QVector4D currentTint;
+	bool glowValid = false;
+	QVector3D currentGlow;
+	bool cullDisabled = false;
+	bool depthOnlyActive = false;
+	const auto isBuildingDark = [&](BuildingView& view) -> bool
 	{
-		if(draw.interior != beforeTerrain) continue;
-		const auto found = buildingViews.constFind(draw.development);
-		if(found == buildingViews.cend() || !found->inRange || !draw.vao.VAO()) continue;
+		if(!view.darkKnown)
+		{
+			view.dark = ExteriorLightsOn(*world, view.building->state, view.placement);
+			view.darkKnown = true;
+		}
+		return view.dark;
+	};
+	const auto& activeBatches = beforeTerrain ? m_Runtime->interiorBatches : m_Runtime->exteriorBatches;
+	for(const auto& draw : activeBatches)
+	{
+		const auto found = buildingViews.find(draw.development);
+		if(found == buildingViews.end() || !found->inRange || !draw.vao.VAO()) continue;
 		// Hide basement openings and their terrain masks together. The outward-facing
 		// glass cap is still exterior and uses its opaque window effect at a distance.
 		if(draw.interior && !found->insideVisible && !draw.exteriorGlass) continue;
 		if(draw.sealedBasement && !found->sealedBasementVisible) continue;
 		AuMatrix4x4 buildingModel = found->model;
-		const auto turret = turretModels.constFind((quint64(draw.development) << 32) | draw.turretId);
-		if(draw.turretId && turret != turretModels.cend()) buildingModel = worldModel * *turret;
+		const auto turret = draw.turretId ? turretModels.constFind((quint64(draw.development) << 32) | draw.turretId) : turretModels.cend();
+		const bool hasTurretTransform = draw.turretId && turret != turretModels.cend();
+		if(hasTurretTransform) buildingModel = worldModel * *turret;
 		// Test each uploaded chunk. Depth-clamped entrance masks must retain
 		// geometry crossing the camera's depth planes, so test their sides only.
 		if(ari.re->FrustumCulling())
@@ -6370,11 +6968,50 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 				: draw.depthOnly ? found->maskFrustum : found->frustum;
 			if(!draw.vao.IntersectsFrustum(frustum)) continue;
 		}
-		shader.SetModelView(buildingModel); shader.SetTexture(draw.texture);
-		shader.SetDirectBuildingWindow(draw.windowEffect, found->insideVisible, found->dark ? (powered ? 1 : 2) : 0);
-		float red = ambientR, green = ambientG, blue = ambientB;
-		if(draw.sealedBasement) BuildingInteriorAmbient(powered, red, green, blue);
-		shader.SetAmbientLight(red, green, blue);
+		const quint64 modelKey = (quint64(draw.development) << 32) | (hasTurretTransform ? draw.turretId : 0u);
+		if(!modelValid || hasTurretTransform || modelKey != currentModelKey)
+		{
+			shader.SetModelView(buildingModel);
+			if(hasTurretTransform)
+			{
+				AuPoint up = buildingModel.ProjectVector(0, 0, 1);
+				up.Unit();
+				shader.SetAmbientLightUp(up.x, up.y, up.z);
+			}
+			else
+				shader.SetAmbientLightUp(found->ambientUp.x, found->ambientUp.y, found->ambientUp.z);
+			modelValid = !hasTurretTransform;
+			currentModelKey = modelKey;
+		}
+		if(draw.texture != currentTexture)
+		{
+			shader.SetTexture(draw.texture);
+			currentTexture = draw.texture;
+			// SetTexture resets m_directBuildingWindow to (0, 0, 0).
+			winStateValid = true;
+			curWinEffect = 0; curWinInside = false; curWinLighting = 0;
+		}
+		const int winLighting = (draw.windowEffect && isBuildingDark(*found)) ? (powered ? 1 : 2) : 0;
+		if(!winStateValid || curWinEffect != int(draw.windowEffect)
+			|| curWinInside != found->insideVisible || curWinLighting != winLighting)
+		{
+			shader.SetDirectBuildingWindow(draw.windowEffect, found->insideVisible, winLighting);
+			winStateValid = true;
+			curWinEffect = draw.windowEffect;
+			curWinInside = found->insideVisible;
+			curWinLighting = winLighting;
+		}
+		if(draw.sealedBasement != basementAmbient)
+		{
+			basementAmbient = draw.sealedBasement;
+			if(basementAmbient)
+			{
+				float red = ambientR, green = ambientG, blue = ambientB;
+				BuildingInteriorAmbient(powered, red, green, blue);
+				shader.SetAmbientLight(red, green, blue);
+			}
+			else shader.SetAmbientLight(ambientR, ambientG, ambientB);
+		}
 		const bool noFog = draw.sealedBasement;
 		if(noFog != fogDisabled)
 		{
@@ -6382,91 +7019,160 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 			if(fogDisabled) shader.SetFog(0, 0, 0, 0);
 			else shader.SetFog(fogDensity, fogR, fogG, fogB);
 		}
-		for(int sun = 0; sun < MAX_SUNS; ++sun)
+		const bool disableSuns = sunsBlocked || draw.sealedBasement;
+		if(disableSuns != sunsDisabled)
 		{
-			const AuGLSun& light = ari.re->Sun(sun);
-			shader.SetSun(sun, light.m_Enabled && !sunsBlocked && !draw.sealedBasement, light.m_Attenuation,
-				light.m_ColorR, light.m_ColorG, light.m_ColorB, light.m_LocX, light.m_LocY, light.m_LocZ, light.m_DiskRadius);
+			sunsDisabled = disableSuns;
+			sunsMutated = true;
+			for(int sun = 0; sun < MAX_SUNS; ++sun)
+			{
+				const AuGLSun& light = ari.re->Sun(sun);
+				shader.SetSun(sun, light.m_Enabled && !disableSuns, light.m_Attenuation,
+					light.m_ColorR, light.m_ColorG, light.m_ColorB, light.m_LocX, light.m_LocY, light.m_LocZ, light.m_DiskRadius);
+			}
 		}
-		AuPoint ambientUp = buildingModel.ProjectVector(0, 0, 1);
-		ambientUp.Unit();
-		shader.SetAmbientLightUp(ambientUp.x, ambientUp.y, ambientUp.z);
-		shader.SetColor(draw.tint.x(), draw.tint.y(), draw.tint.z(), draw.tint.w());
-		if(draw.exteriorLens && found->dark)
+		if(!tintValid || draw.tint != currentTint)
+		{
+			shader.SetColor(draw.tint.x(), draw.tint.y(), draw.tint.z(), draw.tint.w());
+			currentTint = draw.tint;
+			tintValid = true;
+		}
+		QVector3D glowVal(draw.selfIllumination, draw.selfIllumination, draw.selfIllumination);
+		if(draw.exteriorLens && isBuildingDark(*found))
 		{
 			const QColor color = ExteriorLightColor(draw.exteriorLens == 2, powered);
-			shader.SetGlow(color.redF(), color.greenF(), color.blueF());
+			glowVal = QVector3D(float(color.redF()), float(color.greenF()), float(color.blueF()));
 		}
-		else shader.SetGlow(draw.selfIllumination, draw.selfIllumination, draw.selfIllumination);
-		if(draw.twoSided && cullingEnabled) ari.re->glDisable(GL_CULL_FACE);
-		if(draw.depthOnly)
+		if(!glowValid || glowVal != currentGlow)
 		{
-			ari.re->glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-			// Keep the terrain mask when the camera's near plane crosses it
-			// before crossing the terrain immediately beneath the entrance.
-			if(!depthClampEnabled) ari.re->glEnable(GL_DEPTH_CLAMP);
-			ari.re->glEnable(GL_POLYGON_OFFSET_FILL);
-			ari.re->glPolygonOffset(-1, -1);
+			shader.SetGlow(glowVal.x(), glowVal.y(), glowVal.z());
+			currentGlow = glowVal;
+			glowValid = true;
+		}
+		if(cullingEnabled && draw.twoSided != cullDisabled)
+		{
+			cullDisabled = draw.twoSided;
+			if(cullDisabled) ari.re->glDisable(GL_CULL_FACE);
+			else ari.re->glEnable(GL_CULL_FACE);
+		}
+		if(draw.depthOnly != depthOnlyActive)
+		{
+			depthOnlyActive = draw.depthOnly;
+			if(depthOnlyActive)
+			{
+				ari.re->glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+				// Keep the terrain mask when the camera's near plane crosses it
+				// before crossing the terrain immediately beneath the entrance.
+				if(!depthClampEnabled) ari.re->glEnable(GL_DEPTH_CLAMP);
+				ari.re->glEnable(GL_POLYGON_OFFSET_FILL);
+				ari.re->glPolygonOffset(-1, -1);
+			}
+			else
+			{
+				if(!depthClampEnabled) ari.re->glDisable(GL_DEPTH_CLAMP);
+				ari.re->glPolygonOffset(polygonOffsetFactor, polygonOffsetUnits);
+				if(!polygonOffsetEnabled) ari.re->glDisable(GL_POLYGON_OFFSET_FILL);
+				ari.re->glColorMask(colorMask[0], colorMask[1], colorMask[2], colorMask[3]);
+			}
 		}
 		draw.vao.SelectGL(); draw.vao.DrawGL(); draw.vao.DeselectGL();
-		if(draw.depthOnly)
-		{
-			if(!depthClampEnabled) ari.re->glDisable(GL_DEPTH_CLAMP);
-			ari.re->glPolygonOffset(polygonOffsetFactor, polygonOffsetUnits);
-			if(!polygonOffsetEnabled) ari.re->glDisable(GL_POLYGON_OFFSET_FILL);
-			ari.re->glColorMask(colorMask[0], colorMask[1], colorMask[2], colorMask[3]);
-		}
-		if(draw.twoSided && cullingEnabled) ari.re->glEnable(GL_CULL_FACE);
 	}
+	if(depthOnlyActive)
+	{
+		if(!depthClampEnabled) ari.re->glDisable(GL_DEPTH_CLAMP);
+		ari.re->glPolygonOffset(polygonOffsetFactor, polygonOffsetUnits);
+		if(!polygonOffsetEnabled) ari.re->glDisable(GL_POLYGON_OFFSET_FILL);
+		ari.re->glColorMask(colorMask[0], colorMask[1], colorMask[2], colorMask[3]);
+	}
+	if(cullDisabled && cullingEnabled) ari.re->glEnable(GL_CULL_FACE);
 	if(hasDistant)
 	{
-		if(fogDisabled)
+		m_Runtime->UpdateDistantVAO(*ari.re, *world, Transform());
+		if(m_Runtime->cityDistantVAO.VAO() && !m_Runtime->distantChunks.isEmpty())
 		{
-			fogDisabled = false;
-			shader.SetFog(fogDensity, fogR, fogG, fogB);
-		}
-		AuPoint distantSun(0, 0, 0);
-		const AuPoint cityCenter = worldModel.Project(Transform().Translation());
-		const AuPoint up = worldModel.ProjectVector(-world->GravityDir(Transform().Translation()));
-		if(!sunsBlocked)
-			for(int i = 0; i < MAX_SUNS; ++i)
+			const bool frustumCull = ari.re->FrustumCulling();
+			AuViewFrustum cityFrustum;
+			if(frustumCull) cityFrustum.Set(projection * model->Matrix());
+
+			thread_local QVector<GLsizei> counts;
+			thread_local QVector<const GLvoid*> offsets;
+			counts.clear();
+			offsets.clear();
+			GLuint totalIndices = 0;
+
+			for(const auto& chunk : m_Runtime->distantChunks)
 			{
-				const auto& sun = ari.re->Sun(i);
-				if(!sun.m_Enabled) continue;
-				AuPoint direction = AuPoint(sun.m_LocX, sun.m_LocY, sun.m_LocZ) - cityCenter;
-				if(direction.Dot(up) <= 0) continue;
-				direction.Unit();
-				distantSun += direction * .65;
+				if(chunk.indexCount <= 0) continue;
+				const auto found = buildingViews.constFind(chunk.development);
+				if(found == buildingViews.cend() || !found->distantEligible) continue;
+				if(frustumCull && !cityFrustum.IntersectsBox(chunk.boundsMin, chunk.boundsMax)) continue;
+				const uintptr_t byteOffset = static_cast<uintptr_t>(chunk.firstIndex) * sizeof(GLuint);
+				if(!counts.isEmpty())
+				{
+					const uintptr_t prevEnd = reinterpret_cast<uintptr_t>(offsets.last())
+						+ static_cast<uintptr_t>(counts.last()) * sizeof(GLuint);
+					if(prevEnd == byteOffset)
+					{
+						counts.last() += chunk.indexCount;
+						totalIndices += static_cast<GLuint>(chunk.indexCount);
+						continue;
+					}
+				}
+				counts.append(chunk.indexCount);
+				offsets.append(reinterpret_cast<const GLvoid*>(byteOffset));
+				totalIndices += static_cast<GLuint>(chunk.indexCount);
 			}
-		const float ambient = qBound(.04f, (ambientR + ambientG + ambientB) / 3.f, 1.f);
-		const bool dark = IsDark(world->QuerySunlight(Transform().Translation()));
-		const int cityWindowLighting = dark ? (powered ? 1 : 2) : 0;
-		int windowLighting = -1;
-		shader.SetDistantBuildingLight(distantSun, ambient);
-		for(const auto& view : buildingViews)
-		{
-			if(!view.distant) continue;
-			int lighting = cityWindowLighting;
-			if(lighting == 2 && BuildingWindowEffect(view.building->state.industryId) != 1) lighting = 0;
-			if(lighting != windowLighting)
+
+			if(!counts.isEmpty())
 			{
-				shader.SetDistantBuildingWindows(lighting);
-				windowLighting = lighting;
+				if(fogDisabled)
+				{
+					fogDisabled = false;
+					shader.SetFog(fogDensity, fogR, fogG, fogB);
+				}
+				AuPoint distantSun(0, 0, 0);
+				const AuPoint cityCenter = worldModel.Project(Transform().Translation());
+				const AuPoint up = worldModel.ProjectVector(-world->GravityDir(Transform().Translation()));
+				if(!sunsBlocked)
+					for(int i = 0; i < MAX_SUNS; ++i)
+					{
+						const auto& sun = ari.re->Sun(i);
+						if(!sun.m_Enabled) continue;
+						AuPoint direction = AuPoint(sun.m_LocX, sun.m_LocY, sun.m_LocZ) - cityCenter;
+						if(direction.Dot(up) <= 0) continue;
+						direction.Unit();
+						distantSun += direction * .65;
+					}
+				const float ambient = qBound(.04f, (ambientR + ambientG + ambientB) / 3.f, 1.f);
+				const bool dark = IsDark(world->QuerySunlight(Transform().Translation()));
+				const int cityWindowLighting = dark ? (powered ? 1 : 2) : 0;
+				shader.SetDistantBuildingLight(distantSun, ambient);
+				shader.SetDistantBuildingWindows(cityWindowLighting);
+				shader.SetModelView(model->Matrix());
+				shader.SetColor(1, 1, 1, 1);
+				m_Runtime->cityDistantVAO.SelectGL();
+				if(counts.size() == 1)
+					m_Runtime->cityDistantVAO.DrawGLRange(counts.at(0), offsets.at(0));
+				else
+					m_Runtime->cityDistantVAO.DrawGLMulti(counts.constData(), offsets.constData(), counts.size(), totalIndices);
+				m_Runtime->cityDistantVAO.DeselectGL();
+				shader.SetDistantBuildingLight(AuPoint(0, 0, 0), 0);
 			}
-			const auto& distant = *view.distant;
-			shader.SetModelView(view.model);
-			shader.SetColor(distant.color.x(), distant.color.y(), distant.color.z(), 1);
-			distant.vao.SelectGL(); distant.vao.DrawGL(); distant.vao.DeselectGL();
 		}
-		shader.SetDistantBuildingLight(AuPoint(0, 0, 0), 0);
 	}
-	shader.InvalidateSuns();
+	if(sunsMutated) shader.InvalidateSuns();
 	shader.Deselect();
 	if(beforeTerrain)
 	{
 		ari.re->glFrontFace(GLenum(previousFrontFace));
 		if(sceneAtom)
 		{
+			QVector<const DaCreature*> seatedOccupants;
+			for(const DaAtom* atom : stationOccupants)
+			{
+				const DaCreature* creature = dynamic_cast<const DaCreature*>(atom);
+				if(creature && creature->IsLockedPose()) seatedOccupants.append(creature);
+			}
 			QSet<quint64> activeConsoles;
 			for(const auto& view : buildingViews)
 				for(const auto& item : view.building->stations)
@@ -6478,12 +7184,9 @@ void DaLegacyCity::RenderCity(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 					const AuPoint location = view.placement.Project(item.station.OpM().Translation());
 					if(ari.re->FrustumCulling() && !worldFrustum.IntersectsSphere(location, 8)) continue;
 					bool occupied = false;
-					for(const DaAtom* atom : stationOccupants)
-					{
-						const DaCreature* creature = dynamic_cast<const DaCreature*>(atom);
-						if(creature && creature->IsLockedPose() && creature->StationId() == item.id
-							&& creature->Location().Distance2(location) < 4) { occupied = true; break; }
-					}
+					for(const DaCreature* creature : seatedOccupants)
+						if(creature->StationId() == item.id && creature->Location().Distance2(location) < 4)
+						{ occupied = true; break; }
 					if(occupied) continue; // The seated creature draws its own swivel console.
 					QSharedPointer<DpStation> console = m_Runtime->consoles.value(key);
 					if(!console)

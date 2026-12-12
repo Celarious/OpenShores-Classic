@@ -1379,6 +1379,7 @@ public:
 	bool RenderGeometryInFrustum(const AuMatrix4x4& projection, const AuMatrix4x4& model, const AuAtomRenderInfo& ari) const;
 	bool LegacyStandingExtents(AuBox& extents) const;
 	bool LegacyAnimationHidden() const { return m_LegacyAnimationHidden; }
+	bool LegacyDevicesDeferred() const { return m_LegacyDevicesDeferred; }
 	void SetLegacyAnimationHidden(bool hidden);
 
 	// Legacy ship movement preserves anatomy and posture while excluding

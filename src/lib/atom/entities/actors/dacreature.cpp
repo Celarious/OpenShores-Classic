@@ -2762,6 +2762,8 @@ void DaCreature::RenderSunShadowDepth(AuAtomRenderInfo& ari, AuModelMatrixHash& 
 		return;
 	if(AgentInvisible())
 		return;
+	if(!ari.LegacyNpcVisible(*this, true))
+		return;
 	if(!m_Body && (!m_Animalia || m_Animalia->NeedsInit()))
 		return;
 	if(!sp.Reaches(pv.x, pv.y, pv.z, reach))

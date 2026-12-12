@@ -63,6 +63,7 @@ DaWorldGasGiant::DaWorldGasGiant()
 	m_AtmType = ATMTYPE_Standard;
 	m_byCoreRadius = 0;
 	m_FloraVAOsHigh = 0;
+	m_FloraVAOsFar = 0;
 	m_FogOfWar = new AuFogOfWar;
 	m_glTexFarSurface = 0;
 	m_glTexGrass = 0;
@@ -112,18 +113,9 @@ DaWorldGasGiant::~DaWorldGasGiant()
 	if(m_FogOfWar)
 		delete m_FogOfWar;
 
-	if(m_FloraVAOsHigh)
-	{
-		// We must delete the individually allocated vao objects in this array.
-		int maxFlora = PLANT_VAOS * AuFloraDNA::Zones * (1 + ZONE_TREES + ZONE_SHRUBS) * ResourceZones();
-		AuGLVAO** pvao = m_FloraVAOsHigh;
-		for(int flora=0; flora<maxFlora; flora++, pvao++)
-			if(*pvao)
-				delete *pvao;
-
-		// Now we can delete the array itself.
-		delete [] m_FloraVAOsHigh;
-	}
+	const int maxFlora = PLANT_VAOS * AuFloraDNA::Zones * (1 + ZONE_TREES + ZONE_SHRUBS) * ResourceZones();
+	DeleteFloraVAOArray(m_FloraVAOsHigh, maxFlora);
+	DeleteFloraVAOArray(m_FloraVAOsFar, maxFlora);
 
 	if(m_RockVAOs)
 	{
@@ -236,6 +228,7 @@ DaWorldGasGiant::DaWorldGasGiant(const DaWorldGasGiant &rhs) : DaWorldSphere(rhs
 		m_Surface = 0;
 
 	m_FloraVAOsHigh = 0;
+	m_FloraVAOsFar = 0;
 	m_glTexFarSurface = 0;
 	m_glTexGrass = 0;
 	m_glTexNearSurface = 0;
@@ -2109,6 +2102,7 @@ void DaWorldGasGiant::DeleteDeviceObjects(AuAtomRenderInfo& ari)
 		ari.mm.DeleteGlobeModel(Id());
 
 		m_AtGlobe.m_Low = AuGLVAO();
+		m_AtGlobe.m_LowChunks.clear();
 		m_AtGlobe.m_TriVAOs.clear();
 	}
 
@@ -6997,15 +6991,9 @@ AuPoint DaWorldGasGiant::GetNearGlobeSurfaceLocation(const AuGlobeLL& ll, float 
 
 void DaWorldGasGiant::DeleteFloraDeviceObjects(AuGLEffects& re, AuGLModelMaker& mm)
 {
-	if(m_FloraVAOsHigh)
-	{
-		// We must delete the individually allocated vao objects in this array.
-		int maxFlora = PLANT_VAOS * AuFloraDNA::Zones * (1 + ZONE_TREES + ZONE_SHRUBS) * ResourceZones();
-		AuGLVAO** pvao = m_FloraVAOsHigh;
-		for(int flora=0; flora<maxFlora; flora++, pvao++)
-			if(*pvao)
-				(*pvao)->DeleteGL();
-	}
+	const int maxFlora = PLANT_VAOS * AuFloraDNA::Zones * (1 + ZONE_TREES + ZONE_SHRUBS) * ResourceZones();
+	ReleaseFloraVAOGLs(m_FloraVAOsHigh, maxFlora);
+	ReleaseFloraVAOGLs(m_FloraVAOsFar, maxFlora);
 
 	// Kill any processes making plants, if any.
 	mm.DeleteFloraModel(Id());
@@ -7247,16 +7235,11 @@ void DaWorldGasGiant::RenderFlora(const AuMatrix4x4& projection, const AuMatrix4
 	LLOfLoc(viewerLL, viewerPos);	// There are no invalid loc to LL conversions on a globe.
 
 	Q_ASSERT(m_pFlora);
+	const int maxFlora = PLANT_VAOS * AuFloraDNA::Zones * (1 + ZONE_TREES + ZONE_SHRUBS) * ResourceZones();
 	if(!m_FloraVAOsHigh)
-	{
-		// We will create a static array big enough for every possible VAO. We will only create the individual VAOs as they are
-		// referenced so we don't do all that grunt work at once.
-		int maxFlora = PLANT_VAOS * AuFloraDNA::Zones * (1 + ZONE_TREES + ZONE_SHRUBS) * ResourceZones();
-		m_FloraVAOsHigh = new AuGLVAO*[maxFlora];
-		AuGLVAO** pvao = m_FloraVAOsHigh;
-		for(int fauna=0; fauna<maxFlora; fauna++, pvao++)
-			*pvao = 0;
-	}
+		m_FloraVAOsHigh = AllocateFloraVAOArray(maxFlora);
+	if(!m_FloraVAOsFar)
+		m_FloraVAOsFar = AllocateFloraVAOArray(maxFlora);
 
 	// Determine wind vectors.
 	AuPoint vup = -GravityDir(viewerPos);
@@ -7371,7 +7354,7 @@ void DaWorldGasGiant::RenderFlora(const AuMatrix4x4& projection, const AuMatrix4
 	re.GLSL().FloraShader().SetAmbientLightUp(ambientUp.x, ambientUp.y, ambientUp.z);
 
 	RenderPlantInstances(re, mm, re.GLSL().FloraShader(), model, frustum, groundPos, windVec,
-			m_pFlora, m_FloraVAOsHigh, m_Grass, false);
+			m_pFlora, m_FloraVAOsHigh, m_Grass, false, m_FloraVAOsFar);
 	re.GLSL().FloraShader().Deselect();
 
 	// Aquatic plants
@@ -7936,6 +7919,17 @@ void DaWorldGasGiant::RenderAtGlobe(const AuMatrix4x4& projection, const AuMatri
 		//<< "clipCos" << clipCos;
 
 	// Render low tessellation of globe model, with shader configured to omit the portion near the viewer.
+	const AuPoint lowEyeLocal = model.UnProject(ari.re->EyeLocation());
+	const double lowHorizonR = radius + qMin(0.0f, m_AtGlobe.m_MinAltMSL);
+	const double lowMaxR = radius + qMax(0.0f, m_AtGlobe.m_MaxAltMSL) + 10.0;
+	auto drawLowGlobe = [&]()
+	{
+		m_AtGlobe.m_Low.SelectGL();
+		if(!cull || m_AtGlobe.m_Low.IntersectsFrustum(frustum))
+			m_AtGlobe.m_Low.DrawGLChunks(m_AtGlobe.m_LowChunks, cull ? &frustum : 0, cull ? &lowEyeLocal : 0,
+					lowHorizonR, lowMaxR);
+		m_AtGlobe.m_Low.DeselectGL();
+	};
 	if(CanHaveFlora())
 	{
 		//qDebug() << "GlobeLitFloraShader" << m_AtGlobe.m_MinAltMSL << m_AtGlobe.m_MaxAltMSL << m_AtGlobe.m_TexLookup;
@@ -7972,10 +7966,7 @@ void DaWorldGasGiant::RenderAtGlobe(const AuMatrix4x4& projection, const AuMatri
 		//AuGLTexture::OutputGlError("DaWorldGasGiant::RenderAtGlobe lit.");
 
 		// Display low tessellation of globe.
-		m_AtGlobe.m_Low.SelectGL();
-		if(!cull || m_AtGlobe.m_Low.IntersectsFrustum(frustum))
-			m_AtGlobe.m_Low.DrawGL();
-		m_AtGlobe.m_Low.DeselectGL();
+		drawLowGlobe();
 		//AuGLTexture::OutputGlError("DaWorldGasGiant::RenderAtGlobe rendered.");
 		ari.re->GLSL().GlobeLitFloraShader().Deselect();
 		//AuGLTexture::OutputGlError("DaWorldGasGiant::RenderAtGlobe deselect.");
@@ -8013,10 +8004,7 @@ void DaWorldGasGiant::RenderAtGlobe(const AuMatrix4x4& projection, const AuMatri
 		}
 
 		// Display low tessellation of globe.
-		m_AtGlobe.m_Low.SelectGL();
-		if(!cull || m_AtGlobe.m_Low.IntersectsFrustum(frustum))
-			m_AtGlobe.m_Low.DrawGL();
-		m_AtGlobe.m_Low.DeselectGL();
+		drawLowGlobe();
 		ari.re->GLSL().GlobeLitShader().Deselect();
 	}
 	//AuGLTexture::OutputGlError("DaWorldGasGiant::RenderAtGlobe finished globe.");

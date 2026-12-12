@@ -12,7 +12,9 @@
 #include <QDataStream>
 #include <QHash>
 #include <QLineF>
+#include <QMap>
 #include <QPoint>
+#include <QSet>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -707,6 +709,13 @@ void Roof(Builder& out, const QPolygonF& boundary, int deck, int roomType, bool 
 		triangle(11, p[0], r0, p[3], {0, 0}, {.5f, 1}, {1, 0});
 		triangle(11, p[2], r0, p[1], {0, 0}, {.5f, 1}, {1, 0});
 	}
+	else if(distant)
+	{
+		triangle(11, p[0], r0, r1, {0, 0}, {0, 1}, {1, 1});
+		triangle(11, r1, p[3], p[0], {1, 1}, {1, 0}, {0, 0});
+		triangle(11, p[2], r1, r0, {0, 0}, {0, 1}, {1, 1});
+		triangle(11, r0, p[1], p[2], {1, 1}, {1, 0}, {0, 0});
+	}
 	else
 	{
 		// The original hip roof splits each long face into its two end
@@ -1068,7 +1077,9 @@ Mesh Build(const Design& design, const Options& options)
 				raster.Fill(boundary, room.roomType, room.roomSubtype, i);
 				FloorState state; state.deck = deck; state.roomId = room.roomId; state.roomType = room.roomType;
 				state.boundary = boundary; state.floor = room.roomType != 11 && room.roomType != 15;
-				state.ceiling = room.roomType != 9; out.mesh.floors.append(state);
+				state.ceiling = room.roomType != 9;
+				state.sealedBasement = deck < 0 && !RoomHasGlass(design, room);
+				out.mesh.floors.append(state);
 			}
 		DeckSurfaces(out, raster, design, deck, options, material);
 		raster.NextDeck();
@@ -1099,9 +1110,220 @@ Mesh Build(const Design& design, const Options& options)
 	return std::move(out.mesh);
 }
 
+namespace
+{
+constexpr int DistantCellCount = (RasterSize - 1) / 4;
+
+struct DistantDeckMask
+{
+	QVector<quint8> cells;
+	int minCx = DistantCellCount, maxCx = -1, minCy = DistantCellCount, maxCy = -1;
+	bool Empty() const { return maxCx < minCx; }
+	quint8 At(int cx, int cy) const
+	{
+		return cx >= 0 && cy >= 0 && cx < DistantCellCount && cy < DistantCellCount
+			? cells.at(cx * DistantCellCount + cy) : 0;
+	}
+	bool Tri(int cx, int cy, int t) const { return (At(cx, cy) & (1u << t)) != 0; }
+};
+
+struct DistantDeckFloors
+{
+	QVector<const FloorState*> ceilings;
+	QVector<const FloorState*> roofs;
+};
+
+bool CanRasterizeDistantBoundary(const QPolygonF& boundary, int& rxMin, int& rxMax, int& ryMin, int& ryMax)
+{
+	QVector<QPoint> polygon;
+	polygon.reserve(boundary.size());
+	for(const QPointF& point : boundary)
+	{
+		const QPoint p(int(std::round(point.x() / RasterSpacing)) + RasterOrigin,
+			int(std::round(point.y() / RasterSpacing)) + RasterOrigin);
+		if(polygon.isEmpty() || p != polygon.last()) polygon.append(p);
+	}
+	if(polygon.size() > 1 && polygon.first() == polygon.last()) polygon.removeLast();
+	if(polygon.size() < 3) return false;
+	int xmin = polygon.first().x(), xmax = xmin, ymin = polygon.first().y(), ymax = ymin;
+	for(int i = 0; i < polygon.size(); ++i)
+	{
+		const QPoint p = polygon.at(i), d = polygon.at((i + 1) % polygon.size()) - p;
+		if(p.x() < 1 || p.y() < 1 || p.x() + 1 >= RasterSize || p.y() + 1 >= RasterSize
+			|| (d.x() && d.y() && std::abs(d.x()) != std::abs(d.y()))) return false;
+		xmin = std::min(xmin, p.x()); xmax = std::max(xmax, p.x());
+		ymin = std::min(ymin, p.y()); ymax = std::max(ymax, p.y());
+	}
+	rxMin = xmin; rxMax = xmax; ryMin = ymin; ryMax = ymax;
+	return true;
+}
+
+void RasterizeCeilingDecks(const QMap<int, DistantDeckFloors>& byDeck, QMap<int, DistantDeckMask>& masks,
+	int& minCeilingDeck, int& maxCeilingDeck, QVector<const FloorState*>* fallbackFloors)
+{
+	Raster raster;
+	int dirtyX0 = RasterSize, dirtyX1 = -1, dirtyY0 = RasterSize, dirtyY1 = -1;
+	minCeilingDeck = std::numeric_limits<int>::max();
+	maxCeilingDeck = -1;
+
+	for(QMap<int, DistantDeckFloors>::const_iterator it = byDeck.constBegin(); it != byDeck.constEnd(); ++it)
+	{
+		const int deck = it.key();
+		const QVector<const FloorState*>& ceilings = it.value().ceilings;
+		if(ceilings.isEmpty()) continue;
+
+		if(dirtyX1 >= dirtyX0)
+		{
+			for(int x = dirtyX0; x <= dirtyX1; ++x)
+				std::fill(raster.samples.begin() + x * RasterSize + dirtyY0,
+					raster.samples.begin() + x * RasterSize + dirtyY1 + 1, quint16(0));
+			dirtyX0 = RasterSize; dirtyX1 = -1; dirtyY0 = RasterSize; dirtyY1 = -1;
+		}
+
+		int roomIndex = 0;
+		for(const FloorState* floor : ceilings)
+		{
+			int rxMin = 0, rxMax = 0, ryMin = 0, ryMax = 0;
+			if(!CanRasterizeDistantBoundary(floor->boundary, rxMin, rxMax, ryMin, ryMax))
+			{
+				if(fallbackFloors) fallbackFloors->append(floor);
+				continue;
+			}
+			// Unique non-openBelow tag per room so touching rooms never cut off scanline fills.
+			const int tagId = ++roomIndex;
+			const int roomType = 1 + ((tagId >> 8) & 7);
+			const int subtype = tagId & 0xff;
+			raster.Fill(floor->boundary, roomType, subtype, 0);
+			dirtyX0 = std::min(dirtyX0, rxMin); dirtyX1 = std::max(dirtyX1, rxMax);
+			dirtyY0 = std::min(dirtyY0, ryMin); dirtyY1 = std::max(dirtyY1, ryMax);
+		}
+		if(dirtyX1 < dirtyX0) continue;
+
+		DistantDeckMask mask;
+		mask.cells.fill(0, DistantCellCount * DistantCellCount);
+		const int cx0 = std::max(0, dirtyX0 / 4);
+		const int cx1 = std::min(DistantCellCount - 1, dirtyX1 / 4);
+		const int cy0 = std::max(0, dirtyY0 / 4);
+		const int cy1 = std::min(DistantCellCount - 1, dirtyY1 / 4);
+		for(int cx = cx0; cx <= cx1; ++cx)
+			for(int cy = cy0; cy <= cy1; ++cy)
+			{
+				quint8 bits = 0;
+				const int ox = cx * 4, oy = cy * 4;
+				for(int t = 0; t < 4; ++t)
+					if(raster.At(ox + SampleOffsets[t].x(), oy + SampleOffsets[t].y()))
+						bits |= quint8(1u << t);
+				if(bits)
+				{
+					mask.cells[cx * DistantCellCount + cy] = bits;
+					mask.minCx = std::min(mask.minCx, cx); mask.maxCx = std::max(mask.maxCx, cx);
+					mask.minCy = std::min(mask.minCy, cy); mask.maxCy = std::max(mask.maxCy, cy);
+				}
+			}
+		if(!mask.Empty())
+		{
+			masks.insert(deck, std::move(mask));
+			minCeilingDeck = std::min(minCeilingDeck, deck);
+			maxCeilingDeck = std::max(maxCeilingDeck, deck);
+		}
+	}
+}
+
+QVector<OpaqueWallQuad> CollectMergedOuterWalls(const QMap<int, DistantDeckMask>& masks,
+	int minCeilingDeck, int maxCeilingDeck)
+{
+	QVector<OpaqueWallQuad> walls;
+	if(masks.isEmpty()) return walls;
+
+	struct ActiveWall
+	{
+		QPoint a, b;
+		int startDeck = 0, endDeck = 0;
+	};
+	const auto edgeKey = [](const QPoint& a, const QPoint& b) -> quint64
+	{
+		return (quint64(quint16(a.x())) << 48) | (quint64(quint16(a.y())) << 32)
+			| (quint64(quint16(b.x())) << 16) | quint64(quint16(b.y()));
+	};
+	const auto flushWall = [&](const ActiveWall& wall)
+	{
+		OpaqueWallQuad quad;
+		quad.a = PlanPoint(wall.a);
+		quad.b = PlanPoint(wall.b);
+		quad.startDeck = wall.startDeck;
+		quad.endDeck = wall.endDeck;
+		walls.append(quad);
+	};
+
+	static const int dcx[4] = {1, 0, -1, 0};
+	static const int dcy[4] = {0, 1, 0, -1};
+	QHash<quint64, ActiveWall> activeWalls;
+	for(int deck = minCeilingDeck; deck <= maxCeilingDeck; ++deck)
+	{
+		QVector<Edge> merged;
+		const auto found = masks.constFind(deck);
+		if(found != masks.constEnd())
+		{
+			const DistantDeckMask& mask = found.value();
+			QVector<Edge> rawEdges;
+			for(int cx = mask.minCx; cx <= mask.maxCx; ++cx)
+				for(int cy = mask.minCy; cy <= mask.maxCy; ++cy)
+				{
+					const quint8 bits = mask.At(cx, cy);
+					if(!bits) continue;
+					const QPoint origin(cx * 4, cy * 4);
+					for(int t = 0; t < 4; ++t)
+					{
+						if(!(bits & (1u << t))) continue;
+						const QPoint points[3] = {origin + QPoint(2, 2), origin + Corners[t], origin + Corners[(t + 1) % 4]};
+						for(int side = 0; side < 3; ++side)
+						{
+							int ncx = cx, ncy = cy, nt = t;
+							if(side == 0) nt = (t + 3) % 4;
+							else if(side == 2) nt = (t + 1) % 4;
+							else { ncx = cx + dcx[t]; ncy = cy + dcy[t]; nt = (t + 2) % 4; }
+							if(!mask.Tri(ncx, ncy, nt))
+								rawEdges.append(Edge(points[side], points[(side + 1) % 3], 1));
+						}
+					}
+				}
+			merged = MergeEdges(rawEdges, false);
+		}
+		QSet<quint64> currentKeys;
+		currentKeys.reserve(merged.size());
+		for(const Edge& e : merged) currentKeys.insert(edgeKey(e.a, e.b));
+		for(QHash<quint64, ActiveWall>::iterator it = activeWalls.begin(); it != activeWalls.end(); )
+		{
+			if(!currentKeys.contains(it.key()))
+			{
+				flushWall(it.value());
+				it = activeWalls.erase(it);
+			}
+			else ++it;
+		}
+		for(const Edge& e : merged)
+		{
+			const quint64 key = edgeKey(e.a, e.b);
+			QHash<quint64, ActiveWall>::iterator it = activeWalls.find(key);
+			if(it != activeWalls.end() && it->endDeck == deck - 1) it->endDeck = deck;
+			else
+			{
+				if(it != activeWalls.end()) flushWall(it.value());
+				ActiveWall wall; wall.a = e.a; wall.b = e.b; wall.startDeck = deck; wall.endDeck = deck;
+				activeWalls.insert(key, wall);
+			}
+		}
+	}
+	for(QHash<quint64, ActiveWall>::const_iterator it = activeWalls.constBegin(); it != activeWalls.constEnd(); ++it)
+		flushWall(it.value());
+	return walls;
+}
+}
+
 QVector<AuLegacyShip::Rendering::Vertex> BuildDistantExterior(const Mesh& mesh)
 {
 	Builder out;
+	QMap<int, DistantDeckFloors> byDeck;
 	for(const auto& floor : mesh.floors)
 	{
 		const auto& boundary = floor.boundary;
@@ -1109,11 +1331,23 @@ QVector<AuLegacyShip::Rendering::Vertex> BuildDistantExterior(const Mesh& mesh)
 		if(floor.roof)
 		{
 			Roof(out, boundary, floor.deck, floor.roomType, true);
+			byDeck[floor.deck].roofs.append(&floor);
 			continue;
 		}
 		// Roofless floor and deck surfaces have little or no visible shell.
 		if(!floor.ceiling) continue;
-		const double base = floor.deck * AuLegacyBd::DeckHeight;
+		byDeck[floor.deck].ceilings.append(&floor);
+	}
+
+	QMap<int, DistantDeckMask> masks;
+	QVector<const FloorState*> fallbackFloors;
+	int minCeilingDeck = 0, maxCeilingDeck = -1;
+	RasterizeCeilingDecks(byDeck, masks, minCeilingDeck, maxCeilingDeck, &fallbackFloors);
+
+	for(const FloorState* floor : fallbackFloors)
+	{
+		const auto& boundary = floor->boundary;
+		const double base = floor->deck * AuLegacyBd::DeckHeight;
 		const double top = base + AuLegacyBd::DeckHeight;
 		AuPointArray cap, triangles;
 		double area = 0;
@@ -1140,8 +1374,233 @@ QVector<AuLegacyShip::Rendering::Vertex> BuildDistantExterior(const Mesh& mesh)
 				Position(QPointF(reverse ? b.x : c.x, reverse ? b.y : c.y), top));
 		}
 	}
+
+	if(!masks.isEmpty())
+	{
+		const QVector<OpaqueWallQuad> walls = CollectMergedOuterWalls(masks, minCeilingDeck, maxCeilingDeck);
+		for(const OpaqueWallQuad& wall : walls)
+		{
+			const double base = wall.startDeck * AuLegacyBd::DeckHeight;
+			const double top = (wall.endDeck + 1) * AuLegacyBd::DeckHeight;
+			out.Quad(-1, 0, false, Position(wall.a, base), Position(wall.b, base), Position(wall.b, top), Position(wall.a, top));
+		}
+
+		// Emit top caps only where exposed (not covered by deck + 1 rooms or roofs).
+		for(QMap<int, DistantDeckMask>::const_iterator it = masks.constBegin(); it != masks.constEnd(); ++it)
+		{
+			const int deck = it.key();
+			const DistantDeckMask& mask = it.value();
+			const auto aboveIt = masks.constFind(deck + 1);
+			const DistantDeckMask* above = aboveIt != masks.constEnd() ? &aboveIt.value() : nullptr;
+			const auto roofDeckIt = byDeck.constFind(deck + 1);
+			const QVector<const FloorState*>* roofs = (roofDeckIt != byDeck.constEnd() && !roofDeckIt.value().roofs.isEmpty())
+				? &roofDeckIt.value().roofs : nullptr;
+			QVector<QRectF> roofRects;
+			if(roofs)
+			{
+				roofRects.reserve(roofs->size());
+				for(const FloorState* roof : *roofs) roofRects.append(roof->boundary.boundingRect());
+			}
+
+			const int w = mask.maxCx - mask.minCx + 1;
+			const int h = mask.maxCy - mask.minCy + 1;
+			QVector<quint8> exposed(w * h, 0);
+			bool anyExposed = false;
+			for(int ly = 0; ly < h; ++ly)
+				for(int lx = 0; lx < w; ++lx)
+				{
+					const int cx = mask.minCx + lx, cy = mask.minCy + ly;
+					quint8 bits = mask.At(cx, cy);
+					if(!bits) continue;
+					if(above) bits &= quint8(~above->At(cx, cy));
+					if(!bits) continue;
+					if(roofs)
+					{
+						const QPoint origin(cx * 4, cy * 4);
+						for(int t = 0; t < 4; ++t)
+						{
+							if(!(bits & (1u << t))) continue;
+							const QPointF p0 = PlanPoint(origin + QPoint(2, 2));
+							const QPointF p1 = PlanPoint(origin + Corners[t]);
+							const QPointF p2 = PlanPoint(origin + Corners[(t + 1) % 4]);
+							const QPointF center = (p0 + p1 + p2) / 3.0;
+							for(int r = 0; r < roofs->size(); ++r)
+							{
+								if(!roofRects.at(r).contains(center)) continue;
+								const QPolygonF& rb = roofs->at(r)->boundary;
+								if(rb.containsPoint(p0 * 0.99 + center * 0.01, Qt::OddEvenFill)
+									&& rb.containsPoint(p1 * 0.99 + center * 0.01, Qt::OddEvenFill)
+									&& rb.containsPoint(p2 * 0.99 + center * 0.01, Qt::OddEvenFill))
+								{
+									bits &= quint8(~(1u << t));
+									break;
+								}
+							}
+						}
+					}
+					if(bits)
+					{
+						exposed[ly * w + lx] = bits;
+						anyExposed = true;
+					}
+				}
+			if(!anyExposed) continue;
+
+			const double top = (deck + 1) * AuLegacyBd::DeckHeight;
+			// Merge contiguous full cells into maximal rectangles.
+			for(int ly = 0; ly < h; ++ly)
+				for(int lx = 0; lx < w; ++lx)
+				{
+					if(exposed.at(ly * w + lx) != 0xF) continue;
+					int rx = lx + 1;
+					while(rx < w && exposed.at(ly * w + rx) == 0xF) ++rx;
+					int ry = ly + 1;
+					for(; ry < h; ++ry)
+					{
+						bool rowFull = true;
+						for(int x = lx; x < rx; ++x)
+							if(exposed.at(ry * w + x) != 0xF) { rowFull = false; break; }
+						if(!rowFull) break;
+					}
+					for(int y = ly; y < ry; ++y)
+						for(int x = lx; x < rx; ++x)
+							exposed[y * w + x] = 0;
+					const int x0 = (mask.minCx + lx) * 4, x1 = (mask.minCx + rx) * 4;
+					const int y0 = (mask.minCy + ly) * 4, y1 = (mask.minCy + ry) * 4;
+					out.Quad(-1, 0, false,
+						Position(PlanPoint(QPoint(x0, y0)), top),
+						Position(PlanPoint(QPoint(x1, y0)), top),
+						Position(PlanPoint(QPoint(x1, y1)), top),
+						Position(PlanPoint(QPoint(x0, y1)), top));
+				}
+
+			// Emit remaining diagonal/partial boundary cells.
+			for(int ly = 0; ly < h; ++ly)
+				for(int lx = 0; lx < w; ++lx)
+				{
+					const quint8 bits = exposed.at(ly * w + lx);
+					if(!bits) continue;
+					const QPoint origin((mask.minCx + lx) * 4, (mask.minCy + ly) * 4);
+					const auto halfSquare = [&](int c0, int c1, int c2)
+					{
+						out.Triangle(-1, 0, false,
+							Position(PlanPoint(origin + Corners[c0]), top),
+							Position(PlanPoint(origin + Corners[c1]), top),
+							Position(PlanPoint(origin + Corners[c2]), top));
+					};
+					if(bits == 0x3) halfSquare(0, 1, 2);
+					else if(bits == 0x6) halfSquare(1, 2, 3);
+					else if(bits == 0xC) halfSquare(2, 3, 0);
+					else if(bits == 0x9) halfSquare(3, 0, 1);
+					else
+						for(int t = 0; t < 4; ++t)
+							if(bits & (1u << t))
+								out.Triangle(-1, 0, false,
+									Position(PlanPoint(origin + QPoint(2, 2)), top),
+									Position(PlanPoint(origin + Corners[t]), top),
+									Position(PlanPoint(origin + Corners[(t + 1) % 4]), top));
+				}
+		}
+	}
+
 	return out.mesh.batches.isEmpty() ? QVector<AuLegacyShip::Rendering::Vertex>()
 		: std::move(out.mesh.batches.first().vertices);
+}
+
+QVector<OpaqueWallQuad> BuildOpaqueExteriorWalls(const Mesh& mesh)
+{
+	QMap<int, DistantDeckFloors> byDeck;
+	for(const auto& floor : mesh.floors)
+	{
+		if(floor.deck < 0 || floor.roof || !floor.ceiling || floor.boundary.size() < 3) continue;
+		byDeck[floor.deck].ceilings.append(&floor);
+	}
+	QMap<int, DistantDeckMask> masks;
+	int minCeilingDeck = 0, maxCeilingDeck = -1;
+	RasterizeCeilingDecks(byDeck, masks, minCeilingDeck, maxCeilingDeck, nullptr);
+	const QVector<OpaqueWallQuad> merged = CollectMergedOuterWalls(masks, minCeilingDeck, maxCeilingDeck);
+	if(merged.isEmpty() || mesh.wallOpenings.isEmpty()) return merged;
+
+	// Subtract exterior doorways and open bays so opaque wall occluders never hide NPCs seen through them.
+	QVector<OpaqueWallQuad> result;
+	result.reserve(merged.size());
+	for(const OpaqueWallQuad& wall : merged)
+	{
+		const QPointF delta = wall.b - wall.a;
+		const double length = Length(delta);
+		if(length < 1.0) continue;
+		const QPointF dir = delta / length;
+		QMap<int, QVector<QPair<double, double> > > cutsByDeck;
+		for(const auto& opening : mesh.wallOpenings)
+		{
+			if(opening.deck < wall.startDeck || opening.deck > wall.endDeck) continue;
+			const double da = std::abs(Cross(opening.a - wall.a, dir));
+			const double db = std::abs(Cross(opening.b - wall.a, dir));
+			if(da > 0.25 || db > 0.25) continue;
+			double t0 = QPointF::dotProduct(opening.a - wall.a, dir);
+			double t1 = QPointF::dotProduct(opening.b - wall.a, dir);
+			if(t0 > t1) std::swap(t0, t1);
+			t0 = std::max(0.0, t0 - 0.15);
+			t1 = std::min(length, t1 + 0.15);
+			if(t1 - t0 <= Epsilon) continue;
+			cutsByDeck[opening.deck].append(qMakePair(t0, t1));
+		}
+		if(cutsByDeck.isEmpty())
+		{
+			result.append(wall);
+			continue;
+		}
+		int runStart = -1;
+		for(int deck = wall.startDeck; deck <= wall.endDeck; ++deck)
+		{
+			const auto cutIt = cutsByDeck.constFind(deck);
+			if(cutIt == cutsByDeck.constEnd())
+			{
+				if(runStart < 0) runStart = deck;
+				continue;
+			}
+			if(runStart >= 0)
+			{
+				OpaqueWallQuad solid = wall;
+				solid.startDeck = runStart;
+				solid.endDeck = deck - 1;
+				result.append(solid);
+				runStart = -1;
+			}
+			QVector<QPair<double, double> > intervals = cutIt.value();
+			std::sort(intervals.begin(), intervals.end(),
+				[](const QPair<double, double>& x, const QPair<double, double>& y) { return x.first < y.first; });
+			double cursor = 0.0;
+			for(const auto& span : intervals)
+			{
+				if(span.first - cursor >= 1.0)
+				{
+					OpaqueWallQuad piece;
+					piece.a = wall.a + dir * cursor;
+					piece.b = wall.a + dir * span.first;
+					piece.startDeck = piece.endDeck = deck;
+					result.append(piece);
+				}
+				cursor = std::max(cursor, span.second);
+			}
+			if(length - cursor >= 1.0)
+			{
+				OpaqueWallQuad piece;
+				piece.a = wall.a + dir * cursor;
+				piece.b = wall.b;
+				piece.startDeck = piece.endDeck = deck;
+				result.append(piece);
+			}
+		}
+		if(runStart >= 0)
+		{
+			OpaqueWallQuad solid = wall;
+			solid.startDeck = runStart;
+			solid.endDeck = wall.endDeck;
+			result.append(solid);
+		}
+	}
+	return result;
 }
 
 Mesh BuildEnclosure(const EnclosureOptions& options)

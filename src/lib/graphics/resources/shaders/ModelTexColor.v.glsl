@@ -281,16 +281,32 @@ void main()
 	if(distantBuildingLight.w > 0.)
 	{
 		float shade = clamp(distantBuildingLight.w + max(dot(eyeN.xyz, distantBuildingLight.xyz), 0.), 0., 1.);
-		vec4 shadedColor = vec4(color.rgb * shade, 1.);
+		vec3 baseColor = color.rgb;
+		if(texCoordShine.z > .5)
+		{
+			// Baked city-wide distant building attributes: RGB8 color in z, building-local facade grid in xy, window class in w.
+			float packed = texCoordShine.z - 1.;
+			float r = floor(packed / 65536.);
+			float rem = packed - r * 65536.;
+			float g = floor(rem / 256.);
+			float b = rem - g * 256.;
+			baseColor *= vec3(r, g, b) / 255.;
+			vertTexCoord = texCoordShine.xy;
+			texTileIndex = texCoordShine.w;
+		}
+		else
+		{
+			// Reuse texture coordinates for an eight-foot facade grid in building-local space.
+			vec2 tangent = vec2(-normal.y, normal.x);
+			vertTexCoord = vec2(dot(position.xy, tangent), position.z) / 8.;
+			texTileIndex = abs(normal.z) < .25 ? 1. : 0.;
+		}
+		vec4 shadedColor = vec4(baseColor * shade, 1.);
 #ifdef PER_PIXEL_LIGHTING
 		vertLitScale = shadedColor;
 #else
 		vertColor = shadedColor;
 #endif
-		// Reuse texture coordinates for an eight-foot facade grid in building-local space.
-		vec2 tangent = vec2(-normal.y, normal.x);
-		vertTexCoord = vec2(dot(position.xy, tangent), position.z) / 8.;
-		texTileIndex = abs(normal.z) < .25 ? 1. : 0.;
 		gl_Position = p * gl_Position;
 		return;
 	}

@@ -230,11 +230,18 @@ class AuGlobeModel : public AuRunnable
 private:
 	bool								m_CacheEnabled;			// True to load/save files from/to cache dir.
 	QList<AuGlobeTriAltVegN>			m_GlobeTris;			// Globe surface triangles.
+	QVector<GLfloat>					m_PreparedVerts;		// Interleaved pos(4), normal(3), tex(4).
+	QVector<GLuint>						m_PreparedIndices;
+	AuPoint								m_PreparedBoundsMin;
+	AuPoint								m_PreparedBoundsMax;
+	bool								m_PreparedBoundsValid;
 	AuAtGlobeVAO						m_VAO;
 	bool								m_WorldCanHaveFlora;
 	AuId								m_WorldId;
 	AuTime								m_WorldModifyTime;
 	float								m_WorldRadius;			// Sea level radius of the world.
+
+	void PrepareIndexedLowMesh();
 
 public:
 	AuGlobeModel(const AuId& worldId, const AuTime& worldModTime, float worldRadius, bool worldCanHaveFlora, bool cacheEnabled);
@@ -264,6 +271,12 @@ class AuGlobeModelTri : public AuRunnable
 {
 private:
 	QList<AuGlobeTriAltVegNPave>		m_GlobeTris;			// Globe surface triangles.
+	QVector<GLfloat>					m_PreparedVerts;		// Interleaved pos(4), normal(4), tex(4), paveCity(2), [roadPaint(4)].
+	QVector<GLuint>						m_PreparedIndices;
+	AuPoint								m_PreparedBoundsMin;
+	AuPoint								m_PreparedBoundsMax;
+	bool								m_PreparedBoundsValid;
+	bool								m_PreparedLegacyRoadPaint;
 	float								m_MaxAltMSL;
 	float								m_MinAltMSL;
 	AuGlobeLLTri						m_TerrainTri;			// The terrain triangle we are tessellating.
@@ -272,6 +285,8 @@ private:
 	bool								m_WorldCanHaveFlora;
 	AuId								m_WorldId;
 	float								m_WorldRadius;			// Sea level radius of the world.
+
+	void PrepareIndexedTriMesh(bool legacyRoadPaint);
 
 public:
 	AuGlobeModelTri(const AuId& worldId, int triIndex, const AuGlobeLLTri& tri, float worldRadius, bool worldCanHaveFlora,

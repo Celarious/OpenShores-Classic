@@ -1353,7 +1353,7 @@ void DeFlora::CreateVAO(AuOpenGLFunctions& GLf, AuGLVAO& vao, unsigned int textu
 	if(tris.isEmpty())
 		return;
 
-	CreateVAOFromTriangles(GLf, vao, tris);
+	CreateIndexedVAOFromTriangles(GLf, vao, tris);
 }
 
 void DeFlora::CreateIndexedVAOFromTriangles(AuOpenGLFunctions& GLf, AuGLVAO& vao, const QList<AuFloraVAOTri>& tris)
@@ -1402,18 +1402,35 @@ void DeFlora::CreateIndexedVAOFromTriangles(AuOpenGLFunctions& GLf, AuGLVAO& vao
 	};
 	const GLuint vertices = pos.count() / 3;
 	QVector<Packed> packed(vertices);
+	double maxMovement = 0;
 	for(GLuint i=0; i<vertices; i++)
 	{
 		Packed& v = packed[i];
+		float nx = nrm[i*3 + 0];
+		float ny = nrm[i*3 + 1];
+		float nz = nrm[i*3 + 2];
+		const float len2 = nx * nx + ny * ny + nz * nz;
+		if(len2 > 1e-12f && fabsf(len2 - 1.f) > 1e-4f)
+		{
+			const float inv = 1.f / sqrtf(len2);
+			nx *= inv;
+			ny *= inv;
+			nz *= inv;
+		}
+		v.n[0] = (GLshort)qBound(-32767, (int)lroundf(nx * 32767.f), 32767);
+		v.n[1] = (GLshort)qBound(-32767, (int)lroundf(ny * 32767.f), 32767);
+		v.n[2] = (GLshort)qBound(-32767, (int)lroundf(nz * 32767.f), 32767);
+		v.n[3] = 0;
 		for(int c=0; c<3; c++)
 		{
 			v.p[c] = pos[i*3 + c];
-			v.n[c] = (GLshort)qBound(-32767, (int)lroundf(nrm[i*3 + c] * 32767.f), 32767);
 			v.t[c] = tex[i*3 + c];
 		}
-		v.n[3] = 0;
+		maxMovement = qMax(maxMovement, double(qAbs(v.t[2])));
 	}
 	vao.CreateGL(GLf, vertices, 3);
+	vao.SetBounds(pos.constData(), vertices, 3);
+	vao.SetVertexMovement(maxMovement);
 	vao.SelectGL();
 	GLf.glBindBuffer(GL_ARRAY_BUFFER, vao.Buffer(0));
 	GLf.glBufferData(GL_ARRAY_BUFFER, packed.count() * sizeof(Packed), packed.constData(), GL_STATIC_DRAW);

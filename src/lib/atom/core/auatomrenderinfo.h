@@ -16,6 +16,7 @@
 #include <QHash>
 #include <QQueue>
 #include <QSet>
+#include <QSharedPointer>
 #include <functional>
 
 class Au3dsGLSLModelDefinition;
@@ -29,6 +30,7 @@ class DaAtom;
 class DaCreature;
 class DaPerson;
 class DaSc;
+class DaWorldLL;
 
 class AUATOM_DLL AuAtomRenderInfo
 {
@@ -74,8 +76,17 @@ private:
 	const DaPerson* m_NpcScene = nullptr;
 	AuMatrix4x4 m_NpcProjection, m_NpcCamera;
 	struct NpcView { AuPoint eye; AuMatrix4x4 clip; };
-	struct NpcResult { AuMatrix4x4 transform; bool visible = true; };
+	struct WorldNpcView;
+	struct NpcResult
+	{
+		AuMatrix4x4 transform;
+		bool visible = true;
+		bool shadowVisible = true;
+		bool hasVisible = false;
+		bool hasShadow = false;
+	};
 	mutable QHash<const DaSc*, NpcView> m_NpcViews;
+	mutable QHash<const DaWorldLL*, QSharedPointer<WorldNpcView> > m_WorldNpcViews;
 	mutable QHash<const DaCreature*, NpcResult> m_NpcResults;
 	AuId m_DeviceRoot;
 	QQueue<AuId> m_DeviceQueue;
@@ -92,8 +103,8 @@ public:
 	// Set after positioning the camera; refresh again before rendering.
 	void BeginLegacyNpcFrame(const AuMatrix4x4& projection, const AuMatrix4x4& camera, const DaPerson* scene);
 	void DisableLegacyNpcFrame() { m_NpcScene = nullptr; }
-	bool HasLegacyNpcViews(const DaPerson* scene) const { return m_NpcScene == scene && !m_NpcViews.isEmpty(); }
-	bool LegacyNpcVisible(const DaCreature& creature) const;
+	bool HasLegacyNpcViews(const DaPerson* scene) const;
+	bool LegacyNpcVisible(const DaCreature& creature, bool forShadow = false) const;
 
 	// Designer
 private:

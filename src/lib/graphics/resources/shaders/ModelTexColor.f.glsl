@@ -371,7 +371,10 @@ void main()
 #else
 		fragColor = vertColor;
 #endif
-		if(distantBuildingWindows != 0 && texTileIndex > .5)
+		// texTileIndex: 0 = roof/cap, 1 = candle/electric wall, 2 = electric-only wall.
+		bool showWindows = (distantBuildingWindows == 1 && texTileIndex > .5)
+			|| (distantBuildingWindows == 2 && texTileIndex > .5 && texTileIndex < 1.5);
+		if(showWindows)
 		{
 			// Filter the pattern down to a faint tint once individual cells are subpixel.
 			vec2 footprint = fwidth(vertTexCoord);

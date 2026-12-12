@@ -66,6 +66,7 @@ struct FloorState
 	bool floor = false;
 	bool ceiling = false;
 	bool roof = false;
+	bool sealedBasement = false;
 };
 
 struct ExteriorLight
@@ -96,7 +97,14 @@ struct Mesh
 // CPU triangles use CCW order for shared collision; scene upload reverses their
 // vertex order to the original 2016 CW rendering convention, preserving normals.
 AUDATA_DLL Mesh Build(const Design& design, const Options& options);
+struct OpaqueWallQuad
+{
+	QPointF a, b;
+	int startDeck = 0;
+	int endDeck = 0;
+};
 AUDATA_DLL QVector<AuLegacyShip::Rendering::Vertex> BuildDistantExterior(const Mesh& mesh);
+AUDATA_DLL QVector<OpaqueWallQuad> BuildOpaqueExteriorWalls(const Mesh& mesh);
 struct RoofRidge
 {
 	QPointF first, last;

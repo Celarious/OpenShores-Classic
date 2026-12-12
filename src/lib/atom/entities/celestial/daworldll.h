@@ -1160,6 +1160,7 @@ public:
 
 	using AuGLVAO::SetBounds;
 	using AuGLVAO::IntersectsFrustum;
+	using AuGLVAO::SetIndices;
 
 	// Creates the OpenGL VAO. Be sure to call DeleteGL some time.
 	inline void CreateGL(AuOpenGLFunctions& GLf, GLuint vertices, GLuint buffers)
@@ -1229,6 +1230,7 @@ public:
 	GLuint								m_TexLookup;			// Terrain palette lookup table texture based on altitude.
 	GLuint		 						m_TerElevTex[5];		// Terrain textures by elevation type.
 	AuGLVAO								m_Low;					// Low tessellation of the globe.
+	QVector<AuGLVAOChunk>				m_LowChunks;			// Spatial chunks inside m_Low's index buffer.
 	QList<AuGlobeTerrainTriCen>			m_TerrainTris;			// Terrain triangles that are the basis for the high tessellation.
 	unordered_map<int, AuGLTriVAO, AuTriHash>	m_TriVAOs;		// High tessellation VAOs of globe tris. Key is m_TerrainTris index.
 	QSet<int>							m_TriWait;				// Tris requested but VAO not ready.
@@ -1243,7 +1245,7 @@ public:
 			m_TerElevTex[tet] = 0;
 	}
 
-	inline AuAtGlobeVAO(const AuAtGlobeVAO& c) : m_TerrainTris(c.m_TerrainTris), m_TriVAOs(c.m_TriVAOs), m_TriWait(c.m_TriWait)
+	inline AuAtGlobeVAO(const AuAtGlobeVAO& c) : m_LowChunks(c.m_LowChunks), m_TerrainTris(c.m_TerrainTris), m_TriVAOs(c.m_TriVAOs), m_TriWait(c.m_TriWait)
 	{
 		m_MaxAltMSL = c.m_MaxAltMSL;
 		m_MinAltMSL = c.m_MinAltMSL;
@@ -1758,6 +1760,9 @@ protected:
 	DaWorldLL(const DaWorldLL& c);
 
 	AuPoint m_PlantShadowWind[10];
+	static AuGLVAO** AllocateFloraVAOArray(int count);
+	static void DeleteFloraVAOArray(AuGLVAO**& vaos, int count);
+	static void ReleaseFloraVAOGLs(AuGLVAO** vaos, int count);
 	virtual void CreateWoodyPlantMesh(AuGLEffects& re, AuGLVAO& mesh, const DePlanetFlora& flora, const AuGlobeFlora& plant,
 			AuFloraDNA::ZONE region, const AuDice& dice, bool tree, int lod);
 	void RenderPlantInstances(AuGLEffects& re, AuGLModelMaker& mm, AuGLSLPlantProgram& shader, const AuMatrix4x4& model,

@@ -14,9 +14,11 @@
 #include "daatomlist.h"
 #include "ausound.h"
 #include "dacreature.h"
+#include "dalegacycity.h"
 #include "danpc.h"
 #include "daperson.h"
 #include "dasc.h"
+#include "daworldll.h"
 #include <cmath>
 #include <QElapsedTimer>
 #include <QScopedValueRollback>
@@ -81,59 +83,18 @@ bool AuAtomRenderInfo::PrepareSceneDevices(DaAtom& root, AuEther& ether)
 	return true;
 }
 
-void AuAtomRenderInfo::BeginLegacyNpcFrame(const AuMatrix4x4& projection,
-	const AuMatrix4x4& camera, const DaPerson* scene)
+struct AuAtomRenderInfo::WorldNpcView
 {
-	m_NpcScene = scene;
-	m_NpcProjection = projection;
-	m_NpcCamera = scene ? camera * scene->EnvTransform().Inverse() : camera;
-	m_NpcViews.clear();
-	m_NpcResults.clear();
-}
+	AuPoint eye;
+	AuMatrix4x4 clip;
+	QVector<QSharedPointer<const DaLegacyCity::NpcOcclusionFrame> > cities;
+};
 
-bool AuAtomRenderInfo::LegacyNpcVisible(const DaCreature& creature) const
+namespace
 {
-	if(!m_NpcScene || IsViewTopDown() || creature.IsMini() || &creature == m_NpcScene
-		|| !dynamic_cast<const DaNpc*>(&creature)) return true;
-	const DaSc* ship = nullptr;
-	for(const DaAtom* parent = creature.Parent(); parent; parent = parent->Parent())
-	{
-		if(parent->IsMini()) return true;
-		ship = dynamic_cast<const DaSc*>(parent);
-		if(ship && ship->IsLegacyDebug()) break;
-		ship = nullptr;
-		if(parent->CanRenderEnvironment()) break;
-	}
-	if(!ship || creature.AgentEntity() || creature.IsAnyConditionVisible()
-		|| (creature.EffectsOnClient() && !creature.EffectsOnClient()->m_Effects.isEmpty())) return true;
-	AuMatrix4x4 creatureToShip;
-	if(!creature.GetTransformRelativeToParent(creatureToShip, ship)) return true;
-	auto view = m_NpcViews.constFind(ship);
-	if(view == m_NpcViews.cend())
-	{
-		// Match RenderEnvironment and CollectModelMatrices, including the
-		// viewer-relative origin and ancestor multiplication order.
-		QVector<const DaAtom*> ancestors;
-		const DaAtom* environment = m_NpcScene->FindEnvironmentAtom();
-		const DaAtom* parent = ship;
-		for(; parent && parent != environment; parent = parent->Parent()) ancestors.append(parent);
-		if(!environment || parent != environment) return true;
-		AuMatrix4x4 model = m_NpcCamera;
-		for(int index = ancestors.size() - 1; index >= 0; --index) model = model * ancestors[index]->Transform();
-		NpcView prepared;
-		prepared.eye = model.UnProject(0, 0, 0);
-		prepared.clip = m_NpcProjection * model;
-		m_NpcViews.insert(ship, prepared);
-		view = m_NpcViews.constFind(ship);
-	}
-	// Keep a generous occupied/adjacent compartment allowance.
-	if(creatureToShip.Translation().Distance2(view->eye) <= 16 * 16) return true;
-	const auto cached = m_NpcResults.constFind(&creature);
-	if(cached != m_NpcResults.cend() && cached->transform == creatureToShip) return cached->visible;
-	AuBox bounds;
-	if(!creature.LegacyStandingExtents(bounds)) return true;
-	bounds.Transform(creatureToShip);
-	const double* matrix = view->clip.GLMatrix();
+bool OutsideClipBounds(const AuBox& bounds, const AuMatrix4x4& clip)
+{
+	const double* matrix = clip.GLMatrix();
 	unsigned outside = 0x3f;
 	for(const AuPoint& point : bounds.m_fCorners)
 	{
@@ -141,7 +102,7 @@ bool AuAtomRenderInfo::LegacyNpcVisible(const DaCreature& creature) const
 		const double y = matrix[1]*point.x + matrix[5]*point.y + matrix[9]*point.z + matrix[13];
 		const double z = matrix[2]*point.x + matrix[6]*point.y + matrix[10]*point.z + matrix[14];
 		const double w = matrix[3]*point.x + matrix[7]*point.y + matrix[11]*point.z + matrix[15];
-		if(!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || !std::isfinite(w)) return true;
+		if(!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || !std::isfinite(w)) return false;
 		const double allowance = .1 * std::abs(w);
 		unsigned planes = 0;
 		if(x < -w - allowance) planes |= 1;
@@ -152,11 +113,166 @@ bool AuAtomRenderInfo::LegacyNpcVisible(const DaCreature& creature) const
 		if(z > w + allowance) planes |= 32;
 		outside &= planes;
 	}
-	NpcResult result;
-	result.transform = creatureToShip;
-	result.visible = !outside && !ship->LegacyNpcOccluded(bounds, view->eye);
-	m_NpcResults.insert(&creature, result);
-	return result.visible;
+	return outside != 0;
+}
+}
+
+void AuAtomRenderInfo::BeginLegacyNpcFrame(const AuMatrix4x4& projection,
+	const AuMatrix4x4& camera, const DaPerson* scene)
+{
+	m_NpcScene = scene;
+	m_NpcProjection = projection;
+	m_NpcCamera = scene ? camera * scene->EnvTransform().Inverse() : camera;
+	m_NpcViews.clear();
+	m_WorldNpcViews.clear();
+	m_NpcResults.clear();
+}
+
+bool AuAtomRenderInfo::HasLegacyNpcViews(const DaPerson* scene) const
+{
+	return m_NpcScene == scene && (!m_NpcViews.isEmpty() || !m_WorldNpcViews.isEmpty());
+}
+
+bool AuAtomRenderInfo::LegacyNpcVisible(const DaCreature& creature, bool forShadow) const
+{
+	if(!m_NpcScene || creature.IsMini() || &creature == m_NpcScene
+		|| !dynamic_cast<const DaNpc*>(&creature)) return true;
+	if(creature.AgentEntity() || creature.IsAnyConditionVisible()
+		|| (creature.EffectsOnClient() && !creature.EffectsOnClient()->m_Effects.isEmpty())) return true;
+
+	const DaSc* ship = nullptr;
+	for(const DaAtom* parent = creature.Parent(); parent; parent = parent->Parent())
+	{
+		if(parent->IsMini()) return true;
+		ship = dynamic_cast<const DaSc*>(parent);
+		if(ship && ship->IsLegacyDebug()) break;
+		ship = nullptr;
+		if(parent->CanRenderEnvironment()) break;
+	}
+	if(ship)
+	{
+		if(IsViewTopDown() && !forShadow) return true;
+		AuMatrix4x4 creatureToShip;
+		if(!creature.GetTransformRelativeToParent(creatureToShip, ship)) return true;
+		auto view = m_NpcViews.constFind(ship);
+		if(view == m_NpcViews.cend())
+		{
+			// Match RenderEnvironment and CollectModelMatrices, including the
+			// viewer-relative origin and ancestor multiplication order.
+			QVector<const DaAtom*> ancestors;
+			const DaAtom* environment = m_NpcScene->FindEnvironmentAtom();
+			const DaAtom* parent = ship;
+			for(; parent && parent != environment; parent = parent->Parent()) ancestors.append(parent);
+			if(!environment || parent != environment) return true;
+			AuMatrix4x4 model = m_NpcCamera;
+			for(int index = ancestors.size() - 1; index >= 0; --index) model = model * ancestors[index]->Transform();
+			NpcView prepared;
+			prepared.eye = model.UnProject(0, 0, 0);
+			prepared.clip = m_NpcProjection * model;
+			m_NpcViews.insert(ship, prepared);
+			view = m_NpcViews.constFind(ship);
+		}
+		// Keep a generous occupied/adjacent compartment allowance.
+		if(creatureToShip.Translation().Distance2(view->eye) <= 16 * 16) return true;
+		auto cached = m_NpcResults.find(&creature);
+		if(cached != m_NpcResults.end() && cached->transform == creatureToShip)
+		{
+			if(forShadow && cached->hasShadow) return cached->shadowVisible;
+			if(!forShadow && cached->hasVisible) return cached->visible;
+		}
+		AuBox bounds;
+		if(!creature.LegacyStandingExtents(bounds)) return true;
+		bounds.Transform(creatureToShip);
+		const bool occluded = (!forShadow && OutsideClipBounds(bounds, view->clip))
+			|| ship->LegacyNpcOccluded(bounds, view->eye);
+		NpcResult& result = m_NpcResults[&creature];
+		if(!(result.transform == creatureToShip)) { result = NpcResult(); result.transform = creatureToShip; }
+		if(forShadow) { result.shadowVisible = !occluded; result.hasShadow = true; }
+		else { result.visible = !occluded; result.hasVisible = true; }
+		return !occluded;
+	}
+
+	if(!g_Au.IsLegacyGeneration()) return true;
+	const DaWorldLL* world = dynamic_cast<const DaWorldLL*>(creature.Parent());
+	if(!world) return true;
+
+	auto viewIt = m_WorldNpcViews.constFind(world);
+	if(viewIt == m_WorldNpcViews.cend())
+	{
+		QVector<const DaAtom*> ancestors;
+		const DaAtom* environment = m_NpcScene->FindEnvironmentAtom();
+		const DaAtom* parent = world;
+		for(; parent && parent != environment; parent = parent->Parent()) ancestors.append(parent);
+		if(!environment || parent != environment) return true;
+		AuMatrix4x4 model = m_NpcCamera;
+		for(int index = ancestors.size() - 1; index >= 0; --index) model = model * ancestors[index]->Transform();
+		QSharedPointer<WorldNpcView> prepared(new WorldNpcView);
+		prepared->eye = model.UnProject(0, 0, 0);
+		prepared->clip = m_NpcProjection * model;
+		const bool frustumCull = re && re->FrustumCulling();
+		DaAtomList subs;
+		world->ListNormalSubatoms(subs);
+		for(const DaAtom* atom : subs)
+		{
+			const DaLegacyCity* city = dynamic_cast<const DaLegacyCity*>(atom);
+			if(!city) continue;
+			if(city->Transform().Translation().Distance2(prepared->eye) > 15000.0 * 15000.0) continue;
+			const auto cityFrame = city->PrepareLegacyNpcOcclusion(*world, prepared->eye, prepared->clip, frustumCull);
+			if(cityFrame) prepared->cities.append(cityFrame);
+		}
+		m_WorldNpcViews.insert(world, prepared);
+		viewIt = m_WorldNpcViews.constFind(world);
+	}
+	const WorldNpcView& view = *viewIt.value();
+	const AuMatrix4x4 creatureToWorld = creature.Transform();
+	auto cached = m_NpcResults.find(&creature);
+	if(cached != m_NpcResults.end() && cached->transform == creatureToWorld)
+	{
+		if(forShadow && cached->hasShadow) return cached->shadowVisible;
+		if(!forShadow && cached->hasVisible) return cached->visible;
+	}
+
+	AuBox bounds;
+	if(!creature.LegacyStandingExtents(bounds)) return true;
+	bounds.Transform(creatureToWorld);
+	AuPoint bmin, bmax;
+	bounds.GetMinMax(bmin, bmax);
+	const AuPoint npcCenter = (bmin + bmax) * 0.5;
+
+	bool visible = true;
+	if(!forShadow && !IsViewTopDown() && re && re->FrustumCulling()
+		&& npcCenter.Distance2(view.eye) > 16.0 * 16.0
+		&& OutsideClipBounds(bounds, view.clip))
+		visible = false;
+
+	if(visible && !view.cities.isEmpty())
+	{
+		const bool checkWalls = !forShadow && !IsViewTopDown();
+		for(const auto& cityFrame : view.cities)
+		{
+			if(DaLegacyCity::LegacyNpcOccluded(*cityFrame, bounds, npcCenter, view.eye, checkWalls))
+			{
+				visible = false;
+				break;
+			}
+		}
+	}
+
+	NpcResult& result = m_NpcResults[&creature];
+	if(!(result.transform == creatureToWorld)) { result = NpcResult(); result.transform = creatureToWorld; }
+	if(forShadow)
+	{
+		result.shadowVisible = visible;
+		result.hasShadow = true;
+		if(!visible) { result.visible = false; result.hasVisible = true; }
+	}
+	else
+	{
+		result.visible = visible;
+		result.hasVisible = true;
+		if(visible) { result.shadowVisible = true; result.hasShadow = true; }
+	}
+	return visible;
 }
 
 AuAtomRenderInfo::AuAtomRenderInfo(QOpenGLWidget* pglw, AuSound* pal, AuGLModelMaker& pmm, AuGLModelCache& mc,

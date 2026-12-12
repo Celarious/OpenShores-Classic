@@ -19,6 +19,7 @@
 #include <QThread>
 #include <limits>
 #include <cmath>
+#include <cstdint>
 
 const bool s_DebugGLSL = false;									// Set true to see debug messages generated in this file.
 
@@ -62,6 +63,86 @@ bool AuGLVAO::IntersectsFrustum(const AuViewFrustum& frustum, const AuMatrix4x4&
 		std::abs(matrix[1])*extent.x + std::abs(matrix[5])*extent.y + std::abs(matrix[9])*extent.z + padding,
 		std::abs(matrix[2])*extent.x + std::abs(matrix[6])*extent.y + std::abs(matrix[10])*extent.z + padding);
 	return frustum.IntersectsBox(center - transformedExtent, center + transformedExtent);
+}
+
+void AuGLVAO::DrawGLChunks(const QVector<AuGLVAOChunk>& chunks, const AuViewFrustum* frustum,
+		const AuPoint* eyeLocal, double horizonRadius, double maxChunkRadius) const
+{
+	if(!m_Indices || chunks.isEmpty())
+	{
+		DrawGL();
+		return;
+	}
+
+	bool useHorizon = false;
+	AuPoint eyeDir;
+	double cosHorizon = 0.0, sinHorizon = 0.0;
+	if(eyeLocal && horizonRadius > 0.0)
+	{
+		const double eyeDist = eyeLocal->Length();
+		if(eyeDist > horizonRadius + 1.0)
+		{
+			eyeDir = *eyeLocal / eyeDist;
+			if(maxChunkRadius > horizonRadius + 1.0)
+			{
+				const double theta = std::acos(horizonRadius / eyeDist) + std::acos(horizonRadius / maxChunkRadius);
+				if(theta < 2.5)
+				{
+					useHorizon = true;
+					cosHorizon = std::cos(theta);
+					sinHorizon = std::sin(theta);
+				}
+			}
+			else
+			{
+				useHorizon = true;
+				cosHorizon = horizonRadius / eyeDist;
+				sinHorizon = std::sqrt(qMax(0.0, 1.0 - cosHorizon * cosHorizon));
+			}
+		}
+	}
+
+	thread_local QVector<GLsizei> counts;
+	thread_local QVector<const GLvoid*> offsets;
+	counts.clear();
+	offsets.clear();
+	GLuint totalIndices = 0;
+
+	for(int i = 0; i < chunks.size(); ++i)
+	{
+		const AuGLVAOChunk& chunk = chunks.at(i);
+		if(chunk.indexCount <= 0)
+			continue;
+		if(useHorizon && chunk.cosRadius > 0.85f)
+		{
+			const double minDot = cosHorizon * chunk.cosRadius - sinHorizon * chunk.sinRadius;
+			if(eyeDir.Dot(chunk.sphereDir) < minDot)
+				continue;
+		}
+		if(frustum && !frustum->IntersectsBox(chunk.boundsMin, chunk.boundsMax))
+			continue;
+
+		const uintptr_t byteOffset = static_cast<uintptr_t>(chunk.firstIndex) * sizeof(GLuint);
+		if(!counts.isEmpty())
+		{
+			const uintptr_t prevEnd = reinterpret_cast<uintptr_t>(offsets.last())
+					+ static_cast<uintptr_t>(counts.last()) * sizeof(GLuint);
+			if(prevEnd == byteOffset)
+			{
+				counts.last() += chunk.indexCount;
+				totalIndices += static_cast<GLuint>(chunk.indexCount);
+				continue;
+			}
+		}
+		counts.append(chunk.indexCount);
+		offsets.append(reinterpret_cast<const GLvoid*>(byteOffset));
+		totalIndices += static_cast<GLuint>(chunk.indexCount);
+	}
+
+	if(counts.size() == 1)
+		DrawGLRange(counts.at(0), offsets.at(0));
+	else if(counts.size() > 1)
+		DrawGLMulti(counts.constData(), offsets.constData(), counts.size(), totalIndices);
 }
 
 // Compressed source loaded from glsl.har. Only contains data during Initialize.

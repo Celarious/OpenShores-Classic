@@ -42,9 +42,14 @@ void main()
 		for(int x=0; x<2; x++)
 		{
 			ivec2 p = clamp(i + ivec2(x, y), ivec2(0), size - 1);
-			float sd = texelFetch(texDist, p, 0).g;
-			float diff = abs(log(max(sd, 1.)) - log(max(sceneDist, 1.)));
+			vec2 dists = texelFetch(texDist, p, 0).rg;
+			float cd = dists.r;
+			float sd = dists.g;
 			vec4 s = c4[y*2 + x];
+			// Do not bleed a distant cloud onto a closer foreground surface (e.g., thin or dithered foliage).
+			if(sceneDist < 1e6 && s.a > 0. && cd > sceneDist)
+				continue;
+			float diff = abs(log(max(sd, 1.)) - log(max(sceneDist, 1.)));
 			float w = (x == 1 ? f.x : 1. - f.x)*(y == 1 ? f.y : 1. - f.y)/(.002 + diff*diff*40.);
 			sum += s*w;
 			weight += w;
@@ -54,5 +59,7 @@ void main()
 				nearestS = s;
 			}
 		}
+	if(weight <= 1e-5 && nearestD >= 1e19)
+		discard;
 	fragColor = (weight > 1e-5 ? sum/weight : nearestS)*fade;
 }

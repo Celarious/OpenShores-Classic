@@ -82,6 +82,7 @@ DaWorldRingSection::DaWorldRingSection()
 	m_byWater = 0;
 	m_ControlCenterActive = false;
 	m_FloraVAOsHigh = 0;
+	m_FloraVAOsFar = 0;
 	m_HengeColumn = 0;
 	m_HengeFirePit = 0;
 	m_HengeRock = 0;
@@ -155,18 +156,9 @@ DaWorldRingSection::~DaWorldRingSection()
 		qDebug() << "DaWorldRingSection::~DaWorldRingSection - Shadow Square =" << m_ShadowSquare.VAO();
 #endif
 */
-	if(m_FloraVAOsHigh)
-	{
-		// We must delete the individually allocated vao objects in this array.
-		int maxFlora = PLANT_VAOS * AuFloraDNA::Zones * (1 + ZONE_TREES + ZONE_SHRUBS) * ResourceZones();
-		AuGLVAO** pvao = m_FloraVAOsHigh;
-		for(int flora=0; flora<maxFlora; flora++, pvao++)
-			if(*pvao)
-				delete *pvao;
-
-		// Now we can delete the array itself.
-		delete [] m_FloraVAOsHigh;
-	}
+	const int maxFlora = PLANT_VAOS * AuFloraDNA::Zones * (1 + ZONE_TREES + ZONE_SHRUBS) * ResourceZones();
+	DeleteFloraVAOArray(m_FloraVAOsHigh, maxFlora);
+	DeleteFloraVAOArray(m_FloraVAOsFar, maxFlora);
 
 	if(m_RockVAOs)
 	{
@@ -255,6 +247,7 @@ DaWorldRingSection::DaWorldRingSection(const DaWorldRingSection &rhs) : DaWorldL
 	m_Atmosphere = AuGLVAO();
 	m_Clouds = AuGLVAO();
 	m_FloraVAOsHigh = 0;
+	m_FloraVAOsFar = 0;
 	m_Hull = AuGLVAO();
 	m_NearGlobe = AuGLVAO();
 	m_Obelisk = AuGLVAO();
@@ -5113,6 +5106,7 @@ void DaWorldRingSection::DeleteDeviceObjects(AuAtomRenderInfo& ari)
 		ari.mm.DeleteRingworldSectionModel(Id());
 
 		m_AtGlobe.m_Low = AuGLVAO();
+		m_AtGlobe.m_LowChunks.clear();
 		m_AtGlobe.m_TriVAOs.clear();
 	}
 
@@ -5135,15 +5129,9 @@ void DaWorldRingSection::DeleteDeviceObjects(AuAtomRenderInfo& ari)
 
 void DaWorldRingSection::DeleteFloraDeviceObjects(AuGLEffects& re, AuGLModelMaker& mm)
 {
-	if(m_FloraVAOsHigh)
-	{
-		// We must delete the individually allocated vao objects in this array.
-		int maxFlora = PLANT_VAOS * AuFloraDNA::Zones * (1 + ZONE_TREES + ZONE_SHRUBS) * ResourceZones();
-		AuGLVAO** pvao = m_FloraVAOsHigh;
-		for(int flora=0; flora<maxFlora; flora++, pvao++)
-			if(*pvao)
-				(*pvao)->DeleteGL();
-	}
+	const int maxFlora = PLANT_VAOS * AuFloraDNA::Zones * (1 + ZONE_TREES + ZONE_SHRUBS) * ResourceZones();
+	ReleaseFloraVAOGLs(m_FloraVAOsHigh, maxFlora);
+	ReleaseFloraVAOGLs(m_FloraVAOsFar, maxFlora);
 
 	// Kill any processes making plants, if any.
 	mm.DeleteFloraModel(Id());
@@ -8678,7 +8666,7 @@ void DaWorldRingSection::RenderSunShadowDepth(AuAtomRenderInfo& ari, AuModelMatr
 		AuGLSLFloraDepth& shader = ari.re->GLSL().FloraDepthShader();
 		shader.SetModelView(model);
 		if(m_pFlora && m_FloraVAOsHigh)
-			RenderPlantShadowInstances(*ari.re, model, sp, m_pFlora, m_FloraVAOsHigh, m_Grass);
+			RenderPlantShadowInstances(*ari.re, model, sp, m_pFlora, m_FloraVAOsHigh, m_Grass, m_FloraVAOsFar);
 		if(m_RockVAOs && !m_Rocks.isEmpty())
 			RenderRockShadowInstances(*ari.re, model, sp, m_RockVAOs, s_TexRock);
 		return;
@@ -9163,7 +9151,7 @@ void DaWorldRingSection::RenderAtGlobe(const AuMatrix4x4& projection, const AuMa
 	// Display low tessellation of globe.
 	m_AtGlobe.m_Low.SelectGL();
 	if(!cull || m_AtGlobe.m_Low.IntersectsFrustum(frustum))
-		m_AtGlobe.m_Low.DrawGL();
+		m_AtGlobe.m_Low.DrawGLChunks(m_AtGlobe.m_LowChunks, cull ? &frustum : 0);
 	m_AtGlobe.m_Low.DeselectGL();
 	ari.re->GLSL().RingworldLitFloraShader().Deselect();
 
@@ -9190,16 +9178,11 @@ void DaWorldRingSection::RenderFlora(const AuMatrix4x4& projection, const AuMatr
 		return;
 
 	Q_ASSERT(m_pFlora);
+	const int maxFlora = PLANT_VAOS * AuFloraDNA::Zones * (1 + ZONE_TREES + ZONE_SHRUBS) * ResourceZones();
 	if(!m_FloraVAOsHigh)
-	{
-		// We will create a static array big enough for every possible VAO. We will only create the individual VAOs as they are
-		// referenced so we don't do all that grunt work at once.
-		int maxFlora = PLANT_VAOS * AuFloraDNA::Zones * (1 + ZONE_TREES + ZONE_SHRUBS) * ResourceZones();
-		m_FloraVAOsHigh = new AuGLVAO*[maxFlora];
-		AuGLVAO** pvao = m_FloraVAOsHigh;
-		for(int flora=0; flora<maxFlora; flora++, pvao++)
-			*pvao = 0;
-	}
+		m_FloraVAOsHigh = AllocateFloraVAOArray(maxFlora);
+	if(!m_FloraVAOsFar)
+		m_FloraVAOsFar = AllocateFloraVAOArray(maxFlora);
 
 	// Determine wind vectors.
 	AuPoint vup = -GravityDir(viewerPos);
@@ -9320,7 +9303,7 @@ void DaWorldRingSection::RenderFlora(const AuMatrix4x4& projection, const AuMatr
 	}
 
 	RenderPlantInstances(re, mm, re.GLSL().FloraRingworldShader(), model, frustum, groundPos, windVec,
-			m_pFlora, m_FloraVAOsHigh, m_Grass, false);
+			m_pFlora, m_FloraVAOsHigh, m_Grass, false, m_FloraVAOsFar);
 	re.GLSL().FloraRingworldShader().Deselect();
 
 	// Aquatic plants

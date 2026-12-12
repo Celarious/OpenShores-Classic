@@ -347,9 +347,23 @@ in vec4									vertColor;				// Incoming fragment color interpolated from the v
 in vec3									vertTexCoordFog;			// Incoming texture coordinate (xy) and fog density (z)
 
 out vec4								fragColor;				// Outgoing fragment color.
+flat in float							vertFade;
+
+float ditherThreshold()
+{
+	const float bayer[16] = float[16](0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.);
+	ivec2 p = ivec2(gl_FragCoord.xy) & 3;
+	return (bayer[p.y * 4 + p.x] + .5) / 16.;
+}
 
 void main()
 {
+	if(vertFade != 0.)
+	{
+		float d = ditherThreshold();
+		if(vertFade > 0. ? d < vertFade : d >= -vertFade)
+			discard;
+	}
 #ifdef PER_PIXEL_LIGHTING
 	fragColor = texture(tex, vertTexCoordFog.xy);
 	if(fragColor.a * vertLitScale.a < .15)

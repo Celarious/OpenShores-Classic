@@ -100,11 +100,13 @@ private:
 	float								m_SunShadowClipCos = 2;
 	AuPoint								m_SunShadowClipUp;
 	AuGLVAO								m_SeaGlobe;				// Vertex array object of the sea surface.
+	QVector<AuGLVAOChunk>				m_SeaChunks;			// Spatial chunks inside m_SeaGlobe's index buffer.
 	std::shared_ptr<AuSeaPreparation> m_SeaPreparation;
 	bool PrepareSeaGlobe(AuGLEffects& re, AuGLModelMaker& mm, bool bothLayers);
 	void DiscardSeaPreparation();
 	AuElapsedTimer						m_TerrainCleanupTime;
 	AuGLVAO								m_UnderseaGlobe;		// Vertex array object of the sea subsurface.
+	QVector<AuGLVAOChunk>				m_UnderseaChunks;		// Spatial chunks inside m_UnderseaGlobe's index buffer.
 	bool								m_ViewerNear;			// Near surface texture is updated while this is true.
 	AuWeather							m_Wx;					// weather model
 	float								m_WxMaxSP;

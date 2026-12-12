@@ -1311,7 +1311,7 @@ void AuVolClouds::DrawRingVolume(const AuVolCloudWorld& w, float fade, int scale
 		m_RE.glDrawArrays(GL_TRIANGLES, 0, 3);
 	}
 	Composite(lowW, lowH, fade, keep.Framebuffer(), m_TexColor, m_TexDist);
-	DrawGlare(w);
+	// DrawGlare(w); // Disabled for now (strobes through foliage/fog and bleeds through eclipsing bodies).
 }
 
 void AuVolClouds::DrawVolume(const AuVolCloudWorld& w, float, int scalePercent)
@@ -1413,7 +1413,7 @@ void AuVolClouds::DrawVolume(const AuVolCloudWorld& w, float, int scalePercent)
 	m_VolFrame++;
 
 	Composite(lowW, lowH, 1.f, keep.Framebuffer(), color, dist);
-	DrawGlare(w);
+	// DrawGlare(w); // Disabled for now (strobes through foliage/fog and bleeds through eclipsing bodies).
 }
 
 void AuVolClouds::DrawGlare(const AuVolCloudWorld& w)

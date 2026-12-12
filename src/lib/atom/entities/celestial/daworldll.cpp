@@ -248,6 +248,11 @@ float FloraLodFt(bool tree)
 			: qMax(80.f, sqrtf((float)g_Au.ShrubViewRangeFt2()) * .2f);
 }
 
+float GrassLodFt()
+{
+	return qMax(30.f, (float)g_Au.GrassViewRangeFt() * .35f);
+}
+
 float FloraLodBlend(float dist, float lodFt)
 {
 	const float band = lodFt * .2f;
@@ -288,7 +293,8 @@ void DaWorldLL::RenderPlantShadowInstances(AuGLEffects& re, const AuMatrix4x4& m
 	if(g_Au.ShadowGrassDistance() > 0)
 	{
 		double grassFt = g_Au.ShadowGrassDistance() * FeetPerMeter();
-		CollectPlantShadows(instances, grass, flora, meshes, model, sp, 5, qMin(grassFt * grassFt, g_Au.GrassViewRangeFt2() * .64));
+		CollectPlantShadows(instances, grass, flora, meshes, model, sp, 5, qMin(grassFt * grassFt, g_Au.GrassViewRangeFt2() * .64),
+				distantMeshes, GrassLodFt());
 	}
 	instances.Draw(re, re.GLSL().FloraDepthShader(), m_PlantShadowWind, false);
 }
@@ -326,7 +332,7 @@ void DaWorldLL::RenderRockInstances(AuGLEffects& re, AuGLModelMaker& mm, AuGLSLR
 		AuGlobeRock& rock = gi.value();
 		const AuPoint viewPt = model.Project(rock.Location());
 		const float rockAlpha = rock.ViewAlpha(33, viewPt, groundPos, range2, 20, cull);
-		if(rockAlpha <= 0.f) continue;
+		if(rockAlpha <= 0.f || (cull && !frustum.IntersectsSphere(viewPt, 25))) continue;
 
 		AuGLVAO*& vao = meshes[rock.m_VAOIndex];
 		if(!vao) vao = new AuGLVAO;
@@ -340,6 +346,31 @@ void DaWorldLL::RenderRockInstances(AuGLEffects& re, AuGLModelMaker& mm, AuGLSLR
 		instances.AddRock(vao, 0, rock, rockAlpha);
 	}
 	instances.DrawRocks(re, shader);
+}
+
+AuGLVAO** DaWorldLL::AllocateFloraVAOArray(int count)
+{
+	AuGLVAO** vaos = new AuGLVAO*[count];
+	for(int i = 0; i < count; ++i)
+		vaos[i] = 0;
+	return vaos;
+}
+
+void DaWorldLL::DeleteFloraVAOArray(AuGLVAO**& vaos, int count)
+{
+	if(!vaos) return;
+	for(int i = 0; i < count; ++i)
+		delete vaos[i];
+	delete [] vaos;
+	vaos = 0;
+}
+
+void DaWorldLL::ReleaseFloraVAOGLs(AuGLVAO** vaos, int count)
+{
+	if(!vaos) return;
+	for(int i = 0; i < count; ++i)
+		if(vaos[i])
+			vaos[i]->DeleteGL();
 }
 
 void DaWorldLL::CreateWoodyPlantMesh(AuGLEffects& re, AuGLVAO& mesh, const DePlanetFlora& flora, const AuGlobeFlora& plant,
@@ -372,7 +403,7 @@ void DaWorldLL::RenderPlantInstances(AuGLEffects& re, AuGLModelMaker& mm, AuGLSL
 			AuDice dice;
 			dice.Seed(GenSeed() + plant.m_VAOIndex);
 			if(type == DeFlora::GroundCover)
-				zone.CreateGroundCoverVAO(re, *mesh, region, dice, 2);
+				zone.CreateGroundCoverVAO(re, *mesh, region, dice, distant ? 1 : 2);
 			else if(aquatic)
 				zone.CreateShrubVAO(re, *mesh, region, plant.m_CID, dice, 2);
 			else
@@ -385,19 +416,32 @@ void DaWorldLL::RenderPlantInstances(AuGLEffects& re, AuGLModelMaker& mm, AuGLSL
 
 	const double grassRange = g_Au.GrassViewRangeFt();
 	const double fadeStart = grassRange * .8;
+	const float grassLod = GrassLodFt();
 	for(auto it = grass.cbegin(); it != grass.cend(); ++it)
 	{
 		const AuGlobeFlora& plant = it.value();
 		const double dist2 = plant.Location().Distance2(groundPos);
 		if(dist2 > g_Au.GrassViewRangeFt2()) continue;
-		if(!cull && dist2 > 4*4)
+		if(dist2 > 4*4)
 		{
 			const AuPoint view = model.Project(plant.Location());
-			if(view.z > 0 || (distantMeshes && !frustum.IntersectsSphere(view, 8))) continue;
+			if(cull)
+			{
+				if(!frustum.IntersectsSphere(view, 8)) continue;
+			}
+			else if(view.z > 0 || (distantMeshes && !frustum.IntersectsSphere(view, 8)))
+				continue;
 		}
 		const double distance = sqrt(dist2);
 		const float alpha = distance > fadeStart ? (grassRange - distance) / (grassRange - fadeStart) : 1.f;
-		queue(plant, it.key().LatitudeRegion(), DeFlora::GroundCover, alpha, false, 0.f);
+		const float blend = distantMeshes ? FloraLodBlend((float)distance, grassLod) : 0.f;
+		if(blend > 0.f && blend < 1.f && alpha >= 1.f)
+		{
+			queue(plant, it.key().LatitudeRegion(), DeFlora::GroundCover, alpha, false, blend);
+			queue(plant, it.key().LatitudeRegion(), DeFlora::GroundCover, alpha, true, -blend);
+		}
+		else
+			queue(plant, it.key().LatitudeRegion(), DeFlora::GroundCover, alpha, blend >= .5f, 0.f);
 	}
 
 	auto woodyPlant = [&](AuGlobeFlora& plant, AuFloraDNA::ZONE region, bool tree, float lodDistance)
@@ -405,7 +449,7 @@ void DaWorldLL::RenderPlantInstances(AuGLEffects& re, AuGLModelMaker& mm, AuGLSL
 		const AuPoint view = model.Project(plant.Location());
 		const double range2 = tree ? g_Au.TreeViewRangeFt2() : g_Au.ShrubViewRangeFt2();
 		const float alpha = plant.ViewAlpha(33, view, groundPos, range2, tree ? 250 : 50, cull);
-		if(alpha <= 0.f || (distantMeshes && !frustum.IntersectsSphere(view, tree ? 140 : 40))) return;
+		if(alpha <= 0.f || ((cull || distantMeshes) && !frustum.IntersectsSphere(view, tree ? 140 : 40))) return;
 		const DeFlora::TYPE type = tree ? DeFlora::Tree : DeFlora::Shrub;
 		const float blend = distantMeshes ? FloraLodBlend(sqrtf((float)view.Length2()), lodDistance) : 0.f;
 		if(blend > 0.f && blend < 1.f && alpha >= 1.f && !plant.m_CityR && !plant.m_CityG && !plant.m_CityB)

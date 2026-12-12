@@ -22,25 +22,27 @@ namespace
 	{
 		return axis == 0 ? point.x : axis == 1 ? point.y : point.z;
 	}
-	bool SegmentBox(const AuPoint& eye, const AuPoint& target, const AuPoint& minimum, const AuPoint& maximum)
+}
+
+bool AuLegacyScNpcOcclusion::SegmentBox(const AuPoint& eye, const AuPoint& target,
+	const AuPoint& minimum, const AuPoint& maximum)
+{
+	double enter = 0, exit = 1;
+	for(int axis = 0; axis < 3; ++axis)
 	{
-		double enter = 0, exit = 1;
-		for(int axis = 0; axis < 3; ++axis)
+		const double origin = Axis(eye, axis), delta = Axis(target, axis) - origin;
+		const double low = Axis(minimum, axis) - .001, high = Axis(maximum, axis) + .001;
+		if(std::abs(delta) < 1e-12)
 		{
-			const double origin = Axis(eye, axis), delta = Axis(target, axis) - origin;
-			const double low = Axis(minimum, axis) - .001, high = Axis(maximum, axis) + .001;
-			if(std::abs(delta) < 1e-12)
-			{
-				if(origin < low || origin > high) return false;
-				continue;
-			}
-			double a = (low - origin) / delta, b = (high - origin) / delta;
-			if(a > b) std::swap(a, b);
-			enter = std::max(enter, a); exit = std::min(exit, b);
-			if(enter > exit) return false;
+			if(origin < low || origin > high) return false;
+			continue;
 		}
-		return true;
+		double a = (low - origin) / delta, b = (high - origin) / delta;
+		if(a > b) std::swap(a, b);
+		enter = std::max(enter, a); exit = std::min(exit, b);
+		if(enter > exit) return false;
 	}
+	return true;
 }
 
 void AuLegacyScNpcOcclusion::Add(const AuScTriRenderList& triangles, quint16 doorId)

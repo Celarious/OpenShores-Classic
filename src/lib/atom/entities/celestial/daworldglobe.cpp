@@ -510,7 +510,9 @@ DaWorldGlobe::DaWorldGlobe(const DaWorldGlobe &rhs) : DaWorldSphere(rhs)
 	m_NearGlobe = AuGLVAO();
 	m_RockVAOs = 0;
 	m_SeaGlobe = AuGLVAO();
+	m_SeaChunks.clear();
 	m_UnderseaGlobe = AuGLVAO();
+	m_UnderseaChunks.clear();
 	if(rhs.m_Surface && rhs.m_Surface != (QImage*)-1)
 		m_Surface = new QImage(*rhs.m_Surface);
 	else
@@ -1846,6 +1848,8 @@ void DaWorldGlobe::RenderLast(const AuMatrix4x4& projection, AuAtomRenderInfo& a
 struct AuSeaMesh
 {
 	QVector<GLfloat> positions, texCoords, tangents;
+	QVector<GLuint> indices;
+	QVector<AuGLVAOChunk> chunks;
 	AuPoint minimum, maximum;
 	bool boundsValid = false;
 };
@@ -1881,20 +1885,74 @@ double UnderseaRadius(double radius, int orbitZone)
 
 void PrepareSeaMesh(AuSeaMesh& output, double radius, int divisions, int texreps, bool undersea)
 {
+	Q_UNUSED(undersea);
 	AuGlobeLLTriList seaTris;
 	seaTris.CreateGlobeTriangles(divisions);
-	QList<AuGlobeTriTex> tris;							// Triangles that make up this model.
-	for(AuGlobeLLTriList::const_iterator ti = seaTris.cbegin(); ti != seaTris.cend(); ti++)
-	{
-		//if(VirginTerrainAltitudeMSL((*ti).m_LL0) > 1 &&
-				//VirginTerrainAltitudeMSL((*ti).m_LL1) > 1 &&
-				//VirginTerrainAltitudeMSL((*ti).m_LL2) > 1)
-			//continue;
 
+	struct SeaVertKey
+	{
+		GLfloat v[5];
+		bool operator==(const SeaVertKey& o) const { return !memcmp(v, o.v, sizeof v); }
+	};
+	struct SeaVertHash
+	{
+		size_t operator()(const SeaVertKey& k) const { return qHashBits(k.v, sizeof k.v); }
+	};
+
+	const int triCount = seaTris.count();
+	const int latBands = qBound(4, divisions / 16, 16);
+	const int lonBands = latBands * 2;
+	QVector<QVector<GLuint> > buckets(latBands * lonBands);
+
+	std::unordered_map<SeaVertKey, GLuint, SeaVertHash> seen;
+	seen.reserve(triCount);
+	output.positions.clear();
+	output.texCoords.clear();
+	output.tangents.clear();
+	output.indices.clear();
+	output.chunks.clear();
+	output.boundsValid = false;
+	output.positions.reserve((triCount / 2 + 64) * 3);
+	output.texCoords.reserve((triCount / 2 + 64) * 2);
+	output.tangents.reserve((triCount / 2 + 64) * 3);
+
+	auto addVertex = [&](const AuPoint& coord, float tx, float ty) -> GLuint
+	{
+		const GLfloat px = (GLfloat)coord.x == 0.f ? 0.f : (GLfloat)coord.x;
+		const GLfloat py = (GLfloat)coord.y == 0.f ? 0.f : (GLfloat)coord.y;
+		const GLfloat pz = (GLfloat)coord.z == 0.f ? 0.f : (GLfloat)coord.z;
+		const GLfloat u = tx == 0.f ? 0.f : tx;
+		const GLfloat v = ty == 0.f ? 0.f : ty;
+		const SeaVertKey key = {{ px, py, pz, u, v }};
+		auto it = seen.find(key);
+		if(it != seen.end())
+			return it->second;
+
+		const GLuint idx = static_cast<GLuint>(output.positions.size() / 3);
+		seen.emplace(key, idx);
+
+		AuPoint n = coord;
+		n.Unit();
+		AuPoint t;
+		n.ArbitraryAxis(t);
+
+		output.positions.append(px);
+		output.positions.append(py);
+		output.positions.append(pz);
+		output.texCoords.append(u);
+		output.texCoords.append(v);
+		output.tangents.append((GLfloat)t.x);
+		output.tangents.append((GLfloat)t.y);
+		output.tangents.append((GLfloat)t.z);
+		return idx;
+	};
+
+	for(AuGlobeLLTriList::const_iterator ti = seaTris.cbegin(); ti != seaTris.cend(); ++ti)
+	{
 		// Calculate triangle vertex coordinates.
-		AuPoint terCoord0 = (*ti).m_LL0.GlobeLocation(radius);
-		AuPoint terCoord1 = (*ti).m_LL1.GlobeLocation(radius);
-		AuPoint terCoord2 = (*ti).m_LL2.GlobeLocation(radius);
+		const AuPoint terCoord0 = (*ti).m_LL0.GlobeLocation(radius);
+		const AuPoint terCoord1 = (*ti).m_LL1.GlobeLocation(radius);
+		const AuPoint terCoord2 = (*ti).m_LL2.GlobeLocation(radius);
 
 		// Wrap texture properly at the seam.
 		float ll0long = (*ti).m_LL0.Longitude();
@@ -1908,93 +1966,111 @@ void PrepareSeaMesh(AuSeaMesh& output, double radius, int divisions, int texreps
 			ll2long = PIf;
 
 		// Calculate texture coordinates.
-		QPointF terTex0;
-		terTex0.setX((ll0long)/(PIf*2) * texreps * cosf((*ti).m_LL0.Latitude()));
-		terTex0.setY(((*ti).m_LL0.Latitude() + PIf/2)/PIf * texreps);
-		QPointF terTex1;
-		terTex1.setX((ll1long)/(PIf*2) * texreps * cosf((*ti).m_LL1.Latitude()));
-		terTex1.setY(((*ti).m_LL1.Latitude() + PIf/2)/PIf * texreps);
-		QPointF terTex2;
-		terTex2.setX((ll2long)/(PIf*2) * texreps * cosf((*ti).m_LL2.Latitude()));
-		terTex2.setY(((*ti).m_LL2.Latitude() + PIf/2)/PIf * texreps);
+		const float tx0 = (ll0long)/(PIf*2) * texreps * cosf((*ti).m_LL0.Latitude());
+		const float ty0 = ((*ti).m_LL0.Latitude() + PIf/2)/PIf * texreps;
+		const float tx1 = (ll1long)/(PIf*2) * texreps * cosf((*ti).m_LL1.Latitude());
+		const float ty1 = ((*ti).m_LL1.Latitude() + PIf/2)/PIf * texreps;
+		const float tx2 = (ll2long)/(PIf*2) * texreps * cosf((*ti).m_LL2.Latitude());
+		const float ty2 = ((*ti).m_LL2.Latitude() + PIf/2)/PIf * texreps;
 
-		// Construct a globe triangle.
-		AuGlobeTriTex tri;
-		tri.m_Vert0 = AuGlobeVertTex(terCoord0, terTex0);
-		tri.m_Vert1 = AuGlobeVertTex(terCoord1, terTex1);
-		tri.m_Vert2 = AuGlobeVertTex(terCoord2, terTex2);
+		const GLuint i0 = addVertex(terCoord0, tx0, ty0);
+		const GLuint i1 = addVertex(terCoord1, tx1, ty1);
+		const GLuint i2 = addVertex(terCoord2, tx2, ty2);
 
-		// Append the globe triangle to the list.
-		tris.append(tri);
+		const double midLat = ((*ti).m_LL0.Latitude() + (*ti).m_LL1.Latitude() + (*ti).m_LL2.Latitude()) / 3.0;
+		double midLon = (double(ll0long) + double(ll1long) + double(ll2long)) / 3.0;
+		if(midLon >= PI)
+			midLon -= 2.0 * PI;
+		const int latBin = qBound(0, static_cast<int>((midLat + PI * 0.5) / PI * latBands), latBands - 1);
+		const int lonBin = qBound(0, static_cast<int>((midLon + PI) / (2.0 * PI) * lonBands), lonBands - 1);
+
+		QVector<GLuint>& bucket = buckets[latBin * lonBands + lonBin];
+		bucket.append(i0);
+		bucket.append(i1);
+		bucket.append(i2);
 	}
 
-	// Store count of triangles in the far globe vertex array object.
-	unsigned int vertices = tris.count()*3;
-
-	// Copy surface triangles into gl array buffers.
-	output.positions.resize(vertices*3);
-	GLfloat* globePos = output.positions.data();		// vertices for triangles that make up the model.
-	output.texCoords.resize(vertices*2);
-	GLfloat* globeTex = output.texCoords.data();		// texture coords for each of the vertices
-	output.tangents.resize(vertices*3);
-	GLfloat* globeTan = output.tangents.data();		// tangent vectors
-
-	unsigned int globePosIdx = 0;
-	unsigned int globeTexIdx = 0;
-	unsigned int globeTanIdx = 0;
-	for(QList<AuGlobeTriTex>::const_iterator vi = tris.cbegin(); vi != tris.cend(); vi++)
+	output.indices.reserve(triCount * 3);
+	output.chunks.reserve(latBands * lonBands);
+	const GLfloat* posData = output.positions.constData();
+	const double invRadius = radius > 0.0 ? 1.0 / radius : 0.0;
+	for(int b = 0; b < buckets.size(); ++b)
 	{
-		// Calculate tangent vectors.
-		AuPoint n0 = (*vi).m_Vert0.m_Loc;
-		n0.Unit();
-		AuPoint t0;
-		n0.ArbitraryAxis(t0);
-		AuPoint n1 = (*vi).m_Vert1.m_Loc;
-		n1.Unit();
-		AuPoint t1;
-		n1.ArbitraryAxis(t1);
-		AuPoint n2 = (*vi).m_Vert2.m_Loc;
-		n2.Unit();
-		AuPoint t2;
-		n2.ArbitraryAxis(t2);
+		const QVector<GLuint>& bucket = buckets.at(b);
+		if(bucket.isEmpty())
+			continue;
 
-		globePos[globePosIdx++] = (float)(*vi).m_Vert0.m_Loc.x;
-		globePos[globePosIdx++] = (float)(*vi).m_Vert0.m_Loc.y;
-		globePos[globePosIdx++] = (float)(*vi).m_Vert0.m_Loc.z;
+		AuGLVAOChunk chunk;
+		chunk.firstIndex = static_cast<GLuint>(output.indices.size());
+		chunk.indexCount = static_cast<GLsizei>(bucket.size());
 
-		globeTex[globeTexIdx++] = (*vi).m_Vert0.m_TexCoord.x();
-		globeTex[globeTexIdx++] = (*vi).m_Vert0.m_TexCoord.y();
+		const GLuint firstVert = bucket.at(0);
+		AuPoint bMin(posData[firstVert * 3], posData[firstVert * 3 + 1], posData[firstVert * 3 + 2]);
+		AuPoint bMax(bMin);
+		AuPoint dirSum(0.0, 0.0, 0.0);
+		for(int k = 0; k < bucket.size(); ++k)
+		{
+			const GLuint vi = bucket.at(k);
+			const double x = posData[vi * 3];
+			const double y = posData[vi * 3 + 1];
+			const double z = posData[vi * 3 + 2];
+			if(x < bMin.x) bMin.x = x;
+			if(y < bMin.y) bMin.y = y;
+			if(z < bMin.z) bMin.z = z;
+			if(x > bMax.x) bMax.x = x;
+			if(y > bMax.y) bMax.y = y;
+			if(z > bMax.z) bMax.z = z;
+			dirSum.x += x * invRadius;
+			dirSum.y += y * invRadius;
+			dirSum.z += z * invRadius;
+		}
+		chunk.boundsMin = bMin;
+		chunk.boundsMax = bMax;
 
-		globeTan[globeTanIdx++] = (float)t0.x;
-		globeTan[globeTanIdx++] = (float)t0.y;
-		globeTan[globeTanIdx++] = (float)t0.z;
+		const double dirLen = dirSum.Length();
+		if(dirLen > 1.e-6 && invRadius > 0.0)
+		{
+			chunk.sphereDir = dirSum / dirLen;
+			double minDot = 1.0;
+			for(int k = 0; k < bucket.size(); ++k)
+			{
+				const GLuint vi = bucket.at(k);
+				const AuPoint unitV(posData[vi * 3] * invRadius, posData[vi * 3 + 1] * invRadius,
+						posData[vi * 3 + 2] * invRadius);
+				const double d = chunk.sphereDir.Dot(unitV);
+				if(d < minDot)
+					minDot = d;
+			}
+			minDot = qBound(-1.0, minDot - 1.e-4, 1.0);
+			chunk.cosRadius = static_cast<float>(minDot);
+			chunk.sinRadius = static_cast<float>(sqrt(qMax(0.0, 1.0 - minDot * minDot)));
+		}
+		else
+		{
+			chunk.sphereDir = AuPoint(0.0, 1.0, 0.0);
+			chunk.cosRadius = -1.f;
+			chunk.sinRadius = 0.f;
+		}
 
-		globePos[globePosIdx++] = (float)(*vi).m_Vert1.m_Loc.x;
-		globePos[globePosIdx++] = (float)(*vi).m_Vert1.m_Loc.y;
-		globePos[globePosIdx++] = (float)(*vi).m_Vert1.m_Loc.z;
+		if(!output.boundsValid)
+		{
+			output.minimum = bMin;
+			output.maximum = bMax;
+			output.boundsValid = true;
+		}
+		else
+		{
+			output.minimum.x = qMin(output.minimum.x, bMin.x);
+			output.minimum.y = qMin(output.minimum.y, bMin.y);
+			output.minimum.z = qMin(output.minimum.z, bMin.z);
+			output.maximum.x = qMax(output.maximum.x, bMax.x);
+			output.maximum.y = qMax(output.maximum.y, bMax.y);
+			output.maximum.z = qMax(output.maximum.z, bMax.z);
+		}
 
-		globeTex[globeTexIdx++] = (*vi).m_Vert1.m_TexCoord.x();
-		globeTex[globeTexIdx++] = (*vi).m_Vert1.m_TexCoord.y();
-
-		globeTan[globeTanIdx++] = (float)t1.x;
-		globeTan[globeTanIdx++] = (float)t1.y;
-		globeTan[globeTanIdx++] = (float)t1.z;
-
-		globePos[globePosIdx++] = (float)(*vi).m_Vert2.m_Loc.x;
-		globePos[globePosIdx++] = (float)(*vi).m_Vert2.m_Loc.y;
-		globePos[globePosIdx++] = (float)(*vi).m_Vert2.m_Loc.z;
-
-		globeTex[globeTexIdx++] = (*vi).m_Vert2.m_TexCoord.x();
-		globeTex[globeTexIdx++] = (*vi).m_Vert2.m_TexCoord.y();
-
-		globeTan[globeTanIdx++] = (float)t2.x;
-		globeTan[globeTanIdx++] = (float)t2.y;
-		globeTan[globeTanIdx++] = (float)t2.z;
+		output.indices += bucket;
+		output.chunks.append(chunk);
 	}
-	// SetBounds is a CPU scan; keep it with preparation rather than upload.
-	AuGLVAO bounds;
-	bounds.SetBounds(globePos, vertices, 3);
-	output.boundsValid = bounds.GetBounds(output.minimum, output.maximum);
 }
 
 class SeaPreparationTask : public QRunnable
@@ -2022,8 +2098,9 @@ public:
 };
 
 // One VAO creation, allocation, or <=1 MiB copy per call. The caller keeps
-// the VAO out of draw calls until every attribute buffer has been filled.
-bool UploadSeaMesh(AuGLEffects& re, AuGLVAO& vao, const AuSeaMesh& mesh, int& stage, int& offset, bool sliced)
+// the VAO out of draw calls until every attribute buffer and index buffer has been filled.
+bool UploadSeaMesh(AuGLEffects& re, AuGLVAO& vao, QVector<AuGLVAOChunk>& chunks, const AuSeaMesh& mesh,
+		int& stage, int& offset, bool sliced)
 {
 	if(stage == 0)
 	{
@@ -2032,49 +2109,82 @@ bool UploadSeaMesh(AuGLEffects& re, AuGLVAO& vao, const AuSeaMesh& mesh, int& st
 		++stage;
 		if(sliced) return false;
 	}
-	vao.SelectGL();
 	const QVector<GLfloat>* buffers[] = {&mesh.positions, &mesh.texCoords, &mesh.tangents};
 	const GLint components[] = {3, 2, 3};
 	if(!sliced)
 	{
 		// Preserve the synchronous GL path for modern and designer callers.
+		vao.SelectGL();
 		for(int buffer=0; buffer<3; ++buffer)
 		{
 			re.glBindBuffer(GL_ARRAY_BUFFER, vao.Buffer(buffer));
 			re.glBufferData(GL_ARRAY_BUFFER, buffers[buffer]->size()*sizeof(GLfloat), buffers[buffer]->constData(), GL_STATIC_DRAW);
 			re.glVertexAttribPointer(buffer, components[buffer], GL_FLOAT, GL_FALSE, 0, 0);
 		}
-		stage = 7;
+		re.glBindBuffer(GL_ARRAY_BUFFER, 0);
+		vao.DeselectGL();
+		vao.SetIndices(mesh.indices);
+		chunks = mesh.chunks;
+		stage = 9;
 	}
 	else if(stage <= 3)
 	{
 		const int buffer = stage - 1;
+		vao.SelectGL();
 		re.glBindBuffer(GL_ARRAY_BUFFER, vao.Buffer(buffer));
 		re.glBufferData(GL_ARRAY_BUFFER, buffers[buffer]->size()*sizeof(GLfloat), nullptr, GL_STATIC_DRAW);
 		re.glVertexAttribPointer(buffer, components[buffer], GL_FLOAT, GL_FALSE, 0, 0);
+		re.glBindBuffer(GL_ARRAY_BUFFER, 0);
+		vao.DeselectGL();
 		++stage;
 	}
-	else
+	else if(stage == 4)
 	{
-		const int buffer = stage - 4;
+		vao.AllocateIndexBuffer(static_cast<GLuint>(mesh.indices.size()));
+		++stage;
+	}
+	else if(stage <= 7)
+	{
+		const int buffer = stage - 5;
 		const QVector<GLfloat>& data = *buffers[buffer];
 		const int count = qMin(262144, data.size() - offset);
+		vao.SelectGL();
 		re.glBindBuffer(GL_ARRAY_BUFFER, vao.Buffer(buffer));
 		re.glBufferSubData(GL_ARRAY_BUFFER, offset*sizeof(GLfloat), count*sizeof(GLfloat), data.constData()+offset);
+		re.glBindBuffer(GL_ARRAY_BUFFER, 0);
+		vao.DeselectGL();
 		offset += count;
 		if(offset == data.size()) { offset = 0; ++stage; }
 	}
-	re.glBindBuffer(GL_ARRAY_BUFFER, 0);
-	vao.DeselectGL();
-	return stage == 7;
+	else
+	{
+		const int count = qMin(262144, mesh.indices.size() - offset);
+		vao.UploadIndexSubData(static_cast<GLuint>(offset), static_cast<GLuint>(count), mesh.indices.constData() + offset);
+		offset += count;
+		if(offset == mesh.indices.size())
+		{
+			chunks = mesh.chunks;
+			offset = 0;
+			++stage;
+		}
+	}
+	return stage == 9;
 }
 }
 
 void DaWorldGlobe::DiscardSeaPreparation()
 {
 	if(!m_SeaPreparation) return;
-	if(m_SeaPreparation->surface && m_SeaGlobe.VAO()) m_SeaGlobe.DeleteGL();
-	if(m_SeaPreparation->undersea && m_UnderseaGlobe.VAO()) m_UnderseaGlobe.DeleteGL();
+	if(m_SeaPreparation->surface && m_SeaGlobe.VAO())
+	{
+		m_SeaGlobe.DeleteGL();
+		m_SeaChunks.clear();
+	}
+	if(m_SeaPreparation->undersea && m_UnderseaGlobe.VAO())
+	{
+		m_UnderseaGlobe.DeleteGL();
+		m_UnderseaChunks.clear();
+	}
 	m_SeaPreparation.reset();
 }
 
@@ -2104,7 +2214,8 @@ bool DaWorldGlobe::PrepareSeaGlobe(AuGLEffects& re, AuGLModelMaker& mm, bool bot
 	AuSeaPreparation& job = *m_SeaPreparation;
 	if(job.layer == 0 && !job.surface) job.layer = 1;
 	AuGLVAO& vao = job.layer == 0 ? m_SeaGlobe : m_UnderseaGlobe;
-	if(!UploadSeaMesh(re, vao, job.meshes[job.layer], job.stage, job.offset, true)) return false;
+	QVector<AuGLVAOChunk>& chunks = job.layer == 0 ? m_SeaChunks : m_UnderseaChunks;
+	if(!UploadSeaMesh(re, vao, chunks, job.meshes[job.layer], job.stage, job.offset, true)) return false;
 	if(job.layer == 0 && job.undersea)
 	{
 		job.layer = 1;
@@ -2138,7 +2249,7 @@ void DaWorldGlobe::RenderSeaGlobe(const AuMatrix4x4& projection, const AuMatrix4
 			AuSeaMesh mesh;
 			PrepareSeaMesh(mesh, SeaLevelRadius(), SeaLevelEquatorDivisions()*6, SeaLevelEquatorDivisions()*3, false);
 			int stage = 0, offset = 0;
-			UploadSeaMesh(re, m_SeaGlobe, mesh, stage, offset, false);
+			UploadSeaMesh(re, m_SeaGlobe, m_SeaChunks, mesh, stage, offset, false);
 		}
 		if(bothLayers && !m_UnderseaGlobe.VAO())
 		{
@@ -2146,17 +2257,28 @@ void DaWorldGlobe::RenderSeaGlobe(const AuMatrix4x4& projection, const AuMatrix4
 			PrepareSeaMesh(mesh, UnderseaRadius(SeaLevelRadius(), OrbitZone()),
 					SeaLevelEquatorDivisions(), SeaLevelEquatorDivisions(), true);
 			int stage = 0, offset = 0;
-			UploadSeaMesh(re, m_UnderseaGlobe, mesh, stage, offset, false);
+			UploadSeaMesh(re, m_UnderseaGlobe, m_UnderseaChunks, mesh, stage, offset, false);
 		}
 	}
 
-	if(re.FrustumCulling())
+	const bool cull = re.FrustumCulling();
+	const AuViewFrustum frustum = cull ? AuViewFrustum(projection * model) : AuViewFrustum();
+	if(cull)
 	{
-		const AuViewFrustum frustum(projection * model);
 		if(!m_SeaGlobe.IntersectsFrustum(frustum)
 			&& (!bothLayers || !m_UnderseaGlobe.IntersectsFrustum(frustum)))
 			return;
 	}
+	const AuPoint seaEyeLoc = model.UnProject(re.EyeLocation());
+	const AuPoint* horizonEye = (cull && !showUndersideOfSurface) ? &seaEyeLoc : 0;
+	const double seaHorizonR = SeaLevelRadius();
+	const double underseaHorizonR = UnderseaRadius(seaHorizonR, OrbitZone());
+	auto drawSea = [&](const AuGLVAO& vao, const QVector<AuGLVAOChunk>& chunks, double horizonR)
+	{
+		vao.SelectGL();
+		vao.DrawGLChunks(chunks, cull ? &frustum : 0, horizonEye, horizonR);
+		vao.DeselectGL();
+	};
 
 	if(g_Au.BumpMapSeas())
 	{
@@ -2211,9 +2333,7 @@ void DaWorldGlobe::RenderSeaGlobe(const AuMatrix4x4& projection, const AuMatrix4
 				}
 
 				// Display the opaque lower layer.
-				m_UnderseaGlobe.SelectGL();
-				m_UnderseaGlobe.DrawGL();
-				m_UnderseaGlobe.DeselectGL();
+				drawSea(m_UnderseaGlobe, m_UnderseaChunks, underseaHorizonR);
 
 				re.GLSL().LavaNoBumpShader().Deselect();
 			}
@@ -2269,9 +2389,7 @@ void DaWorldGlobe::RenderSeaGlobe(const AuMatrix4x4& projection, const AuMatrix4
 				re.glDisable(GL_CULL_FACE);
 
 			// Inferno zone. Lava is not transparent.
-			m_SeaGlobe.SelectGL();
-			m_SeaGlobe.DrawGL();
-			m_SeaGlobe.DeselectGL();
+			drawSea(m_SeaGlobe, m_SeaChunks, seaHorizonR);
 
 			// Restore face culling if we changed it.
 			if(showUndersideOfSurface)
@@ -2348,9 +2466,7 @@ void DaWorldGlobe::RenderSeaGlobe(const AuMatrix4x4& projection, const AuMatrix4
 				re.glEnable(GL_BLEND);
 				re.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-				m_SeaGlobe.SelectGL();
-				m_SeaGlobe.DrawGL();
-				m_SeaGlobe.DeselectGL();
+				drawSea(m_SeaGlobe, m_SeaChunks, seaHorizonR);
 
 				re.glDisable(GL_BLEND);
 
@@ -2412,9 +2528,7 @@ void DaWorldGlobe::RenderSeaGlobe(const AuMatrix4x4& projection, const AuMatrix4
 					}
 
 					// Display the opaque lower layer.
-					m_UnderseaGlobe.SelectGL();
-					m_UnderseaGlobe.DrawGL();
-					m_UnderseaGlobe.DeselectGL();
+					drawSea(m_UnderseaGlobe, m_UnderseaChunks, underseaHorizonR);
 
 					re.GLSL().WaterNoBumpNoHoleShader().Deselect();
 				}
@@ -2476,9 +2590,7 @@ void DaWorldGlobe::RenderSeaGlobe(const AuMatrix4x4& projection, const AuMatrix4
 				re.glEnable(GL_BLEND);
 				re.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-				m_SeaGlobe.SelectGL();
-				m_SeaGlobe.DrawGL();
-				m_SeaGlobe.DeselectGL();
+				drawSea(m_SeaGlobe, m_SeaChunks, seaHorizonR);
 
 				re.glDisable(GL_BLEND);
 
@@ -2542,9 +2654,7 @@ void DaWorldGlobe::RenderSeaGlobe(const AuMatrix4x4& projection, const AuMatrix4
 			if(bothLayers)
 			{
 				// Display the opaque lower layer.
-				m_UnderseaGlobe.SelectGL();
-				m_UnderseaGlobe.DrawGL();
-				m_UnderseaGlobe.DeselectGL();
+				drawSea(m_UnderseaGlobe, m_UnderseaChunks, underseaHorizonR);
 			}
 
 			// Prepare for rendering the sea surface.
@@ -2554,9 +2664,7 @@ void DaWorldGlobe::RenderSeaGlobe(const AuMatrix4x4& projection, const AuMatrix4
 				re.glDisable(GL_CULL_FACE);
 
 			// Inferno zone. Lava is not transparent.
-			m_SeaGlobe.SelectGL();
-			m_SeaGlobe.DrawGL();
-			m_SeaGlobe.DeselectGL();
+			drawSea(m_SeaGlobe, m_SeaChunks, seaHorizonR);
 
 			// Restore face culling if we changed it.
 			if(showUndersideOfSurface)
@@ -2624,9 +2732,7 @@ void DaWorldGlobe::RenderSeaGlobe(const AuMatrix4x4& projection, const AuMatrix4
 					re.GLSL().WaterNoBumpShader().SetAmbientLight(ambientLight);
 
 					// Display the opaque lower layer.
-					m_UnderseaGlobe.SelectGL();
-					m_UnderseaGlobe.DrawGL();
-					m_UnderseaGlobe.DeselectGL();
+					drawSea(m_UnderseaGlobe, m_UnderseaChunks, underseaHorizonR);
 				}
 
 				// Prepare for rendering the sea surface.
@@ -2645,9 +2751,7 @@ void DaWorldGlobe::RenderSeaGlobe(const AuMatrix4x4& projection, const AuMatrix4
 				re.glEnable(GL_BLEND);
 				re.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-				m_SeaGlobe.SelectGL();
-				m_SeaGlobe.DrawGL();
-				m_SeaGlobe.DeselectGL();
+				drawSea(m_SeaGlobe, m_SeaChunks, seaHorizonR);
 
 				re.glDisable(GL_BLEND);
 
@@ -2707,9 +2811,7 @@ void DaWorldGlobe::RenderSeaGlobe(const AuMatrix4x4& projection, const AuMatrix4
 					re.GLSL().WaterNoBumpNoHoleShader().SetAmbientLight(ambientLight);
 
 					// Display the opaque lower layer.
-					m_UnderseaGlobe.SelectGL();
-					m_UnderseaGlobe.DrawGL();
-					m_UnderseaGlobe.DeselectGL();
+					drawSea(m_UnderseaGlobe, m_UnderseaChunks, underseaHorizonR);
 				}
 
 				// Prepare for rendering the sea surface.
@@ -2728,9 +2830,7 @@ void DaWorldGlobe::RenderSeaGlobe(const AuMatrix4x4& projection, const AuMatrix4
 				re.glEnable(GL_BLEND);
 				re.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-				m_SeaGlobe.SelectGL();
-				m_SeaGlobe.DrawGL();
-				m_SeaGlobe.DeselectGL();
+				drawSea(m_SeaGlobe, m_SeaChunks, seaHorizonR);
 
 				re.glDisable(GL_BLEND);
 
@@ -5160,14 +5260,21 @@ void DaWorldGlobe::DeleteDeviceObjects(AuAtomRenderInfo& ari)
 		ari.mm.DeleteGlobeModel(Id());
 
 		m_AtGlobe.m_Low = AuGLVAO();
+		m_AtGlobe.m_LowChunks.clear();
 		m_AtGlobe.m_TriVAOs.clear();
 	}
 
 	if(m_SeaGlobe.VAO())
+	{
 		m_SeaGlobe.DeleteGL();
+		m_SeaChunks.clear();
+	}
 
 	if(m_UnderseaGlobe.VAO())
+	{
 		m_UnderseaGlobe.DeleteGL();
+		m_UnderseaChunks.clear();
+	}
 
 	// Deletes all flora textures and textures that depend upon them.
 	DeleteFloraDeviceObjects(*ari.re, ari.mm);
@@ -7877,8 +7984,7 @@ void DaWorldGlobe::RenderSunShadowDepth(AuAtomRenderInfo& ari, AuModelMatrixHash
 		AuGLSLFloraDepth& shader = ari.re->GLSL().FloraDepthShader();
 		shader.SetModelView(model);
 		if(m_pFlora && m_FloraVAOsHigh)
-			RenderPlantShadowInstances(*ari.re, model, sp, m_pFlora, m_FloraVAOsHigh, m_Grass,
-					g_Au.NewFlora() ? m_FloraVAOsFar : 0);
+			RenderPlantShadowInstances(*ari.re, model, sp, m_pFlora, m_FloraVAOsHigh, m_Grass, m_FloraVAOsFar);
 		if(m_RockVAOs && !m_Rocks.isEmpty())
 			RenderRockShadowInstances(*ari.re, model, sp, m_RockVAOs, s_TexRock);
 		return;
@@ -8432,6 +8538,17 @@ void DaWorldGlobe::RenderAtGlobe(const AuMatrix4x4& projection, const AuMatrix4x
 		//<< "clipCos" << clipCos;
 
 	// Render low tessellation of globe model, with shader configured to omit the portion near the viewer.
+	const AuPoint lowEyeLocal = model.UnProject(ari.re->EyeLocation());
+	const double lowHorizonR = radius + qMin(0.0f, m_AtGlobe.m_MinAltMSL);
+	const double lowMaxR = radius + qMax(0.0f, m_AtGlobe.m_MaxAltMSL) + 10.0;
+	auto drawLowGlobe = [&]()
+	{
+		m_AtGlobe.m_Low.SelectGL();
+		if(!cull || m_AtGlobe.m_Low.IntersectsFrustum(frustum))
+			m_AtGlobe.m_Low.DrawGLChunks(m_AtGlobe.m_LowChunks, cull ? &frustum : 0, cull ? &lowEyeLocal : 0,
+					lowHorizonR, lowMaxR);
+		m_AtGlobe.m_Low.DeselectGL();
+	};
 	if(CanHaveFlora())
 	{
 		//qDebug() << "GlobeLitFloraShader" << m_AtGlobe.m_MinAltMSL << m_AtGlobe.m_MaxAltMSL << m_AtGlobe.m_TexLookup;
@@ -8468,10 +8585,7 @@ void DaWorldGlobe::RenderAtGlobe(const AuMatrix4x4& projection, const AuMatrix4x
 		//AuGLTexture::OutputGlError("DaWorldGlobe::RenderAtGlobe lit.");
 
 		// Display low tessellation of globe.
-		m_AtGlobe.m_Low.SelectGL();
-		if(!cull || m_AtGlobe.m_Low.IntersectsFrustum(frustum))
-			m_AtGlobe.m_Low.DrawGL();
-		m_AtGlobe.m_Low.DeselectGL();
+		drawLowGlobe();
 		//AuGLTexture::OutputGlError("DaWorldGlobe::RenderAtGlobe rendered.");
 		ari.re->GLSL().GlobeLitFloraShader().Deselect();
 		//AuGLTexture::OutputGlError("DaWorldGlobe::RenderAtGlobe deselect.");
@@ -8509,10 +8623,7 @@ void DaWorldGlobe::RenderAtGlobe(const AuMatrix4x4& projection, const AuMatrix4x
 		}
 
 		// Display low tessellation of globe.
-		m_AtGlobe.m_Low.SelectGL();
-		if(!cull || m_AtGlobe.m_Low.IntersectsFrustum(frustum))
-			m_AtGlobe.m_Low.DrawGL();
-		m_AtGlobe.m_Low.DeselectGL();
+		drawLowGlobe();
 		ari.re->GLSL().GlobeLitShader().Deselect();
 	}
 	//AuGLTexture::OutputGlError("DaWorldGlobe::RenderAtGlobe finished globe.");
@@ -8700,7 +8811,7 @@ void DaWorldGlobe::RenderFlora(const AuMatrix4x4& projection, const AuMatrix4x4&
 	re.GLSL().FloraShader().SetAmbientLightUp(ambientUp.x, ambientUp.y, ambientUp.z);
 
 	RenderPlantInstances(re, mm, re.GLSL().FloraShader(), model, frustum, groundPos, windVec,
-			m_pFlora, m_FloraVAOsHigh, m_Grass, false, g_Au.NewFlora() ? m_FloraVAOsFar : 0);
+			m_pFlora, m_FloraVAOsHigh, m_Grass, false, m_FloraVAOsFar);
 	re.GLSL().FloraShader().Deselect();
 
 	// Aquatic plants

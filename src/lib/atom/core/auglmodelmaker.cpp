@@ -27,6 +27,9 @@
 #include <QFile>
 #include <QTextStream>
 #include <QThreadPool>
+#include <cmath>
+#include <cstring>
+#include <unordered_map>
 
 #define ATGLOBE_MODEL_VER				0x15					// WGA12345 globe model files in temporary cache
 #define FLATGLOBE_MODEL_VER				0x15					// WGF12345 flat globe model files in temporary cache
@@ -3252,14 +3255,340 @@ void AuNearGlobeModel::run()
 
 //-+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
+namespace
+{
+inline GLfloat CleanZeroFloat(GLfloat f)
+{
+	return f == 0.f ? 0.f : f;
+}
+
+void BuildSphereSpatialChunks(const GLfloat* posData, int posStride, const QVector<GLuint>& rawIndices,
+		QVector<GLuint>& outIndices, QVector<AuGLVAOChunk>& outChunks,
+		AuPoint& boundsMin, AuPoint& boundsMax, bool& boundsValid, int latBands, int lonBands)
+{
+	outIndices.clear();
+	outChunks.clear();
+	boundsValid = false;
+	if(rawIndices.isEmpty())
+		return;
+
+	QVector<QVector<GLuint> > buckets(latBands * lonBands);
+	for(int k = 0; k + 2 < rawIndices.size(); k += 3)
+	{
+		const GLuint i0 = rawIndices.at(k);
+		const GLuint i1 = rawIndices.at(k + 1);
+		const GLuint i2 = rawIndices.at(k + 2);
+		const double cx = double(posData[i0 * posStride]) + double(posData[i1 * posStride]) + double(posData[i2 * posStride]);
+		const double cy = double(posData[i0 * posStride + 1]) + double(posData[i1 * posStride + 1]) + double(posData[i2 * posStride + 1]);
+		const double cz = double(posData[i0 * posStride + 2]) + double(posData[i1 * posStride + 2]) + double(posData[i2 * posStride + 2]);
+		const double len = std::sqrt(cx * cx + cy * cy + cz * cz);
+		int latBin = 0, lonBin = 0;
+		if(len > 1.e-6)
+		{
+			const double lat = std::asin(qBound(-1.0, cy / len, 1.0));
+			const double lon = std::atan2(cx, cz);
+			latBin = qBound(0, static_cast<int>((lat + PI * 0.5) / PI * latBands), latBands - 1);
+			lonBin = qBound(0, static_cast<int>((lon + PI) / (2.0 * PI) * lonBands), lonBands - 1);
+		}
+		QVector<GLuint>& bucket = buckets[latBin * lonBands + lonBin];
+		bucket.append(i0);
+		bucket.append(i1);
+		bucket.append(i2);
+	}
+
+	outIndices.reserve(rawIndices.size());
+	outChunks.reserve(latBands * lonBands);
+	for(int b = 0; b < buckets.size(); ++b)
+	{
+		const QVector<GLuint>& bucket = buckets.at(b);
+		if(bucket.isEmpty())
+			continue;
+
+		AuGLVAOChunk chunk;
+		chunk.firstIndex = static_cast<GLuint>(outIndices.size());
+		chunk.indexCount = static_cast<GLsizei>(bucket.size());
+
+		const GLuint firstV = bucket.at(0);
+		AuPoint bMin(posData[firstV * posStride], posData[firstV * posStride + 1], posData[firstV * posStride + 2]);
+		AuPoint bMax(bMin);
+		AuPoint dirSum(0.0, 0.0, 0.0);
+		for(int k = 0; k < bucket.size(); ++k)
+		{
+			const GLuint vi = bucket.at(k);
+			const double x = posData[vi * posStride];
+			const double y = posData[vi * posStride + 1];
+			const double z = posData[vi * posStride + 2];
+			if(x < bMin.x) bMin.x = x;
+			if(y < bMin.y) bMin.y = y;
+			if(z < bMin.z) bMin.z = z;
+			if(x > bMax.x) bMax.x = x;
+			if(y > bMax.y) bMax.y = y;
+			if(z > bMax.z) bMax.z = z;
+			const double vLen = std::sqrt(x * x + y * y + z * z);
+			if(vLen > 1.e-6)
+			{
+				dirSum.x += x / vLen;
+				dirSum.y += y / vLen;
+				dirSum.z += z / vLen;
+			}
+		}
+		chunk.boundsMin = bMin;
+		chunk.boundsMax = bMax;
+
+		const double dirLen = dirSum.Length();
+		if(dirLen > 1.e-6)
+		{
+			chunk.sphereDir = dirSum / dirLen;
+			double minDot = 1.0;
+			for(int k = 0; k < bucket.size(); ++k)
+			{
+				const GLuint vi = bucket.at(k);
+				const double x = posData[vi * posStride];
+				const double y = posData[vi * posStride + 1];
+				const double z = posData[vi * posStride + 2];
+				const double vLen = std::sqrt(x * x + y * y + z * z);
+				if(vLen > 1.e-6)
+				{
+					const double d = (chunk.sphereDir.x * x + chunk.sphereDir.y * y + chunk.sphereDir.z * z) / vLen;
+					if(d < minDot)
+						minDot = d;
+				}
+			}
+			minDot = qBound(-1.0, minDot - 1.e-4, 1.0);
+			chunk.cosRadius = static_cast<float>(minDot);
+			chunk.sinRadius = static_cast<float>(std::sqrt(qMax(0.0, 1.0 - minDot * minDot)));
+		}
+		else
+		{
+			chunk.sphereDir = AuPoint(0.0, 1.0, 0.0);
+			chunk.cosRadius = -1.f;
+			chunk.sinRadius = 0.f;
+		}
+
+		if(!boundsValid)
+		{
+			boundsMin = bMin;
+			boundsMax = bMax;
+			boundsValid = true;
+		}
+		else
+		{
+			boundsMin.x = qMin(boundsMin.x, bMin.x);
+			boundsMin.y = qMin(boundsMin.y, bMin.y);
+			boundsMin.z = qMin(boundsMin.z, bMin.z);
+			boundsMax.x = qMax(boundsMax.x, bMax.x);
+			boundsMax.y = qMax(boundsMax.y, bMax.y);
+			boundsMax.z = qMax(boundsMax.z, bMax.z);
+		}
+
+		outIndices += bucket;
+		outChunks.append(chunk);
+	}
+}
+
+void BuildAABBSpatialChunks(const GLfloat* posData, int posStride, int vertCount, const QVector<GLuint>& rawIndices,
+		QVector<GLuint>& outIndices, QVector<AuGLVAOChunk>& outChunks,
+		AuPoint& boundsMin, AuPoint& boundsMax, bool& boundsValid, int gridDivs)
+{
+	outIndices.clear();
+	outChunks.clear();
+	boundsValid = false;
+	if(vertCount <= 0 || rawIndices.isEmpty())
+		return;
+
+	boundsMin = AuPoint(posData[0], posData[1], posData[2]);
+	boundsMax = boundsMin;
+	for(int v = 1; v < vertCount; ++v)
+	{
+		const double x = posData[v * posStride];
+		const double y = posData[v * posStride + 1];
+		const double z = posData[v * posStride + 2];
+		if(x < boundsMin.x) boundsMin.x = x;
+		if(y < boundsMin.y) boundsMin.y = y;
+		if(z < boundsMin.z) boundsMin.z = z;
+		if(x > boundsMax.x) boundsMax.x = x;
+		if(y > boundsMax.y) boundsMax.y = y;
+		if(z > boundsMax.z) boundsMax.z = z;
+	}
+	boundsValid = true;
+
+	const double ext[3] = { boundsMax.x - boundsMin.x, boundsMax.y - boundsMin.y, boundsMax.z - boundsMin.z };
+	int minAxis = 0;
+	if(ext[1] < ext[minAxis]) minAxis = 1;
+	if(ext[2] < ext[minAxis]) minAxis = 2;
+	const int axis0 = (minAxis == 0) ? 1 : 0;
+	const int axis1 = (minAxis == 2) ? 1 : 2;
+	const double min0 = (axis0 == 0) ? boundsMin.x : (axis0 == 1 ? boundsMin.y : boundsMin.z);
+	const double min1 = (axis1 == 0) ? boundsMin.x : (axis1 == 1 ? boundsMin.y : boundsMin.z);
+	const double inv0 = ext[axis0] > 1.e-6 ? double(gridDivs) / ext[axis0] : 0.0;
+	const double inv1 = ext[axis1] > 1.e-6 ? double(gridDivs) / ext[axis1] : 0.0;
+
+	QVector<QVector<GLuint> > buckets(gridDivs * gridDivs);
+	for(int k = 0; k + 2 < rawIndices.size(); k += 3)
+	{
+		const GLuint i0 = rawIndices.at(k);
+		const GLuint i1 = rawIndices.at(k + 1);
+		const GLuint i2 = rawIndices.at(k + 2);
+		const double c0 = (double(posData[i0 * posStride + axis0]) + double(posData[i1 * posStride + axis0])
+				+ double(posData[i2 * posStride + axis0])) / 3.0;
+		const double c1 = (double(posData[i0 * posStride + axis1]) + double(posData[i1 * posStride + axis1])
+				+ double(posData[i2 * posStride + axis1])) / 3.0;
+		const int b0 = qBound(0, static_cast<int>((c0 - min0) * inv0), gridDivs - 1);
+		const int b1 = qBound(0, static_cast<int>((c1 - min1) * inv1), gridDivs - 1);
+		QVector<GLuint>& bucket = buckets[b1 * gridDivs + b0];
+		bucket.append(i0);
+		bucket.append(i1);
+		bucket.append(i2);
+	}
+
+	outIndices.reserve(rawIndices.size());
+	outChunks.reserve(gridDivs * gridDivs);
+	for(int b = 0; b < buckets.size(); ++b)
+	{
+		const QVector<GLuint>& bucket = buckets.at(b);
+		if(bucket.isEmpty())
+			continue;
+
+		AuGLVAOChunk chunk;
+		chunk.firstIndex = static_cast<GLuint>(outIndices.size());
+		chunk.indexCount = static_cast<GLsizei>(bucket.size());
+
+		const GLuint firstV = bucket.at(0);
+		AuPoint bMin(posData[firstV * posStride], posData[firstV * posStride + 1], posData[firstV * posStride + 2]);
+		AuPoint bMax(bMin);
+		for(int k = 0; k < bucket.size(); ++k)
+		{
+			const GLuint vi = bucket.at(k);
+			const double x = posData[vi * posStride];
+			const double y = posData[vi * posStride + 1];
+			const double z = posData[vi * posStride + 2];
+			if(x < bMin.x) bMin.x = x;
+			if(y < bMin.y) bMin.y = y;
+			if(z < bMin.z) bMin.z = z;
+			if(x > bMax.x) bMax.x = x;
+			if(y > bMax.y) bMax.y = y;
+			if(z > bMax.z) bMax.z = z;
+		}
+		chunk.boundsMin = bMin;
+		chunk.boundsMax = bMax;
+		chunk.sphereDir = AuPoint(0.0, 1.0, 0.0);
+		chunk.cosRadius = -1.f;
+		chunk.sinRadius = 0.f;
+
+		outIndices += bucket;
+		outChunks.append(chunk);
+	}
+}
+
+void ReorderInterleavedVertices(QVector<GLfloat>& verts, int floatStride, QVector<GLuint>& indices)
+{
+	const int vertCount = verts.size() / floatStride;
+	if(vertCount <= 0 || indices.isEmpty())
+		return;
+	const GLuint kUnused = ~GLuint(0);
+	QVector<GLuint> remap(vertCount, kUnused);
+	QVector<GLfloat> reordered;
+	reordered.reserve(verts.size());
+	GLuint nextIdx = 0;
+	const GLfloat* src = verts.constData();
+	for(int k = 0; k < indices.size(); ++k)
+	{
+		const GLuint oldIdx = indices.at(k);
+		GLuint mapped = remap.at(oldIdx);
+		if(mapped == kUnused)
+		{
+			mapped = nextIdx++;
+			remap[oldIdx] = mapped;
+			const GLfloat* v = src + static_cast<size_t>(oldIdx) * floatStride;
+			for(int c = 0; c < floatStride; ++c)
+				reordered.append(v[c]);
+		}
+		indices[k] = mapped;
+	}
+	verts.swap(reordered);
+}
+}
+
 AuGlobeModel::AuGlobeModel(const AuId& worldId, const AuTime& worldModTime, float worldRadius, bool worldCanHaveFlora,
 		bool cacheEnabled)
 {
 	m_CacheEnabled = cacheEnabled;
+	m_PreparedBoundsValid = false;
 	m_WorldCanHaveFlora = worldCanHaveFlora;
 	m_WorldId = worldId;
 	m_WorldModifyTime = worldModTime;
 	m_WorldRadius = worldRadius;
+}
+
+void AuGlobeModel::PrepareIndexedLowMesh()
+{
+	if(m_GlobeTris.isEmpty())
+		return;
+
+	struct LowVertKey
+	{
+		GLfloat v[11];
+		bool operator==(const LowVertKey& o) const { return !std::memcmp(v, o.v, sizeof v); }
+	};
+	struct LowVertHash
+	{
+		size_t operator()(const LowVertKey& k) const { return qHashBits(k.v, sizeof k.v); }
+	};
+
+	const int triCount = m_GlobeTris.count();
+	const float fMinHeight = m_WorldRadius + m_VAO.m_MinAltMSL;
+	const float altRange = m_VAO.m_MaxAltMSL - m_VAO.m_MinAltMSL;
+
+	std::unordered_map<LowVertKey, GLuint, LowVertHash> seen;
+	seen.reserve(triCount);
+	m_PreparedVerts.clear();
+	m_PreparedVerts.reserve((triCount / 2 + 64) * 11);
+
+	QVector<GLuint> rawIndices;
+	rawIndices.reserve(triCount * 3);
+
+	auto addVert = [&](const AuGlobeVertAltVegN& vert) -> GLuint
+	{
+		const LowVertKey key = {{
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_Loc.x)),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_Loc.y)),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_Loc.z)),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_Snow)),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_N.x)),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_N.y)),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_N.z)),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_TexCoord.x())),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_TexCoord.y())),
+			CleanZeroFloat(static_cast<GLfloat>((vert.m_Altitude - fMinHeight) / altRange)),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_Vegetation) / 100.f)
+		}};
+		auto it = seen.find(key);
+		if(it != seen.end())
+			return it->second;
+
+		const GLuint idx = static_cast<GLuint>(m_PreparedVerts.size() / 11);
+		seen.emplace(key, idx);
+		for(int c = 0; c < 11; ++c)
+			m_PreparedVerts.append(key.v[c]);
+		return idx;
+	};
+
+	for(QList<AuGlobeTriAltVegN>::const_iterator vi = m_GlobeTris.cbegin(); vi != m_GlobeTris.cend(); ++vi)
+	{
+		rawIndices.append(addVert((*vi).m_Vert0));
+		rawIndices.append(addVert((*vi).m_Vert1));
+		rawIndices.append(addVert((*vi).m_Vert2));
+	}
+
+	if(m_WorldRadius > 0.f)
+		BuildSphereSpatialChunks(m_PreparedVerts.constData(), 11, rawIndices, m_PreparedIndices, m_VAO.m_LowChunks,
+				m_PreparedBoundsMin, m_PreparedBoundsMax, m_PreparedBoundsValid, 12, 24);
+	else
+		BuildAABBSpatialChunks(m_PreparedVerts.constData(), 11, m_PreparedVerts.size() / 11, rawIndices, m_PreparedIndices,
+				m_VAO.m_LowChunks, m_PreparedBoundsMin, m_PreparedBoundsMax, m_PreparedBoundsValid, 4);
+
+	ReorderInterleavedVertices(m_PreparedVerts, 11, m_PreparedIndices);
+	m_GlobeTris.clear();
 }
 
 // Returns the VAO of this globe.
@@ -3271,203 +3600,35 @@ void AuGlobeModel::VAOs(AuOpenGLFunctions& GLf, AuAtGlobeVAO& vaos)
 	if(!IsDoneRunning())
 		return;
 
-	if(!m_VAO.m_Low.VAO() && !m_GlobeTris.isEmpty())
+	if(!m_VAO.m_Low.VAO() && !m_PreparedIndices.isEmpty())
 	{
-		const int vertices = m_GlobeTris.count()*3;				// Each triangle has 3 vertices.
+		const GLuint vertices = static_cast<GLuint>(m_PreparedVerts.size() / 11);
+		const GLsizei stride = static_cast<GLsizei>(11 * sizeof(GLfloat));
+		m_VAO.m_Low.CreateGL(GLf, vertices, 3);
+		if(m_PreparedBoundsValid)
+			m_VAO.m_Low.SetBounds(m_PreparedBoundsMin, m_PreparedBoundsMax);
 
-		// Copy surface triangles into gl array buffers.
-		if(m_WorldCanHaveFlora || true)
-		{
-			GLfloat* globePos = new GLfloat[vertices*4];		// vertices for triangles that make up the model.
-			GLfloat* globeN = new GLfloat[vertices*3];			// normals for vertices that make up the model.
-			GLfloat* globeTex = new GLfloat[vertices*4];		// texture coords, altitude, veg density for each vertex
-			float fMinHeight = m_WorldRadius + m_VAO.m_MinAltMSL;
-			float altRange = m_VAO.m_MaxAltMSL - m_VAO.m_MinAltMSL;	// Altitude range of all land, for altitude factor calc.
-			//qDebug() << "AuGlobeModel::VAOs" << m_VAO.m_MinAltMSL << m_VAO.m_MaxAltMSL << "rad" << m_WorldRadius;
+		m_VAO.m_Low.SelectGL();
 
-			unsigned int globePosIdx = 0;
-			unsigned int globeNIdx = 0;
-			unsigned int globeTexIdx = 0;
-			for(QList<AuGlobeTriAltVegN>::const_iterator vi = m_GlobeTris.cbegin(); vi != m_GlobeTris.cend(); vi++)
-			{
-				// Vertex 0
-				//if((*vi).m_Vert0.m_Altitude < fMinHeight)
-					//qDebug() << "vert0" << (*vi).m_Vert0.m_Loc << (*vi).m_Vert0.m_N << (*vi).m_Vert0.m_Snow
-						//<< (*vi).m_Vert0.m_TexCoord << (*vi).m_Vert0.m_Altitude << (*vi).m_Vert0.m_Vegetation << globePosIdx;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert0.m_Loc.x;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert0.m_Loc.y;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert0.m_Loc.z;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert0.m_Snow;
+		GLf.glBindBuffer(GL_ARRAY_BUFFER, m_VAO.m_Low.Buffer(0));
+		GLf.glBufferData(GL_ARRAY_BUFFER, m_PreparedVerts.size() * sizeof(GLfloat), m_PreparedVerts.constData(), GL_STATIC_DRAW);
+		GLf.glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, stride, 0);
+		GLf.glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<const void*>(4 * sizeof(GLfloat)));
+		GLf.glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<const void*>(7 * sizeof(GLfloat)));
 
-				globeN[globeNIdx++] = (float)(*vi).m_Vert0.m_N.x;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert0.m_N.y;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert0.m_N.z;
+		GLf.glBindBuffer(GL_ARRAY_BUFFER, 0);
+		m_VAO.m_Low.DeselectGL();
 
-				globeTex[globeTexIdx++] = (*vi).m_Vert0.m_TexCoord.x();
-				globeTex[globeTexIdx++] = (*vi).m_Vert0.m_TexCoord.y();
-				//Q_ASSERT((*vi).m_Vert0.m_Altitude >= fMinHeight);
-				//Q_ASSERT((*vi).m_Vert0.m_Altitude <= m_WorldRadius + m_VAO.m_MaxAltMSL);
-				globeTex[globeTexIdx++] = ((*vi).m_Vert0.m_Altitude - fMinHeight) / altRange;		// Altitude in range of 0..1.
-				globeTex[globeTexIdx++] = (float)(*vi).m_Vert0.m_Vegetation/100.f;
+		m_VAO.m_Low.SetIndices(m_PreparedIndices);
 
-				// Vertex 1
-				globePos[globePosIdx++] = (float)(*vi).m_Vert1.m_Loc.x;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert1.m_Loc.y;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert1.m_Loc.z;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert1.m_Snow;
-
-				globeN[globeNIdx++] = (float)(*vi).m_Vert1.m_N.x;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert1.m_N.y;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert1.m_N.z;
-
-				globeTex[globeTexIdx++] = (*vi).m_Vert1.m_TexCoord.x();
-				globeTex[globeTexIdx++] = (*vi).m_Vert1.m_TexCoord.y();
-				//Q_ASSERT((*vi).m_Vert1.m_Altitude >= fMinHeight);
-				//Q_ASSERT((*vi).m_Vert1.m_Altitude <= m_WorldRadius + m_VAO.m_MaxAltMSL);
-				globeTex[globeTexIdx++] = ((*vi).m_Vert1.m_Altitude - fMinHeight) / altRange;		// Altitude in range of 0..1.
-				globeTex[globeTexIdx++] = (float)(*vi).m_Vert1.m_Vegetation/100.f;
-
-				// Vertex 2
-				globePos[globePosIdx++] = (float)(*vi).m_Vert2.m_Loc.x;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert2.m_Loc.y;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert2.m_Loc.z;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert2.m_Snow;
-
-				globeN[globeNIdx++] = (float)(*vi).m_Vert2.m_N.x;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert2.m_N.y;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert2.m_N.z;
-
-				globeTex[globeTexIdx++] = (*vi).m_Vert2.m_TexCoord.x();
-				globeTex[globeTexIdx++] = (*vi).m_Vert2.m_TexCoord.y();
-				//Q_ASSERT((*vi).m_Vert2.m_Altitude >= fMinHeight);
-				//Q_ASSERT((*vi).m_Vert2.m_Altitude <= m_WorldRadius + m_VAO.m_MaxAltMSL);
-				globeTex[globeTexIdx++] = ((*vi).m_Vert2.m_Altitude - fMinHeight) / altRange;		// Altitude in range of 0..1.
-				globeTex[globeTexIdx++] = (float)(*vi).m_Vert2.m_Vegetation/100.f;
-			}
-
-			// Generate vertex array(s) for this object. We only need one.
-			m_VAO.m_Low.CreateGL(GLf, vertices, 3);
-			m_VAO.m_Low.SetBounds(globePos, vertices, 4);
-
-			// Select vertex array to construct.
-			m_VAO.m_Low.SelectGL();
-
-			// bind buffer for vertices and copy data into buffer.
-			GLf.glBindBuffer(GL_ARRAY_BUFFER, m_VAO.m_Low.Buffer(0));
-			GLf.glBufferData(GL_ARRAY_BUFFER, globePosIdx*sizeof(GLfloat), globePos, GL_STATIC_DRAW);
-			GLf.glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, 0);		// Describe the data in the buffer.
-
-			// bind buffer for normals and copy data into buffer.
-			GLf.glBindBuffer(GL_ARRAY_BUFFER, m_VAO.m_Low.Buffer(1));
-			GLf.glBufferData(GL_ARRAY_BUFFER, globeNIdx*sizeof(GLfloat), globeN, GL_STATIC_DRAW);
-			GLf.glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 0, 0);		// Describe the data in the buffer.
-
-			// bind buffer for texture coordinates and copy data into buffer.
-			GLf.glBindBuffer(GL_ARRAY_BUFFER, m_VAO.m_Low.Buffer(2));
-			GLf.glBufferData(GL_ARRAY_BUFFER, globeTexIdx*sizeof(GLfloat), globeTex, GL_STATIC_DRAW);
-			GLf.glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, 0, 0);		// Describe the data in the buffer.
-
-			GLf.glBindBuffer(GL_ARRAY_BUFFER, 0);
-
-			// Disable the vertex array object.
-			m_VAO.m_Low.DeselectGL();
-
-			delete [] globePos;
-			delete [] globeN;
-			delete [] globeTex;
-		}
-		else
-		{
-			GLfloat* globePos = new GLfloat[vertices*4];		// vertices for triangles that make up the model.
-			GLfloat* globeN = new GLfloat[vertices*3];			// normals for vertices that make up the model.
-			GLfloat* globeTex = new GLfloat[vertices*3];		// texture coords, altitude for each of the vertices
-			float fMinHeight = m_WorldRadius + m_VAO.m_MinAltMSL;
-			float altRange = m_VAO.m_MaxAltMSL - m_VAO.m_MinAltMSL;	// Altitude range of all land, for altitude factor calc.
-
-			unsigned int globePosIdx = 0;
-			unsigned int globeNIdx = 0;
-			unsigned int globeTexIdx = 0;
-			for(QList<AuGlobeTriAltVegN>::const_iterator vi = m_GlobeTris.cbegin(); vi != m_GlobeTris.cend(); vi++)
-			{
-				globePos[globePosIdx++] = (float)(*vi).m_Vert0.m_Loc.x;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert0.m_Loc.y;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert0.m_Loc.z;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert0.m_Snow;
-
-				globeN[globeNIdx++] = (float)(*vi).m_Vert0.m_N.x;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert0.m_N.y;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert0.m_N.z;
-
-				globeTex[globeTexIdx++] = (*vi).m_Vert0.m_TexCoord.x();
-				globeTex[globeTexIdx++] = (*vi).m_Vert0.m_TexCoord.y();
-				globeTex[globeTexIdx++] = ((*vi).m_Vert0.m_Altitude - fMinHeight) / altRange;		// Altitude in range of 0..1.
-
-				globePos[globePosIdx++] = (float)(*vi).m_Vert1.m_Loc.x;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert1.m_Loc.y;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert1.m_Loc.z;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert1.m_Snow;
-
-				globeN[globeNIdx++] = (float)(*vi).m_Vert1.m_N.x;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert1.m_N.y;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert1.m_N.z;
-
-				globeTex[globeTexIdx++] = (*vi).m_Vert1.m_TexCoord.x();
-				globeTex[globeTexIdx++] = (*vi).m_Vert1.m_TexCoord.y();
-				globeTex[globeTexIdx++] = ((*vi).m_Vert1.m_Altitude - fMinHeight) / altRange;		// Altitude in range of 0..1.
-
-				globePos[globePosIdx++] = (float)(*vi).m_Vert2.m_Loc.x;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert2.m_Loc.y;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert2.m_Loc.z;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert2.m_Snow;
-
-				globeN[globeNIdx++] = (float)(*vi).m_Vert2.m_N.x;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert2.m_N.y;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert2.m_N.z;
-
-				globeTex[globeTexIdx++] = (*vi).m_Vert2.m_TexCoord.x();
-				globeTex[globeTexIdx++] = (*vi).m_Vert2.m_TexCoord.y();
-				globeTex[globeTexIdx++] = ((*vi).m_Vert2.m_Altitude - fMinHeight) / altRange;		// Altitude in range of 0..1.
-			}
-
-			// Generate vertex array(s) for this object. We only need one.
-			m_VAO.m_Low.CreateGL(GLf, vertices, 3);
-			m_VAO.m_Low.SetBounds(globePos, vertices, 4);
-
-			// Select vertex array to construct.
-			m_VAO.m_Low.SelectGL();
-
-			// bind buffer for vertices and copy data into buffer.
-			GLf.glBindBuffer(GL_ARRAY_BUFFER, m_VAO.m_Low.Buffer(0));
-			GLf.glBufferData(GL_ARRAY_BUFFER, globePosIdx*sizeof(GLfloat), globePos, GL_STATIC_DRAW);
-			GLf.glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, 0);		// Describe the data in the buffer.
-
-			// bind buffer for normals and copy data into buffer.
-			GLf.glBindBuffer(GL_ARRAY_BUFFER, m_VAO.m_Low.Buffer(1));
-			GLf.glBufferData(GL_ARRAY_BUFFER, globeNIdx*sizeof(GLfloat), globeN, GL_STATIC_DRAW);
-			GLf.glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 0, 0);		// Describe the data in the buffer.
-
-			// bind buffer for texture coordinates and copy data into buffer.
-			GLf.glBindBuffer(GL_ARRAY_BUFFER, m_VAO.m_Low.Buffer(2));
-			GLf.glBufferData(GL_ARRAY_BUFFER, globeTexIdx*sizeof(GLfloat), globeTex, GL_STATIC_DRAW);
-			GLf.glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, 0, 0);		// Describe the data in the buffer.
-
-			GLf.glBindBuffer(GL_ARRAY_BUFFER, 0);
-
-			// Disable the vertex array object.
-			m_VAO.m_Low.DeselectGL();
-
-			delete [] globePos;
-			delete [] globeN;
-			delete [] globeTex;
-		}
-
-		// These triangles are no longer needed after the VAO has been created.
-		m_GlobeTris.clear();
+		m_PreparedVerts.clear();
+		m_PreparedIndices.clear();
 	}
 
 	// Return the VAOs and the large terrain triangles for the globe. Each large terrain triangle is the basis for the high
 	// tessellation patches of the globe, which are only created as needed.
 	vaos.m_Low = m_VAO.m_Low;
+	vaos.m_LowChunks = m_VAO.m_LowChunks;
 	vaos.m_MaxAltMSL = m_VAO.m_MaxAltMSL;
 	vaos.m_MinAltMSL = m_VAO.m_MinAltMSL;
 	vaos.m_TerrainTris = m_VAO.m_TerrainTris;
@@ -3619,6 +3780,8 @@ void AuGlobeModel::run()
 			}
 		}
 	}
+	if(!m_Killed && !m_GlobeTris.isEmpty())
+		PrepareIndexedLowMesh();
 	RunFinish();
 	//qDebug() << "AuGlobeModel::run" << m_WorldId << "done.";
 }
@@ -3628,6 +3791,9 @@ void AuGlobeModel::DeleteGL()
 	// Delete the low tessellation model of the globe.
 	if(m_VAO.m_Low.VAO())
 		m_VAO.m_Low.DeleteGL();
+	m_VAO.m_LowChunks.clear();
+	m_PreparedVerts.clear();
+	m_PreparedIndices.clear();
 
 	// Delete the high tessellation model patches of the globe.
 	if(!m_VAO.m_TriVAOs.empty())
@@ -3644,6 +3810,8 @@ void AuGlobeModel::DeleteGL()
 AuGlobeModelTri::AuGlobeModelTri(const AuId& worldId, int triIndex, const AuGlobeLLTri& tri, float worldRadius,
 		bool worldCanHaveFlora, float maxAltMSL, float minAltMSL)
 {
+	m_PreparedBoundsValid = false;
+	m_PreparedLegacyRoadPaint = false;
 	m_MaxAltMSL = maxAltMSL;
 	m_MinAltMSL = minAltMSL;
 	m_TerrainTri = tri;
@@ -3651,6 +3819,95 @@ AuGlobeModelTri::AuGlobeModelTri(const AuId& worldId, int triIndex, const AuGlob
 	m_WorldCanHaveFlora = worldCanHaveFlora;
 	m_WorldId = worldId;
 	m_WorldRadius = worldRadius;
+}
+
+void AuGlobeModelTri::PrepareIndexedTriMesh(bool legacyRoadPaint)
+{
+	if(m_GlobeTris.isEmpty())
+		return;
+
+	struct TriVertKey
+	{
+		GLfloat v[18];
+		bool operator==(const TriVertKey& o) const { return !std::memcmp(v, o.v, sizeof v); }
+	};
+	struct TriVertHash
+	{
+		size_t operator()(const TriVertKey& k) const { return qHashBits(k.v, sizeof k.v); }
+	};
+
+	const int triCount = m_GlobeTris.count();
+	const float fMinHeight = m_WorldRadius + m_MinAltMSL;
+	const float altRange = m_MaxAltMSL - m_MinAltMSL;
+	const int floatStride = legacyRoadPaint ? 18 : 14;
+
+	m_PreparedLegacyRoadPaint = legacyRoadPaint;
+	std::unordered_map<TriVertKey, GLuint, TriVertHash> seen;
+	seen.reserve(triCount);
+	m_PreparedVerts.clear();
+	m_PreparedIndices.clear();
+	m_PreparedBoundsValid = false;
+	m_PreparedVerts.reserve((triCount / 2 + 128) * floatStride);
+	m_PreparedIndices.reserve(triCount * 3);
+
+	auto addVert = [&](const AuGlobeVertAltVegNPave& vert, const QVector4D& roadPaint) -> GLuint
+	{
+		const TriVertKey key = {{
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_Loc.x)),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_Loc.y)),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_Loc.z)),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_Snow)),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_N.x)),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_N.y)),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_N.z)),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_PavementType)),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_TexCoord.x())),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_TexCoord.y())),
+			CleanZeroFloat(static_cast<GLfloat>((vert.m_Altitude - fMinHeight) / altRange)),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_Vegetation) / 100.f),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_PavementCover)),
+			CleanZeroFloat(static_cast<GLfloat>(vert.m_CityPresence)),
+			legacyRoadPaint ? CleanZeroFloat(roadPaint.x()) : 0.f,
+			legacyRoadPaint ? CleanZeroFloat(roadPaint.y()) : 0.f,
+			legacyRoadPaint ? CleanZeroFloat(roadPaint.z()) : 0.f,
+			legacyRoadPaint ? CleanZeroFloat(roadPaint.w()) : 0.f
+		}};
+		auto it = seen.find(key);
+		if(it != seen.end())
+			return it->second;
+
+		const GLuint idx = static_cast<GLuint>(m_PreparedVerts.size() / floatStride);
+		seen.emplace(key, idx);
+		for(int c = 0; c < floatStride; ++c)
+			m_PreparedVerts.append(key.v[c]);
+
+		const double x = key.v[0], y = key.v[1], z = key.v[2];
+		if(!m_PreparedBoundsValid)
+		{
+			m_PreparedBoundsMin = AuPoint(x, y, z);
+			m_PreparedBoundsMax = m_PreparedBoundsMin;
+			m_PreparedBoundsValid = true;
+		}
+		else
+		{
+			if(x < m_PreparedBoundsMin.x) m_PreparedBoundsMin.x = x;
+			if(y < m_PreparedBoundsMin.y) m_PreparedBoundsMin.y = y;
+			if(z < m_PreparedBoundsMin.z) m_PreparedBoundsMin.z = z;
+			if(x > m_PreparedBoundsMax.x) m_PreparedBoundsMax.x = x;
+			if(y > m_PreparedBoundsMax.y) m_PreparedBoundsMax.y = y;
+			if(z > m_PreparedBoundsMax.z) m_PreparedBoundsMax.z = z;
+		}
+		return idx;
+	};
+
+	for(QList<AuGlobeTriAltVegNPave>::const_iterator vi = m_GlobeTris.cbegin(); vi != m_GlobeTris.cend(); ++vi)
+	{
+		m_PreparedIndices.append(addVert((*vi).m_Vert0, (*vi).m_RoadPaint[0]));
+		m_PreparedIndices.append(addVert((*vi).m_Vert1, (*vi).m_RoadPaint[1]));
+		m_PreparedIndices.append(addVert((*vi).m_Vert2, (*vi).m_RoadPaint[2]));
+	}
+
+	m_GlobeTris.clear();
 }
 
 // Returns the VAO of this globe.
@@ -3661,247 +3918,34 @@ AuGLTriVAO AuGlobeModelTri::VAO(AuOpenGLFunctions& GLf)
 {
 	if(!IsDoneRunning())
 		return AuGLTriVAO();
-	const bool legacyRoadPaint = g_Au.IsLegacyGeneration();
 
-	if(!m_VAO.VAO() && !m_GlobeTris.isEmpty())
+	if(!m_VAO.VAO() && !m_PreparedIndices.isEmpty())
 	{
-		const int vertices = m_GlobeTris.count()*3;				// Each triangle has 3 vertices.
+		const int floatStride = m_PreparedLegacyRoadPaint ? 18 : 14;
+		const GLuint vertices = static_cast<GLuint>(m_PreparedVerts.size() / floatStride);
+		const GLsizei byteStride = static_cast<GLsizei>(floatStride * sizeof(GLfloat));
+		m_VAO.CreateGL(GLf, vertices, m_PreparedLegacyRoadPaint ? 5 : 4);
+		if(m_PreparedBoundsValid)
+			m_VAO.SetBounds(m_PreparedBoundsMin, m_PreparedBoundsMax);
 
-		// Copy surface triangles into gl array buffers.
-		if(m_WorldCanHaveFlora || true)
-		{
-			GLfloat* globePos = new GLfloat[vertices*4];		// vertices for triangles that make up the model.
-			GLfloat* globeN = new GLfloat[vertices*4];			// normals for vertices that make up the model.
-			GLfloat* globeTex = new GLfloat[vertices*4];		// texture coords, altitude, veg density for each vertex
-			GLfloat* paveCity = new GLfloat[vertices*2];		// pavement coverage(x), city presence(y)
-			float fMinHeight = m_WorldRadius + m_MinAltMSL;
-			float altRange = m_MaxAltMSL - m_MinAltMSL;			// Altitude range of all land, for altitude factor calc.
-			//qDebug() << "worldRad" << m_WorldRadius << "minAlt" << m_MinAltMSL << "maxAlt" << m_MaxAltMSL;
+		m_VAO.SelectGLNoTime();
 
-			unsigned int globePosIdx = 0;
-			unsigned int globeNIdx = 0;
-			unsigned int globeTexIdx = 0;
-			unsigned int paveCityIdx = 0;
-			for(QList<AuGlobeTriAltVegNPave>::const_iterator vi = m_GlobeTris.cbegin(); vi != m_GlobeTris.cend(); vi++)
-			{
-				// Vertex 0
-				globePos[globePosIdx++] = (float)(*vi).m_Vert0.m_Loc.x;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert0.m_Loc.y;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert0.m_Loc.z;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert0.m_Snow;
+		GLf.glBindBuffer(GL_ARRAY_BUFFER, m_VAO.Buffer(0));
+		GLf.glBufferData(GL_ARRAY_BUFFER, m_PreparedVerts.size() * sizeof(GLfloat), m_PreparedVerts.constData(), GL_STATIC_DRAW);
+		GLf.glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, byteStride, 0);
+		GLf.glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, byteStride, reinterpret_cast<const void*>(4 * sizeof(GLfloat)));
+		GLf.glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, byteStride, reinterpret_cast<const void*>(8 * sizeof(GLfloat)));
+		GLf.glVertexAttribPointer(3, 2, GL_FLOAT, GL_FALSE, byteStride, reinterpret_cast<const void*>(12 * sizeof(GLfloat)));
+		if(m_PreparedLegacyRoadPaint)
+			GLf.glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, byteStride, reinterpret_cast<const void*>(14 * sizeof(GLfloat)));
 
-				globeN[globeNIdx++] = (float)(*vi).m_Vert0.m_N.x;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert0.m_N.y;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert0.m_N.z;
-				globeN[globeNIdx++] = (*vi).m_Vert0.m_PavementType;
+		GLf.glBindBuffer(GL_ARRAY_BUFFER, 0);
+		m_VAO.DeselectGL();
 
-				globeTex[globeTexIdx++] = (*vi).m_Vert0.m_TexCoord.x();
-				globeTex[globeTexIdx++] = (*vi).m_Vert0.m_TexCoord.y();
-				globeTex[globeTexIdx++] = ((*vi).m_Vert0.m_Altitude - fMinHeight) / altRange;		// Altitude in range of 0..1.
-				globeTex[globeTexIdx++] = (float)(*vi).m_Vert0.m_Vegetation/100.f;
+		m_VAO.SetIndices(m_PreparedIndices);
 
-				paveCity[paveCityIdx++] = (*vi).m_Vert0.m_PavementCover;
-				paveCity[paveCityIdx++] = (*vi).m_Vert0.m_CityPresence;
-
-				// Vertex 1
-				globePos[globePosIdx++] = (float)(*vi).m_Vert1.m_Loc.x;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert1.m_Loc.y;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert1.m_Loc.z;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert1.m_Snow;
-
-				globeN[globeNIdx++] = (float)(*vi).m_Vert1.m_N.x;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert1.m_N.y;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert1.m_N.z;
-				globeN[globeNIdx++] = (*vi).m_Vert1.m_PavementType;
-
-				globeTex[globeTexIdx++] = (*vi).m_Vert1.m_TexCoord.x();
-				globeTex[globeTexIdx++] = (*vi).m_Vert1.m_TexCoord.y();
-				globeTex[globeTexIdx++] = ((*vi).m_Vert1.m_Altitude - fMinHeight) / altRange;		// Altitude in range of 0..1.
-				globeTex[globeTexIdx++] = (float)(*vi).m_Vert1.m_Vegetation/100.f;
-
-				paveCity[paveCityIdx++] = (*vi).m_Vert1.m_PavementCover;
-				paveCity[paveCityIdx++] = (*vi).m_Vert1.m_CityPresence;
-
-				// Vertex 2
-				globePos[globePosIdx++] = (float)(*vi).m_Vert2.m_Loc.x;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert2.m_Loc.y;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert2.m_Loc.z;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert2.m_Snow;
-
-				globeN[globeNIdx++] = (float)(*vi).m_Vert2.m_N.x;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert2.m_N.y;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert2.m_N.z;
-				globeN[globeNIdx++] = (*vi).m_Vert2.m_PavementType;
-
-				globeTex[globeTexIdx++] = (*vi).m_Vert2.m_TexCoord.x();
-				globeTex[globeTexIdx++] = (*vi).m_Vert2.m_TexCoord.y();
-				globeTex[globeTexIdx++] = ((*vi).m_Vert2.m_Altitude - fMinHeight) / altRange;		// Altitude in range of 0..1.
-				globeTex[globeTexIdx++] = (float)(*vi).m_Vert2.m_Vegetation/100.f;
-
-				paveCity[paveCityIdx++] = (*vi).m_Vert2.m_PavementCover;
-				paveCity[paveCityIdx++] = (*vi).m_Vert2.m_CityPresence;
-			}
-
-			// Generate vertex array(s) for this object. We only need one.
-			m_VAO.CreateGL(GLf, vertices, legacyRoadPaint ? 5 : 4);
-			m_VAO.SetBounds(globePos, vertices, 4);
-
-			// Select vertex array to construct.
-			m_VAO.SelectGLNoTime();
-
-			// bind buffer for vertices and copy data into buffer.
-			GLf.glBindBuffer(GL_ARRAY_BUFFER, m_VAO.Buffer(0));
-			GLf.glBufferData(GL_ARRAY_BUFFER, globePosIdx*sizeof(GLfloat), globePos, GL_STATIC_DRAW);
-			GLf.glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, 0);		// Describe the data in the buffer.
-
-			// bind buffer for normals and copy data into buffer.
-			GLf.glBindBuffer(GL_ARRAY_BUFFER, m_VAO.Buffer(1));
-			GLf.glBufferData(GL_ARRAY_BUFFER, globeNIdx*sizeof(GLfloat), globeN, GL_STATIC_DRAW);
-			GLf.glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 0, 0);		// Describe the data in the buffer.
-
-			// bind buffer for texture coordinates and copy data into buffer.
-			GLf.glBindBuffer(GL_ARRAY_BUFFER, m_VAO.Buffer(2));
-			GLf.glBufferData(GL_ARRAY_BUFFER, globeTexIdx*sizeof(GLfloat), globeTex, GL_STATIC_DRAW);
-			GLf.glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, 0, 0);		// Describe the data in the buffer.
-
-			// bind buffer for texture coordinates and copy data into buffer.
-			GLf.glBindBuffer(GL_ARRAY_BUFFER, m_VAO.Buffer(3));
-			GLf.glBufferData(GL_ARRAY_BUFFER, paveCityIdx*sizeof(GLfloat), paveCity, GL_STATIC_DRAW);
-			GLf.glVertexAttribPointer(3, 2, GL_FLOAT, GL_FALSE, 0, 0);		// Describe the data in the buffer.
-
-			GLf.glBindBuffer(GL_ARRAY_BUFFER, 0);
-
-			// Disable the vertex array object.
-			m_VAO.DeselectGL();
-
-			delete [] globePos;
-			delete [] globeN;
-			delete [] globeTex;
-			delete [] paveCity;
-		}
-		else
-		{
-			GLfloat* globePos = new GLfloat[vertices*4];		// vertices for triangles that make up the model.
-			GLfloat* globeN = new GLfloat[vertices*4];			// normals for vertices that make up the model.
-			GLfloat* globeTex = new GLfloat[vertices*4];		// texture coords, altitude for each of the vertices
-			GLfloat* city = new GLfloat[vertices];				// city presence(y)
-			float fMinHeight = m_WorldRadius + m_MinAltMSL;
-			float altRange = m_MaxAltMSL - m_MinAltMSL;			// Altitude range of all land, for altitude factor calc.
-
-			unsigned int globePosIdx = 0;
-			unsigned int globeNIdx = 0;
-			unsigned int globeTexIdx = 0;
-			unsigned int cityIdx = 0;
-			for(QList<AuGlobeTriAltVegNPave>::const_iterator vi = m_GlobeTris.cbegin(); vi != m_GlobeTris.cend(); vi++)
-			{
-				// Vertex 0
-				globePos[globePosIdx++] = (float)(*vi).m_Vert0.m_Loc.x;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert0.m_Loc.y;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert0.m_Loc.z;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert0.m_Snow;
-
-				globeN[globeNIdx++] = (float)(*vi).m_Vert0.m_N.x;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert0.m_N.y;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert0.m_N.z;
-				globeN[globeNIdx++] = (*vi).m_Vert0.m_PavementType;
-
-				globeTex[globeTexIdx++] = (*vi).m_Vert0.m_TexCoord.x();
-				globeTex[globeTexIdx++] = (*vi).m_Vert0.m_TexCoord.y();
-				globeTex[globeTexIdx++] = ((*vi).m_Vert0.m_Altitude - fMinHeight) / altRange;		// Altitude in range of 0..1.
-				globeTex[globeTexIdx++] = (*vi).m_Vert0.m_PavementCover;
-
-				city[cityIdx++] = (*vi).m_Vert0.m_CityPresence;
-
-				// Vertex 1
-				globePos[globePosIdx++] = (float)(*vi).m_Vert1.m_Loc.x;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert1.m_Loc.y;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert1.m_Loc.z;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert1.m_Snow;
-
-				globeN[globeNIdx++] = (float)(*vi).m_Vert1.m_N.x;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert1.m_N.y;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert1.m_N.z;
-				globeN[globeNIdx++] = (*vi).m_Vert1.m_PavementType;
-
-				globeTex[globeTexIdx++] = (*vi).m_Vert1.m_TexCoord.x();
-				globeTex[globeTexIdx++] = (*vi).m_Vert1.m_TexCoord.y();
-				globeTex[globeTexIdx++] = ((*vi).m_Vert1.m_Altitude - fMinHeight) / altRange;		// Altitude in range of 0..1.
-				globeTex[globeTexIdx++] = (*vi).m_Vert1.m_PavementCover;
-
-				city[cityIdx++] = (*vi).m_Vert1.m_CityPresence;
-
-				// Vertex 2
-				globePos[globePosIdx++] = (float)(*vi).m_Vert2.m_Loc.x;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert2.m_Loc.y;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert2.m_Loc.z;
-				globePos[globePosIdx++] = (float)(*vi).m_Vert2.m_Snow;
-
-				globeN[globeNIdx++] = (float)(*vi).m_Vert2.m_N.x;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert2.m_N.y;
-				globeN[globeNIdx++] = (float)(*vi).m_Vert2.m_N.z;
-				globeN[globeNIdx++] = (*vi).m_Vert2.m_PavementType;
-
-				globeTex[globeTexIdx++] = (*vi).m_Vert2.m_TexCoord.x();
-				globeTex[globeTexIdx++] = (*vi).m_Vert2.m_TexCoord.y();
-				globeTex[globeTexIdx++] = ((*vi).m_Vert2.m_Altitude - fMinHeight) / altRange;		// Altitude in range of 0..1.
-				globeTex[globeTexIdx++] = (*vi).m_Vert2.m_PavementCover;
-
-				city[cityIdx++] = (*vi).m_Vert2.m_CityPresence;
-			}
-
-			// Generate vertex array(s) for this object. We only need one.
-			m_VAO.CreateGL(GLf, vertices, legacyRoadPaint ? 5 : 4);
-
-			// Select vertex array to construct.
-			m_VAO.SelectGLNoTime();
-
-			// bind buffer for vertices and copy data into buffer.
-			GLf.glBindBuffer(GL_ARRAY_BUFFER, m_VAO.Buffer(0));
-			GLf.glBufferData(GL_ARRAY_BUFFER, globePosIdx*sizeof(GLfloat), globePos, GL_STATIC_DRAW);
-			GLf.glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, 0);		// Describe the data in the buffer.
-
-			// bind buffer for normals and copy data into buffer.
-			GLf.glBindBuffer(GL_ARRAY_BUFFER, m_VAO.Buffer(1));
-			GLf.glBufferData(GL_ARRAY_BUFFER, globeNIdx*sizeof(GLfloat), globeN, GL_STATIC_DRAW);
-			GLf.glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 0, 0);		// Describe the data in the buffer.
-
-			// bind buffer for texture coordinates and copy data into buffer.
-			GLf.glBindBuffer(GL_ARRAY_BUFFER, m_VAO.Buffer(2));
-			GLf.glBufferData(GL_ARRAY_BUFFER, globeTexIdx*sizeof(GLfloat), globeTex, GL_STATIC_DRAW);
-			GLf.glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, 0, 0);		// Describe the data in the buffer.
-
-			// bind buffer for city presence and copy data into buffer.
-			m_VAO.SetBounds(globePos, vertices, 4);
-			GLf.glBindBuffer(GL_ARRAY_BUFFER, m_VAO.Buffer(3));
-			GLf.glBufferData(GL_ARRAY_BUFFER, cityIdx*sizeof(GLfloat), city, GL_STATIC_DRAW);
-			GLf.glVertexAttribPointer(3, 1, GL_FLOAT, GL_FALSE, 0, 0);		// Describe the data in the buffer.
-
-			GLf.glBindBuffer(GL_ARRAY_BUFFER, 0);
-
-			// Disable the vertex array object.
-			m_VAO.DeselectGL();
-
-			delete [] globePos;
-			delete [] globeN;
-			delete [] globeTex;
-			delete [] city;
-		}
-
-		if(legacyRoadPaint)
-		{
-			QVector<QVector4D> paint; paint.reserve(vertices);
-			for(const auto& triangle : m_GlobeTris)
-				for(int corner = 0; corner < 3; ++corner) paint.append(triangle.m_RoadPaint[corner]);
-			static_assert(sizeof(QVector4D) == 4 * sizeof(GLfloat), "Road paint attributes must be packed float4 values.");
-			m_VAO.SelectGLNoTime();
-			GLf.glBindBuffer(GL_ARRAY_BUFFER, m_VAO.Buffer(4));
-			GLf.glBufferData(GL_ARRAY_BUFFER, paint.size() * sizeof(QVector4D), paint.constData(), GL_STATIC_DRAW);
-			GLf.glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, 0, 0);
-			GLf.glBindBuffer(GL_ARRAY_BUFFER, 0);
-			m_VAO.DeselectGL();
-		}
-		// These triangles are no longer needed after the VAO has been created.
-		m_GlobeTris.clear();
+		m_PreparedVerts.clear();
+		m_PreparedIndices.clear();
 	}
 
 	return m_VAO;
@@ -3983,6 +4027,8 @@ void AuGlobeModelTri::run()
 				for(const auto* atom : cities)
 					if(const auto* city = dynamic_cast<const DaLegacyCity*>(atom)) city->AddRoadPaint(*clonedWorld, m_GlobeTris);
 			}
+			if(!m_Killed && !m_GlobeTris.isEmpty())
+				PrepareIndexedTriMesh(g_Au.IsLegacyGeneration());
 		}
 
 		// Store result in cache.
@@ -4037,6 +4083,8 @@ void AuGlobeModelTri::DeleteGL()
 {
 	if(m_VAO.VAO())
 		m_VAO.DeleteGL();
+	m_PreparedVerts.clear();
+	m_PreparedIndices.clear();
 }
 
 //-+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|

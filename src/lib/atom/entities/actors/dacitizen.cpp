@@ -213,7 +213,7 @@ void DaCitizen::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRen
 	// OpenAL audio sources
 	RenderAudioSources(sceneAtom, rmod.Matrix(Id()), ari.al, ari.fade);
 
-	if(m_Culled != 1 || ari.IsViewTopDown())
+	if(m_Culled != 1 || ari.IsViewTopDown() || ari.LegacyNpcVisible(*this))
 		DaSentient::RenderEnvironmentObject(projection, ari, rmod, sceneAtom, renderLast, pass, shadSc, shadScFog, shadScGlobe,
 				shadScGlobeFog, shadScRingworld, shadScRingworldFog);
 }
@@ -221,6 +221,8 @@ void DaCitizen::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRen
 void DaCitizen::CreateDeviceObjects(AuAtomRenderInfo& ari)
 {
 	DaSentient::CreateDeviceObjects(ari);
+	if(LegacyDevicesDeferred())
+		return;
 
 	// My dominant hand holds my one and only current item.
 	AuGearPos gearPos(CurrentItemPos());
@@ -574,8 +576,12 @@ void DaCitizen::AnimateDeviceObjects(AuAtomRenderInfo& ari, const DaPerson* scen
 		return;
 
 	// Citizens are about the size of a human. This enables us to guess at a good distance to cull them.
+	if(LegacyAnimationHidden())
+	{
+		m_Culled = 1;
+		return;
+	}
 	m_Culled = 0;
-	if(LegacyAnimationHidden()) return;
 
 	// Only animate if my current pose is not 'stand', which is inanimate.
 	if(CurrentGeneralPose().Pose() != AuPose::Stand)
