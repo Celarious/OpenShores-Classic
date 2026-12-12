@@ -330,15 +330,16 @@ void DaLegacyCity::CaptureFlag(const PendingFlagCapture& capture, qint64 now)
 	{
 		auto* system = FindParentSolarSystem();
 		auto* galaxy = FindParentGalaxy();
-		if(system && galaxy)
+		const QString header = MailLocationHeader(AuTime(AuTime::CurrentMSecsSinceEpoch()));
+		if(system && galaxy && !header.isEmpty())
 		{
 			AuPoint galaxyLocation; system->GetLocationRelativeToParent(galaxyLocation, galaxy);
 			const QString lostPlace = empireCapital ? tr("empire capital") : sectorCapital ? tr("sector capital") : tr("city");
-			const QString text = capture.insurgent
+			const QString text = header + (capture.insurgent
 				? tr("%1 insurgents overran our %2 %3. Governance was turned over to %1.")
 					.arg(attacker.toHtmlEscaped(), lostPlace, Name().toHtmlEscaped())
 				: tr("%1 has overcome our defenses. We have lost our %2 %3.")
-					.arg(attacker.toHtmlEscaped(), lostPlace, Name().toHtmlEscaped());
+					.arg(attacker.toHtmlEscaped(), lostPlace, Name().toHtmlEscaped()));
 			g_Au.SendBulkMail(player, confirmation, Id(), Name(), governors, AuMailMsg::MSG_CityDistressReport,
 				tr("City Lost"), text, system->Id(), system->Name(), world->Id(), world->Name(), galaxy->Galaxy(), galaxyLocation);
 		}
