@@ -151,6 +151,11 @@ public:
 	// Public variables
 	QColor			m_clrColor;			// Color
 
+protected:
+	void AdvanceTimer();
+	bool ShouldReleaseParticles();
+	void SetActiveCount(unsigned long count) { m_lActiveCount = count; }
+
 private:
 	auParticle		*m_pActiveList;		// Active particle list
     auParticle		*m_pFreeList;		// Inactive particle list

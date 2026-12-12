@@ -127,19 +127,32 @@ void AuParticleSystem::RestartParticleSystem()
 	}
 }
 
-int AuParticleSystem::Update()
+void AuParticleSystem::AdvanceTimer()
 {
-	int result = 1;
 	m_fElapsedTime = 0;
 	if(m_Timer.isValid())
 		m_fElapsedTime = (float)m_Timer.elapsed()*(.001f);
 	m_Timer.restart();	// Restart timer
+	m_fCurrentTime += m_fElapsedTime;
+}
+
+bool AuParticleSystem::ShouldReleaseParticles()
+{
+	if(m_fCurrentTime - m_fLastUpdate > m_fReleaseInterval && !HasPassedReleaseTime())
+	{
+		m_fLastUpdate = m_fCurrentTime;
+		return true;
+	}
+	return false;
+}
+
+int AuParticleSystem::Update()
+{
+	int result = 1;
+	AdvanceTimer();
 
 	auParticle	*pParticle;
 	auParticle	**ppParticle;
-
-	// Update our particle system timer
-	m_fCurrentTime += m_fElapsedTime;
 
 	// Start at the head of the active list
 	ppParticle = &m_pActiveList;
@@ -172,11 +185,8 @@ int AuParticleSystem::Update()
 	//	   been reached, after that, only old particles that have
 	//	   been recycled can be reinitialized and used again.
 	//-------------------------------------------------------------------------
-	if(m_fCurrentTime - m_fLastUpdate > m_fReleaseInterval && !HasPassedReleaseTime())
+	if(ShouldReleaseParticles())
 	{
-		// Reset update timing
-		m_fLastUpdate = m_fCurrentTime;
-	
 		// Emit nu particles at specified flow rate...
 		for(unsigned long i = 0; i < m_lNumToRelease; ++i)
 		{

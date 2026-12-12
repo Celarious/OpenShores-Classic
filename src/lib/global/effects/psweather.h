@@ -45,11 +45,21 @@ public:
 		{ m_sphereConstraintLength = fLength * fLength; }
 
 	// Overrides
+	virtual int Update();
 	virtual void MoveParticle(auParticle* pParticle);
 	virtual void InitParticle(auParticle* pParticle);
 	virtual void Render(const AuMatrix4x4& projection, const AuMatrix4x4& model, AuGLEffects& re, float scale=1.f);
 
 private:
+	struct WeatherParticle
+	{
+		AuPoint curPos;
+		AuPoint curVel;
+		AuPoint oldPos;
+		float initTime;
+		float initDist;
+	};
+	QVector<WeatherParticle> m_Particles;
 	QVector<QVector4D> m_VisiblePositions;
 	AuMatrix4x4	m_tFix;		// The projection matrix for updating particle due to viewer movement and rotation.
 	AuMatrix4x4	m_tNew;		// Used to project the position of nu particles. Useful for moving them out ahead when the viewer is moving fast.
