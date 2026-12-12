@@ -71,7 +71,7 @@ void PsWeaponEffect::Render(const AuMatrix4x4& projection, const AuMatrix4x4& mo
 
 	// Create a list of triangles to draw the trail.
 	AuPoint emitPos = m_tParent.Project(GetPosition());
-	QList<AuTriTex> tris;
+	QVector<AuTriTex>& tris = re.StreamTriangleBuffer();
 	if(scale == 1.)
 	{
 		AuPoint vPrev = emitPos;									// First particle is placed exactly at the emission point.
@@ -184,22 +184,15 @@ void PsWeaponEffect::Render(const AuMatrix4x4& projection, const AuMatrix4x4& mo
 	// Render the trail.
 	if(!tris.isEmpty())
 	{
-		// Create a VAO of the trail triangles.
-		AuGLVAO vao;
 		re.CullTriangles(projection * model, tris);
-		vao.CreateForTexture(re, tris, GL_STREAM_DRAW);
-		if(vao.VAO())
+		if(!tris.isEmpty())
 		{
-			// Render the VAO.
 			re.GLSL().TextureShader().Select();
 			re.GLSL().TextureShader().SetProjectionModelView(projection * model);
 			re.GLSL().TextureShader().SetTexture(GetTextureID());
 			re.GLSL().TextureShader().SetColor(m_clrColor.redF(), m_clrColor.greenF(), m_clrColor.blueF(), 1);
 
-			vao.SelectGL();
-			vao.DrawGL();
-			vao.DeselectGL();
-			vao.DeleteGL();
+			re.DrawStreamTexture(tris);
 
 			re.GLSL().TextureShader().Deselect();
 		}
@@ -209,37 +202,27 @@ void PsWeaponEffect::Render(const AuMatrix4x4& projection, const AuMatrix4x4& mo
 	pParticle = GetActiveList();
 	if(pParticle)
 	{
-		re.GLSL().SpriteSizeShader().Select();
-		re.GLSL().SpriteSizeShader().SetProjectionModelView(projection * model);
-		re.GLSL().SpriteSizeShader().SetTexture(GetTextureID2());
-		re.GLSL().SpriteSizeShader().SetColor(.35f, .35f, 1, 1);
-		re.GLSL().SpriteSizeShader().SetSize(GetSize()*10 * scale);
-
-		// Render point sprites
-		re.glEnable(GL_PROGRAM_POINT_SIZE); 
-		//re.glPointSize(GetSize() * scale);
-
 		// Compile a list of vertex locations.
-		QList<AuPointAlpha> verts;
+		QVector<AuPointAlpha>& verts = re.StreamSpriteBuffer();
 		for(int i=0; i<3; i++)
 			verts << AuPointAlpha(emitPos.x, emitPos.y, emitPos.z, 1);
 
-		// Make a VAO of the vertex locations.
-		AuGLVAO vao;
 		re.CullSprites(projection * model, verts);
-		vao.CreateForSprites(re, verts, GL_STREAM_DRAW);
-		if(vao.VAO())
+		if(!verts.isEmpty())
 		{
-			// Display the VAO once and clean it up.
-			vao.SelectGL();
-			vao.DrawGL(GL_POINTS);
-			vao.DeselectGL();
-			vao.DeleteGL();
+			re.GLSL().SpriteSizeShader().Select();
+			re.GLSL().SpriteSizeShader().SetProjectionModelView(projection * model);
+			re.GLSL().SpriteSizeShader().SetTexture(GetTextureID2());
+			re.GLSL().SpriteSizeShader().SetColor(.35f, .35f, 1, 1);
+			re.GLSL().SpriteSizeShader().SetSize(GetSize()*10 * scale);
+
+			// Render point sprites
+			re.glEnable(GL_PROGRAM_POINT_SIZE);
+			re.DrawStreamSprites(verts);
+			re.glDisable(GL_PROGRAM_POINT_SIZE);
+
+			re.GLSL().SpriteSizeShader().Deselect();
 		}
-
-		re.glDisable(GL_PROGRAM_POINT_SIZE); 
-
-		re.GLSL().SpriteSizeShader().Deselect();
 	}
 
 	re.glDisable(GL_BLEND);

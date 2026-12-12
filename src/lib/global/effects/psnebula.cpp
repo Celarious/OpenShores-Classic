@@ -75,7 +75,7 @@ void PsNebula::Render(const AuMatrix4x4& projection, const AuMatrix4x4& model, A
 
 		// Compile a list of vertex locations of the particles.
 		unsigned int particles = 0;
-		QList<AuPointAlpha> verts;
+		QVector<AuPointAlpha>& verts = re.StreamSpriteBuffer();
 		while(pParticle)
 		{
 			double maxdist = GetSize()/10;
@@ -123,19 +123,8 @@ void PsNebula::Render(const AuMatrix4x4& projection, const AuMatrix4x4& model, A
 			SetNumToRelease(3);
 		}
 
-		// Make a VAO of the vertex locations.
-		AuGLVAO vao;
 		re.CullSprites(projection * model, verts);
-		vao.CreateForSprites(re, verts, GL_STREAM_DRAW);
-
-		// Display the VAO once and clean it up.
-		if(vao.VAO())
-		{
-			vao.SelectGL();
-			vao.DrawGL(GL_POINTS);
-			vao.DeselectGL();
-			vao.DeleteGL();
-		}
+		re.DrawStreamSprites(verts);
 
 		re.glDisable(GL_PROGRAM_POINT_SIZE); 
 	}

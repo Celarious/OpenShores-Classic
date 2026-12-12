@@ -59,7 +59,7 @@ void PsEngineTrail::Render(const AuMatrix4x4& projection, const AuMatrix4x4& mod
 	AuPoint emitPos = GetPosition();
 
 	// Create a list of triangles to draw the engine trail.
-	QList<AuTriTex> tris;
+	QVector<AuTriTex>& tris = re.StreamTriangleBuffer();
 	AuPoint vPrev = emitPos;									// First particle is placed exactly at the emission point.
 	AuPoint vPoint0, vPoint1;
 	AuPoint vPrev0, vPrev1;
@@ -141,23 +141,16 @@ void PsEngineTrail::Render(const AuMatrix4x4& projection, const AuMatrix4x4& mod
 	// Render the engine trail.
 	if(!tris.isEmpty())
 	{
-		// Create a VAO of the engine trail triangles.
-		AuGLVAO vao;
-		re.CullTriangles(projection * model * m_tParent, tris);
-		vao.CreateForTexture(re, tris, GL_STREAM_DRAW);
-
-		if(vao.VAO())
+		const AuMatrix4x4 pmv = projection * model * m_tParent;
+		re.CullTriangles(pmv, tris);
+		if(!tris.isEmpty())
 		{
-			// Render the VAO.
 			re.GLSL().TextureShader().Select();
-			re.GLSL().TextureShader().SetProjectionModelView(projection * model * m_tParent);
+			re.GLSL().TextureShader().SetProjectionModelView(pmv);
 			re.GLSL().TextureShader().SetTexture(GetTextureID());
 			re.GLSL().TextureShader().SetColor(m_clrColor.redF(), m_clrColor.greenF(), m_clrColor.blueF(), 1);
 
-			vao.SelectGL();
-			vao.DrawGL();
-			vao.DeselectGL();
-			vao.DeleteGL();
+			re.DrawStreamTexture(tris);
 
 			re.GLSL().TextureShader().Deselect();
 		}
@@ -166,43 +159,34 @@ void PsEngineTrail::Render(const AuMatrix4x4& projection, const AuMatrix4x4& mod
 	// Draw glow effect
 	if(GetActiveList())
 	{
-		re.GLSL().SpriteSizeShader().Select();
-		re.GLSL().SpriteSizeShader().SetProjectionModelView(projection * model * m_tParent);
-		re.GLSL().SpriteSizeShader().SetTexture(GetTextureID2());
-		re.GLSL().SpriteSizeShader().SetSize(GetSize() * scale);
-
-		// Render point sprites
-		re.glEnable(GL_PROGRAM_POINT_SIZE); 
-		//re.glPointSize(GetSize() * scale);
-
-		// Draw Engine effect
-		iRendered = MAX(iRendered, (int)GetMaxParticles()/5);
-		float fColorMod = (float)iRendered/(float)GetMaxParticles();
-		fColorMod *= 2.0f;
-		re.GLSL().SpriteSizeShader().SetColor(m_clrColor.redF()*fColorMod, m_clrColor.greenF()*fColorMod,
-				m_clrColor.blueF()*fColorMod, 1);
-
 		// Compile a list of vertex locations.
-		QList<AuPointAlpha> verts;
+		QVector<AuPointAlpha>& verts = re.StreamSpriteBuffer();
 		for(int i=0; i<3; i++)
 			verts << AuPointAlpha(emitPos.x, emitPos.y, emitPos.z, 1);
 
-		// Make a VAO of the vertex locations.
-		AuGLVAO vao;
-		re.CullSprites(projection * model * m_tParent, verts);
-		vao.CreateForSprites(re, verts, GL_STREAM_DRAW);
-		if(vao.VAO())
+		const AuMatrix4x4 pmv = projection * model * m_tParent;
+		re.CullSprites(pmv, verts);
+		if(!verts.isEmpty())
 		{
-			// Display the VAO once and clean it up.
-			vao.SelectGL();
-			vao.DrawGL(GL_POINTS);
-			vao.DeselectGL();
-			vao.DeleteGL();
+			re.GLSL().SpriteSizeShader().Select();
+			re.GLSL().SpriteSizeShader().SetProjectionModelView(pmv);
+			re.GLSL().SpriteSizeShader().SetTexture(GetTextureID2());
+			re.GLSL().SpriteSizeShader().SetSize(GetSize() * scale);
+
+			// Draw Engine effect
+			iRendered = MAX(iRendered, (int)GetMaxParticles()/5);
+			float fColorMod = (float)iRendered/(float)GetMaxParticles();
+			fColorMod *= 2.0f;
+			re.GLSL().SpriteSizeShader().SetColor(m_clrColor.redF()*fColorMod, m_clrColor.greenF()*fColorMod,
+					m_clrColor.blueF()*fColorMod, 1);
+
+			// Render point sprites
+			re.glEnable(GL_PROGRAM_POINT_SIZE);
+			re.DrawStreamSprites(verts);
+			re.glDisable(GL_PROGRAM_POINT_SIZE);
+
+			re.GLSL().SpriteSizeShader().Deselect();
 		}
-
-		re.glDisable(GL_PROGRAM_POINT_SIZE); 
-
-		re.GLSL().SpriteSizeShader().Deselect();
 	}
 
 	re.glEnable(GL_CULL_FACE);

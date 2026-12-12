@@ -73,7 +73,7 @@ void PsLaunchSystem::Render(const AuMatrix4x4& projection, const AuMatrix4x4& mo
 	const float himaxy = 64;	// height of the texture
 	const float tt0 = 0.5f/himaxy;
 	const float tt1 = 63.5f/himaxy;
-	QList<AuTriTex> tris;
+	QVector<AuTriTex>& tris = re.StreamTriangleBuffer();
 
 	AuTriTex t0;
 	t0.m_V0 = AuPointTex(vPrev0, 0,tt0);
@@ -93,22 +93,15 @@ void PsLaunchSystem::Render(const AuMatrix4x4& projection, const AuMatrix4x4& mo
 	re.glBlendFunc(GL_SRC_ALPHA, GL_ONE);
 	if(!tris.isEmpty())
 	{
-		// Create a VAO of the trail triangles.
-		AuGLVAO vao;
 		re.CullTriangles(projection * model, tris);
-		vao.CreateForTexture(re, tris, GL_STREAM_DRAW);
-		if(vao.VAO())
+		if(!tris.isEmpty())
 		{
-			// Render the VAO.
 			re.GLSL().TextureShader().Select();
 			re.GLSL().TextureShader().SetProjectionModelView(projection * model);
 			re.GLSL().TextureShader().SetTexture(GetTextureID());
 			re.GLSL().TextureShader().SetColor(1, .15f, .15f, 1);
 
-			vao.SelectGL();
-			vao.DrawGL();
-			vao.DeselectGL();
-			vao.DeleteGL();
+			re.DrawStreamTexture(tris);
 
 			re.GLSL().TextureShader().Deselect();
 		}
@@ -134,23 +127,13 @@ void PsLaunchSystem::Render(const AuMatrix4x4& projection, const AuMatrix4x4& mo
 		re.GLSL().SpriteSizeShader().SetSize(GetSize()*10 * scale);
 
 		// Compile a list of vertex locations.
-		QList<AuPointAlpha> verts;
+		QVector<AuPointAlpha>& verts = re.StreamSpriteBuffer();
 		for(int i=0; i<3; i++)
 			verts << AuPointAlpha(emitPos.x, emitPos.y, emitPos.z, 1);
 		verts << AuPointAlpha(endPos.x, endPos.y, endPos.z, 1);
 
-		// Make a VAO of the vertex locations.
-		AuGLVAO vao;
 		re.CullSprites(projection * model, verts);
-		vao.CreateForSprites(re, verts, GL_STREAM_DRAW);
-		if(vao.VAO())
-		{
-			// Display the VAO once and clean it up.
-			vao.SelectGL();
-			vao.DrawGL(GL_POINTS);
-			vao.DeselectGL();
-			vao.DeleteGL();
-		}
+		re.DrawStreamSprites(verts);
 	}
 
 	re.glDisable(GL_PROGRAM_POINT_SIZE); 

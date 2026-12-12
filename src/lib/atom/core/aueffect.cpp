@@ -610,14 +610,47 @@ float AuEffect::Scale() const
 	return 0;
 }
 
+bool AuEffect::IntersectsFrustum(const AuViewFrustum& frustum, float effectScale) const
+{
+	const double scale = qMax(1.0, double(effectScale));
+	if(m_Visual == VISUAL_FireEnergyBeam)
+	{
+		if(!HasTargetLoc())
+			return true;
+		const double pad = std::sqrt(qMax(0.0, double(Gain()))) * 2.0 * scale + 2.0;
+		const AuPoint minimum = OriginLoc().Min(TargetLoc()) - AuPoint(pad, pad, pad);
+		const AuPoint maximum = OriginLoc().Max(TargetLoc()) + AuPoint(pad, pad, pad);
+		return frustum.IntersectsBox(minimum, maximum);
+	}
+
+	const double baseRadius = qMax(double(ExplosionRadius1()), double(ExplosionRadius2()));
+	const double ribbonPad = (std::sqrt(qMax(0.0, double(Gain()))) + 15.0) * scale;
+	const double boundRadius = baseRadius * 3.5 + ribbonPad + 2.0;
+	return frustum.IntersectsSphere(OriginLoc(), boundRadius);
+}
+
 void AuEffect::Render(const AuMatrix4x4& projection, const AuMatrix4x4& model, AuGLEffects& re, float ambientR, float ambientG,
-		float ambientB, float fogDensity, float fogR, float fogG, float fogB, float effectScale)
+		float ambientB, float fogDensity, float fogR, float fogG, float fogB, float effectScale, const AuViewFrustum* frustum)
 {
 	if(Visual() == VISUAL_None)
 		return;	// nothing to render
 
 	if(m_ParticleEffect)
 	{
+		if(re.FrustumCulling())
+		{
+			if(frustum)
+			{
+				if(!IntersectsFrustum(*frustum, effectScale))
+					return;
+			}
+			else
+			{
+				const AuViewFrustum localFrustum(projection * model);
+				if(!IntersectsFrustum(localFrustum, effectScale))
+					return;
+			}
+		}
 		// Render Scene
 		re.glDepthMask(GL_FALSE);	// This way the particles do not have to be sorted
 		re.glEnable(GL_BLEND);

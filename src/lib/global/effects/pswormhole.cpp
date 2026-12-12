@@ -76,7 +76,7 @@ void PsWormhole::Render(const AuMatrix4x4& projection, const AuMatrix4x4& model,
 		//re.glPointSize(GetSize() * scale);
 
 		// Compile a list of vertex locations.
-		QList<AuPointAlpha> verts;
+		QVector<AuPointAlpha>& verts = re.StreamSpriteBuffer();
 		while(pParticle)
 		{
 			if(pParticle->m_vCurPos.z < 9000)
@@ -88,19 +88,8 @@ void PsWormhole::Render(const AuMatrix4x4& projection, const AuMatrix4x4& model,
 			pParticle = pParticle->m_pNext;
 		}
 
-		// Make a VAO of the vertex locations.
-		AuGLVAO vao;
 		re.CullSprites(projection * model, verts);
-		vao.CreateForSprites(re, verts, GL_STREAM_DRAW);
-
-		// Display the VAO once and clean it up.
-		if(vao.VAO())
-		{
-			vao.SelectGL();
-			vao.DrawGL(GL_POINTS);
-			vao.DeselectGL();
-			vao.DeleteGL();
-		}
+		re.DrawStreamSprites(verts);
 
 		re.glDisable(GL_PROGRAM_POINT_SIZE); 
 	}

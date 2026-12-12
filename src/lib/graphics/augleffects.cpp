@@ -956,6 +956,7 @@ AuGLEffects::AuGLEffects()
 	m_CrosshairSmoothing = true;
 	m_VolClouds = 0;
 	m_VolCloudView = false;
+	m_MaxPointSize = 0.f;
 }
 
 AuVolClouds* AuGLEffects::VolClouds()
@@ -1026,12 +1027,13 @@ void AuGLEffects::RenderAntialiasedSurface(GLuint texture, int width, int height
 	glBindTexture(GL_TEXTURE_2D, previousTexture);
 }
 
-void AuGLEffects::CullSprites(const AuMatrix4x4& clip, QList<AuPointAlpha>& vertices) const
+template <typename SpriteContainer>
+static void CullSpritesImpl(bool frustumCulling, const AuMatrix4x4& clip, SpriteContainer& vertices)
 {
-	if(!m_FrustumCulling || vertices.isEmpty()) return;
+	if(!frustumCulling || vertices.isEmpty()) return;
 	const AuViewFrustum frustum(clip);
-	QList<AuPointAlpha>::iterator output = vertices.begin();
-	for(QList<AuPointAlpha>::iterator point = vertices.begin(); point != vertices.end(); ++point)
+	typename SpriteContainer::iterator output = vertices.begin();
+	for(typename SpriteContainer::iterator point = vertices.begin(); point != vertices.end(); ++point)
 		// GL_POINTS are clipped by their center, even for large point sprites.
 		if(frustum.IntersectsSphere(*point, 0))
 		{
@@ -1041,12 +1043,13 @@ void AuGLEffects::CullSprites(const AuMatrix4x4& clip, QList<AuPointAlpha>& vert
 	vertices.erase(output, vertices.end());
 }
 
-void AuGLEffects::CullTriangles(const AuMatrix4x4& clip, QList<AuTriTex>& triangles) const
+template <typename TriContainer>
+static void CullTrianglesImpl(bool frustumCulling, const AuMatrix4x4& clip, TriContainer& triangles)
 {
-	if(!m_FrustumCulling || triangles.isEmpty()) return;
+	if(!frustumCulling || triangles.isEmpty()) return;
 	const AuViewFrustum frustum(clip);
-	QList<AuTriTex>::iterator output = triangles.begin();
-	for(QList<AuTriTex>::iterator triangle = triangles.begin(); triangle != triangles.end(); ++triangle)
+	typename TriContainer::iterator output = triangles.begin();
+	for(typename TriContainer::iterator triangle = triangles.begin(); triangle != triangles.end(); ++triangle)
 	{
 		const AuPoint minimum = triangle->m_V0.Min(triangle->m_V1).Min(triangle->m_V2);
 		const AuPoint maximum = triangle->m_V0.Max(triangle->m_V1).Max(triangle->m_V2);
@@ -1057,6 +1060,210 @@ void AuGLEffects::CullTriangles(const AuMatrix4x4& clip, QList<AuTriTex>& triang
 		}
 	}
 	triangles.erase(output, triangles.end());
+}
+
+void AuGLEffects::CullSprites(const AuMatrix4x4& clip, QList<AuPointAlpha>& vertices) const
+{
+	CullSpritesImpl(m_FrustumCulling, clip, vertices);
+}
+
+void AuGLEffects::CullSprites(const AuMatrix4x4& clip, QVector<AuPointAlpha>& vertices) const
+{
+	CullSpritesImpl(m_FrustumCulling, clip, vertices);
+}
+
+void AuGLEffects::CullTriangles(const AuMatrix4x4& clip, QList<AuTriTex>& triangles) const
+{
+	CullTrianglesImpl(m_FrustumCulling, clip, triangles);
+}
+
+void AuGLEffects::CullTriangles(const AuMatrix4x4& clip, QVector<AuTriTex>& triangles) const
+{
+	CullTrianglesImpl(m_FrustumCulling, clip, triangles);
+}
+
+template <typename SpriteContainer>
+static void WriteSpritesInterleaved(const SpriteContainer& verts, GLfloat* dst)
+{
+	for(typename SpriteContainer::const_iterator ti = verts.constBegin(); ti != verts.constEnd(); ++ti)
+	{
+		*dst++ = static_cast<GLfloat>(ti->x);
+		*dst++ = static_cast<GLfloat>(ti->y);
+		*dst++ = static_cast<GLfloat>(ti->z);
+		*dst++ = static_cast<GLfloat>(ti->m_Alpha);
+	}
+}
+
+template <typename TriContainer>
+static void WriteTexTrisInterleaved(const TriContainer& tris, GLfloat* dst)
+{
+	for(typename TriContainer::const_iterator ti = tris.constBegin(); ti != tris.constEnd(); ++ti)
+	{
+		*dst++ = static_cast<GLfloat>(ti->m_V0.x);
+		*dst++ = static_cast<GLfloat>(ti->m_V0.y);
+		*dst++ = static_cast<GLfloat>(ti->m_V0.z);
+		*dst++ = static_cast<GLfloat>(ti->m_V0.m_Tx);
+		*dst++ = static_cast<GLfloat>(ti->m_V0.m_Ty);
+
+		*dst++ = static_cast<GLfloat>(ti->m_V1.x);
+		*dst++ = static_cast<GLfloat>(ti->m_V1.y);
+		*dst++ = static_cast<GLfloat>(ti->m_V1.z);
+		*dst++ = static_cast<GLfloat>(ti->m_V1.m_Tx);
+		*dst++ = static_cast<GLfloat>(ti->m_V1.m_Ty);
+
+		*dst++ = static_cast<GLfloat>(ti->m_V2.x);
+		*dst++ = static_cast<GLfloat>(ti->m_V2.y);
+		*dst++ = static_cast<GLfloat>(ti->m_V2.z);
+		*dst++ = static_cast<GLfloat>(ti->m_V2.m_Tx);
+		*dst++ = static_cast<GLfloat>(ti->m_V2.m_Ty);
+	}
+}
+
+GLfloat* AuGLEffects::BeginStreamRing(StreamRing& ring, int vertices, GLsizei strideBytes, bool interleavedTex)
+{
+	static const GLuint kInitialRingVertices = 65536u;
+	if(!ring.vao)
+	{
+		glGenVertexArrays(1, &ring.vao);
+		glGenBuffers(1, &ring.vbo);
+		ring.capacityVertices = qMax(kInitialRingVertices, GLuint(vertices));
+		ring.writeVertex = 0;
+
+		glBindVertexArray(ring.vao);
+		glBindBuffer(GL_ARRAY_BUFFER, ring.vbo);
+		glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(ring.capacityVertices) * strideBytes, 0, GL_STREAM_DRAW);
+		if(interleavedTex)
+		{
+			glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, strideBytes, 0);
+			glEnableVertexAttribArray(0);
+			glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, strideBytes, reinterpret_cast<const GLvoid*>(3 * sizeof(GLfloat)));
+			glEnableVertexAttribArray(1);
+		}
+		else
+		{
+			glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 0, 0);
+			glEnableVertexAttribArray(0);
+		}
+		glBindVertexArray(0);
+	}
+	else
+	{
+		glBindBuffer(GL_ARRAY_BUFFER, ring.vbo);
+		if(GLuint(vertices) > ring.capacityVertices)
+		{
+			ring.capacityVertices = qMax(ring.capacityVertices * 2u, GLuint(vertices));
+			glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(ring.capacityVertices) * strideBytes, 0, GL_STREAM_DRAW);
+			ring.writeVertex = 0;
+		}
+		else if(ring.writeVertex + GLuint(vertices) > ring.capacityVertices)
+		{
+			// Orphan once on wrap so in-flight draws from the old store complete without stalling.
+			glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(ring.capacityVertices) * strideBytes, 0, GL_STREAM_DRAW);
+			ring.writeVertex = 0;
+		}
+	}
+
+	const GLintptr byteOffset = GLintptr(ring.writeVertex) * strideBytes;
+	const GLsizeiptr byteLength = GLsizeiptr(vertices) * strideBytes;
+	return static_cast<GLfloat*>(glMapBufferRange(GL_ARRAY_BUFFER, byteOffset, byteLength,
+			GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT));
+}
+
+void AuGLEffects::EndAndDrawStreamRing(StreamRing& ring, int vertices, GLsizei strideBytes, GLfloat* mapped, GLenum mode)
+{
+	if(mapped)
+		glUnmapBuffer(GL_ARRAY_BUFFER);
+	else
+		glBufferSubData(GL_ARRAY_BUFFER, GLintptr(ring.writeVertex) * strideBytes,
+				GLsizeiptr(vertices) * strideBytes, m_StreamFallbackScratch.constData());
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+	glBindVertexArray(ring.vao);
+	glDrawArrays(mode, GLint(ring.writeVertex), GLsizei(vertices));
+	AuRenderCounters::s_DrawCalls++;
+	AuRenderCounters::s_Vertices += GLuint(vertices);
+	glBindVertexArray(0);
+
+	ring.writeVertex += GLuint(vertices);
+}
+
+void AuGLEffects::DrawStreamSprites(const QList<AuPointAlpha>& verts, GLenum mode)
+{
+	if(verts.isEmpty())
+		return;
+	const int vertices = verts.count();
+	const GLsizei strideBytes = 4 * sizeof(GLfloat);
+	GLfloat* mapped = BeginStreamRing(m_StreamSpriteRing, vertices, strideBytes, false);
+	if(mapped)
+		WriteSpritesInterleaved(verts, mapped);
+	else
+	{
+		m_StreamFallbackScratch.resize(vertices * 4);
+		WriteSpritesInterleaved(verts, m_StreamFallbackScratch.data());
+	}
+	EndAndDrawStreamRing(m_StreamSpriteRing, vertices, strideBytes, mapped, mode);
+}
+
+void AuGLEffects::DrawStreamSprites(const QVector<AuPointAlpha>& verts, GLenum mode)
+{
+	if(verts.isEmpty())
+		return;
+	const int vertices = verts.count();
+	const GLsizei strideBytes = 4 * sizeof(GLfloat);
+	GLfloat* mapped = BeginStreamRing(m_StreamSpriteRing, vertices, strideBytes, false);
+	if(mapped)
+		WriteSpritesInterleaved(verts, mapped);
+	else
+	{
+		m_StreamFallbackScratch.resize(vertices * 4);
+		WriteSpritesInterleaved(verts, m_StreamFallbackScratch.data());
+	}
+	EndAndDrawStreamRing(m_StreamSpriteRing, vertices, strideBytes, mapped, mode);
+}
+
+void AuGLEffects::DrawStreamTexture(const QList<AuTriTex>& tris, GLenum mode)
+{
+	if(tris.isEmpty())
+		return;
+	const int vertices = tris.count() * 3;
+	const GLsizei strideBytes = 5 * sizeof(GLfloat);
+	GLfloat* mapped = BeginStreamRing(m_StreamTexRing, vertices, strideBytes, true);
+	if(mapped)
+		WriteTexTrisInterleaved(tris, mapped);
+	else
+	{
+		m_StreamFallbackScratch.resize(vertices * 5);
+		WriteTexTrisInterleaved(tris, m_StreamFallbackScratch.data());
+	}
+	EndAndDrawStreamRing(m_StreamTexRing, vertices, strideBytes, mapped, mode);
+}
+
+void AuGLEffects::DrawStreamTexture(const QVector<AuTriTex>& tris, GLenum mode)
+{
+	if(tris.isEmpty())
+		return;
+	const int vertices = tris.count() * 3;
+	const GLsizei strideBytes = 5 * sizeof(GLfloat);
+	GLfloat* mapped = BeginStreamRing(m_StreamTexRing, vertices, strideBytes, true);
+	if(mapped)
+		WriteTexTrisInterleaved(tris, mapped);
+	else
+	{
+		m_StreamFallbackScratch.resize(vertices * 5);
+		WriteTexTrisInterleaved(tris, m_StreamFallbackScratch.data());
+	}
+	EndAndDrawStreamRing(m_StreamTexRing, vertices, strideBytes, mapped, mode);
+}
+
+float AuGLEffects::MaxPointSize()
+{
+	if(m_MaxPointSize <= 0.f)
+	{
+		GLfloat range[2] = { 0.f, 0.f };
+		glGetFloatv(GL_POINT_SIZE_RANGE, range);
+		m_MaxPointSize = range[1];
+	}
+	return m_MaxPointSize;
 }
 
 bool AuGLEffects::LightIntersectsFrustum(const AuGLLight& light) const
@@ -1142,6 +1349,10 @@ void AuGLEffects::InitializeGL(unsigned int maxLights, bool starMapOnly)
 				QMessageBox::NoButton);
 		exit(-1);
 	}
+
+	GLfloat pointSizeRange[2] = { 0.f, 0.f };
+	glGetFloatv(GL_POINT_SIZE_RANGE, pointSizeRange);
+	m_MaxPointSize = pointSizeRange[1];
 
 	if(starMapOnly)
 		m_GLSL.InitializeStarMap(*this, maxLights);

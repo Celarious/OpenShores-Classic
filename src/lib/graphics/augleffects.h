@@ -687,6 +687,23 @@ private:
 	AuGLVAO								m_SpriteVAO;			// For rendering sprites.
 	AuGLVAO								m_OrientHeadVAO;
 	AuGLVAO								m_OrientPointerVAO;
+	struct StreamRing
+	{
+		GLuint vao;
+		GLuint vbo;
+		GLuint capacityVertices;
+		GLuint writeVertex;
+		StreamRing() : vao(0), vbo(0), capacityVertices(0), writeVertex(0) {}
+	};
+	StreamRing							m_StreamSpriteRing;		// Append-only ring buffer for transient point sprites.
+	StreamRing							m_StreamTexRing;		// Append-only ring buffer for transient textured quads/ribbons.
+	QVector<GLfloat>					m_StreamFallbackScratch;// Fallback staging buffer if glMapBufferRange returns null.
+	QVector<AuPointAlpha>				m_StreamSpriteScratch;	// Reusable CPU staging buffer for transient point sprites.
+	QVector<AuTriTex>					m_StreamTriScratch;		// Reusable CPU staging buffer for transient textured triangles.
+	GLfloat								m_MaxPointSize;			// Cached GL_POINT_SIZE_RANGE[1].
+
+	GLfloat* BeginStreamRing(StreamRing& ring, int vertices, GLsizei strideBytes, bool interleavedTex);
+	void EndAndDrawStreamRing(StreamRing& ring, int vertices, GLsizei strideBytes, GLfloat* mapped, GLenum mode);
 
 	// Ambient light stack
 	QColor			m_AmbientLight;		// Current ambient light setting.
@@ -716,7 +733,19 @@ public:
 	bool LightIntersectsFrustum(const AuGLLight& light) const;
 	// Filter transient visual data before allocating/uploading its GPU buffers.
 	void CullSprites(const AuMatrix4x4& clip, QList<AuPointAlpha>& vertices) const;
+	void CullSprites(const AuMatrix4x4& clip, QVector<AuPointAlpha>& vertices) const;
 	void CullTriangles(const AuMatrix4x4& clip, QList<AuTriTex>& triangles) const;
+	void CullTriangles(const AuMatrix4x4& clip, QVector<AuTriTex>& triangles) const;
+	// Reusable contiguous scratch buffers for transient particle/beam/effect geometry (preserves capacity across draws).
+	inline QVector<AuPointAlpha>& StreamSpriteBuffer() { m_StreamSpriteScratch.resize(0); return m_StreamSpriteScratch; }
+	inline QVector<AuTriTex>& StreamTriangleBuffer() { m_StreamTriScratch.resize(0); return m_StreamTriScratch; }
+	// Draw transient sprites or textured triangles using persistent stream VAOs (avoids per-draw VAO/VBO churn).
+	void DrawStreamSprites(const QList<AuPointAlpha>& verts, GLenum mode = GL_POINTS);
+	void DrawStreamSprites(const QVector<AuPointAlpha>& verts, GLenum mode = GL_POINTS);
+	void DrawStreamTexture(const QList<AuTriTex>& tris, GLenum mode = GL_TRIANGLES);
+	void DrawStreamTexture(const QVector<AuTriTex>& tris, GLenum mode = GL_TRIANGLES);
+	// Cached upper bound of GL_POINT_SIZE_RANGE (avoids per-frame synchronous glGetFloatv).
+	float MaxPointSize();
 	// Add surface markings to the current texture FBO with multisample edge
 	// coverage, then generate mipmaps for stable distant/minified sampling.
 	void RenderAntialiasedSurface(GLuint texture, int width, int height, const std::function<void()>& draw);

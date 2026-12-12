@@ -103,7 +103,7 @@ void PsExplodeSlash::Render(const AuMatrix4x4& projection, const AuMatrix4x4& mo
 		//re.glPointSize(ptSize * scale);
 
 		// Compile a list of vertex locations.
-		QList<AuPointAlpha> verts;
+		QVector<AuPointAlpha>& verts = re.StreamSpriteBuffer();
 		auParticle* pParticle = GetActiveList();
 		while(pParticle)
 		{
@@ -114,19 +114,8 @@ void PsExplodeSlash::Render(const AuMatrix4x4& projection, const AuMatrix4x4& mo
 			pParticle = pParticle->m_pNext;
 		}
 
-		// Make a VAO of the vertex locations.
-		AuGLVAO vao;
 		re.CullSprites(projection * model, verts);
-		vao.CreateForSprites(re, verts, GL_STREAM_DRAW);
-
-		// Display the VAO once and clean it up.
-		if(vao.VAO())
-		{
-			vao.SelectGL();
-			vao.DrawGL(GL_POINTS);
-			vao.DeselectGL();
-			vao.DeleteGL();
-		}
+		re.DrawStreamSprites(verts);
 
 		curveRot += 7.5f*DEG2RADf;		// Curve the lines
 		ptSize *= .95f;					// Each pass will get slightly narrower.

@@ -2180,6 +2180,13 @@ void DaAtom::RenderLast(const AuMatrix4x4& projection, AuAtomRenderInfo& ari, Au
 
 	// Render effects associated with this atom.
 	const AuMatrix4x4& model = rmod.Matrix(Id());
+	AuViewFrustum frustum;
+	const AuViewFrustum* pFrustum = 0;
+	if(ari.re->FrustumCulling())
+	{
+		frustum.Set(projection * model);
+		pFrustum = &frustum;
+	}
 	if(!IsMini())
 	{
 		// Get ambient lighting and fog values.
@@ -2190,12 +2197,12 @@ void DaAtom::RenderLast(const AuMatrix4x4& projection, AuAtomRenderInfo& ari, Au
 
 		//qDebug() << "DaAtom::RenderLast" << *this << "effects" << m_Effects->m_Effects.size();
 		for(QList<AuEffect>::iterator it = m_Effects->m_Effects.begin(); it != m_Effects->m_Effects.end(); it++)
-			(*it).Render(projection, model, *ari.re, ambientR,ambientG,ambientB, fogDensity,fogR,fogG,fogB, 1.);
+			(*it).Render(projection, model, *ari.re, ambientR,ambientG,ambientB, fogDensity,fogR,fogG,fogB, 1., pFrustum);
 	}
 	else
 	{
 		for(QList<AuEffect>::iterator it = m_Effects->m_Effects.begin(); it != m_Effects->m_Effects.end(); it++)
-			(*it).Render(projection, model, *ari.re, 1,1,1, 0,0,0,0, MiniScale());
+			(*it).Render(projection, model, *ari.re, 1,1,1, 0,0,0,0, MiniScale(), pFrustum);
 	}
 }
 

@@ -422,8 +422,11 @@ public:
 	//   gain = AL_REFERENCE_DISTANCE / (AL_REFERENCE_DISTANCE + AL_ROLLOFF_FACTOR * (distance – AL_REFERENCE_DISTANCE))
 	float ReferenceDistance() const;
 
+	bool IntersectsFrustum(const AuViewFrustum& frustum, float effectScale) const;
+
 	void Render(const AuMatrix4x4& projection, const AuMatrix4x4& model, AuGLEffects& re, float ambientR, float ambientG,
-			float ambientB, float fogDensity, float fogR, float fogG, float fogB, float effectScale);
+			float ambientB, float fogDensity, float fogR, float fogG, float fogB, float effectScale,
+			const AuViewFrustum* frustum = 0);
 
 	// Rolloff factor used for sound attenuation.
 	// From OpenAL documentation on the default Inverse Distance Rolloff Clamped (AL_INVERSE_DISTANCE_CLAMPED) model.

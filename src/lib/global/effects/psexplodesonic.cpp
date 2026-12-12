@@ -79,41 +79,20 @@ void PsExplodeSonic::Render(const AuMatrix4x4& projection, const AuMatrix4x4& mo
 	AuPoint emitPos = GetPosition();
 
 	// Compile a list of vertex locations.
-	QList<AuPointAlpha> verts;
+	QVector<AuPointAlpha>& verts = re.StreamSpriteBuffer();
 	verts << AuPointAlpha(emitPos.x, emitPos.y, emitPos.z, 1);
 
-	// Make a VAO of the vertex locations.
-	AuGLVAO vao;
 	re.CullSprites(projection * model, verts);
-	vao.CreateForSprites(re, verts, GL_STREAM_DRAW);
-
-	// Display the VAO once and clean it up.
-	if(vao.VAO())
-	{
-		vao.SelectGL();
-		vao.DrawGL(GL_POINTS);
-		vao.DeselectGL();
-		vao.DeleteGL();
-	}
+	re.DrawStreamSprites(verts);
 
 	// Draw an overlay that grows to maximum radius in one second and keeps on going.
 	float radius = GetVelocityVar() * 500 * GetCurTime()/GetLifeCycle() * c_UnitScale * scale;
 	re.GLSL().SpriteSizeShader().SetSize(radius);
-	verts.clear();
+	verts.resize(0);
 	verts << AuPointAlpha(emitPos.x, emitPos.y, emitPos.z, 1.);
 
-	// Make a VAO of the vertex locations.
 	re.CullSprites(projection * model, verts);
-	vao.CreateForSprites(re, verts, GL_STREAM_DRAW);
-
-	// Display the VAO once and clean it up.
-	if(vao.VAO())
-	{
-		vao.SelectGL();
-		vao.DrawGL(GL_POINTS);
-		vao.DeselectGL();
-		vao.DeleteGL();
-	}
+	re.DrawStreamSprites(verts);
 
 	re.glEnable(GL_CULL_FACE);
 	re.glDisable(GL_BLEND);

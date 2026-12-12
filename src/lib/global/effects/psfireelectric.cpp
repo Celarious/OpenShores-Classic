@@ -61,7 +61,7 @@ void PsFireElectric::Render(const AuMatrix4x4& projection, const AuMatrix4x4& mo
 		return;
 
 	// Create a list of triangles to draw the explosion.
-	QList<AuTriTex> tris;
+	QVector<AuTriTex>& tris = re.StreamTriangleBuffer();
 	AuPoint emitPos = GetPosition();
 	AuPoint vNormal = model.UnProjectVector(AuPoint(0,0,-1));		// Give me a vector that will project into a 0,0,-1 normal.
 	AuPoint vPoint0, vPoint1, vPoint2, vPoint3;
@@ -91,9 +91,9 @@ void PsFireElectric::Render(const AuMatrix4x4& projection, const AuMatrix4x4& mo
 			tris.append(t0);
 
 			AuTriTex t1;
-			t0.m_V0 = AuPointTex(vPoint2, 0,1);
-			t0.m_V1 = AuPointTex(vPoint3, 1,1);
-			t0.m_V2 = AuPointTex(vPoint0, 1,0);
+			t1.m_V0 = AuPointTex(vPoint2, 0,1);
+			t1.m_V1 = AuPointTex(vPoint3, 1,1);
+			t1.m_V2 = AuPointTex(vPoint0, 1,0);
 			tris.append(t1);
 		}
 		pParticle = pParticle->m_pNext;
@@ -109,65 +109,45 @@ void PsFireElectric::Render(const AuMatrix4x4& projection, const AuMatrix4x4& mo
 	// Render the trail.
 	if(!tris.isEmpty())
 	{
-		// Create a VAO of the trail triangles.
-		AuGLVAO vao;
 		re.CullTriangles(projection * model, tris);
-		vao.CreateForTexture(re, tris, GL_STREAM_DRAW);
-
-		// Render the VAO.
-		re.GLSL().TextureShader().Select();
-		re.GLSL().TextureShader().SetProjectionModelView(projection * model);
-		re.GLSL().TextureShader().SetTexture(GetTextureID());
-		re.GLSL().TextureShader().SetColor(m_clrColor.redF(), m_clrColor.greenF(), m_clrColor.blueF(), 1.f);
-
-		if(vao.VAO())
+		if(!tris.isEmpty())
 		{
-			vao.SelectGL();
-			vao.DrawGL();
-			vao.DeselectGL();
-			vao.DeleteGL();
-		}
+			re.GLSL().TextureShader().Select();
+			re.GLSL().TextureShader().SetProjectionModelView(projection * model);
+			re.GLSL().TextureShader().SetTexture(GetTextureID());
+			re.GLSL().TextureShader().SetColor(m_clrColor.redF(), m_clrColor.greenF(), m_clrColor.blueF(), 1.f);
 
-		re.GLSL().TextureShader().Deselect();
+			re.DrawStreamTexture(tris);
+
+			re.GLSL().TextureShader().Deselect();
+		}
 	}
 
 	// Draw glow effect
 	int effectPulses = g_Au.Dice().Roll(1,3);
 	if(effectPulses > 0)
 	{
-		// Draw glow effect
-		re.GLSL().SpriteSizeShader().Select();
-		re.GLSL().SpriteSizeShader().SetProjectionModelView(projection * model);
-		re.GLSL().SpriteSizeShader().SetTexture(GetTextureID2());
-		re.GLSL().SpriteSizeShader().SetColor(125.f/255.f, 118.f/255.f, 196.f/255.f, 1.f);
-		re.GLSL().SpriteSizeShader().SetSize(m_HaloSize * 100 * scale);
-
-		// Render point sprites
-		re.glEnable(GL_PROGRAM_POINT_SIZE); 
-		//re.glPointSize(m_HaloSize * scale);
-
 		// Compile a list of vertex locations.
-		QList<AuPointAlpha> verts;
+		QVector<AuPointAlpha>& verts = re.StreamSpriteBuffer();
 		for(int i=0; i<effectPulses; i++)
 			verts << AuPointAlpha(emitPos.x, emitPos.y, emitPos.z, 1);
 
-		// Make a VAO of the vertex locations.
-		AuGLVAO vao;
 		re.CullSprites(projection * model, verts);
-		vao.CreateForSprites(re, verts, GL_STREAM_DRAW);
-
-		// Display the VAO once and clean it up.
-		if(vao.VAO())
+		if(!verts.isEmpty())
 		{
-			vao.SelectGL();
-			vao.DrawGL(GL_POINTS);
-			vao.DeselectGL();
-			vao.DeleteGL();
+			re.GLSL().SpriteSizeShader().Select();
+			re.GLSL().SpriteSizeShader().SetProjectionModelView(projection * model);
+			re.GLSL().SpriteSizeShader().SetTexture(GetTextureID2());
+			re.GLSL().SpriteSizeShader().SetColor(125.f/255.f, 118.f/255.f, 196.f/255.f, 1.f);
+			re.GLSL().SpriteSizeShader().SetSize(m_HaloSize * 100 * scale);
+
+			// Render point sprites
+			re.glEnable(GL_PROGRAM_POINT_SIZE);
+			re.DrawStreamSprites(verts);
+			re.glDisable(GL_PROGRAM_POINT_SIZE);
+
+			re.GLSL().SpriteSizeShader().Deselect();
 		}
-
-		re.glDisable(GL_PROGRAM_POINT_SIZE); 
-
-		re.GLSL().SpriteSizeShader().Deselect();
 	}
 
 	re.glDisable(GL_BLEND);

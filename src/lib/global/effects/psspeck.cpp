@@ -83,7 +83,7 @@ void PsSpeck::Render(const AuMatrix4x4& projection, const AuMatrix4x4& model, Au
 		//re.glPointSize(GetSize() * scale);
 
 		// Compile a list of vertex locations of the particles.
-		QList<AuPointAlpha> verts;
+		QVector<AuPointAlpha>& verts = re.StreamSpriteBuffer();
 		while(pParticle)
 		{
 			float partAlpha = (float)(1. - pParticle->m_vCurPos.Length() / d_MaxDist);
@@ -118,19 +118,8 @@ void PsSpeck::Render(const AuMatrix4x4& projection, const AuMatrix4x4& model, Au
 		else
 			SetNumToRelease(500 * m_Density);	// Moving
 
-		// Make a VAO of the vertex locations.
-		AuGLVAO vao;
 		re.CullSprites(projection * model, verts);
-		vao.CreateForSprites(re, verts, GL_STREAM_DRAW);
-
-		// Display the VAO once and clean it up.
-		if(vao.VAO())
-		{
-			vao.SelectGL();
-			vao.DrawGL(GL_POINTS);
-			vao.DeselectGL();
-			vao.DeleteGL();
-		}
+		re.DrawStreamSprites(verts);
 
 		re.glDisable(GL_PROGRAM_POINT_SIZE); 
 	}

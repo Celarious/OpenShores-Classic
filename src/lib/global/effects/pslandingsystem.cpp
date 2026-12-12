@@ -74,7 +74,7 @@ void PsLandingSystem::Render(const AuMatrix4x4& projection, const AuMatrix4x4& m
 	const float himaxy = 64;	// height of the texture
 	const float tt0 = 0.5f/himaxy;
 	const float tt1 = 63.5f/himaxy;
-	QList<AuTriTex> tris;
+	QVector<AuTriTex>& tris = re.StreamTriangleBuffer();
 
 	AuTriTex t0;
 	t0.m_V0 = AuPointTex(vPrev0, 0,tt0);
@@ -107,22 +107,15 @@ void PsLandingSystem::Render(const AuMatrix4x4& projection, const AuMatrix4x4& m
 	// Render the center line beam.
 	if(!tris.isEmpty())
 	{
-		// Create a VAO of the trail triangles.
-		AuGLVAO vao;
 		re.CullTriangles(projection * model, tris);
-		vao.CreateForTexture(re, tris, GL_STREAM_DRAW);
-		if(vao.VAO())
+		if(!tris.isEmpty())
 		{
-			// Render the VAO.
 			re.GLSL().TextureShader().Select();
 			re.GLSL().TextureShader().SetProjectionModelView(projection * model);
 			re.GLSL().TextureShader().SetTexture(GetTextureID());
 			re.GLSL().TextureShader().SetColor(1,1,1,.5f);
 
-			vao.SelectGL();
-			vao.DrawGL();
-			vao.DeselectGL();
-			vao.DeleteGL();
+			re.DrawStreamTexture(tris);
 
 			re.GLSL().TextureShader().Deselect();
 		}
@@ -139,10 +132,9 @@ void PsLandingSystem::Render(const AuMatrix4x4& projection, const AuMatrix4x4& m
 	{
 		re.GLSL().SpriteSizeShader().SetColor(.15f, .15f, 1, 1);
 		re.GLSL().SpriteSizeShader().SetSize(GetSize()*5 * scale);
-		QList<AuPointAlpha> everts;
 		AuPoint stl = emitPos - AuPoint(SpacecraftRecoveryWidth()/2, 0, 0);
 		AuPoint str = emitPos + AuPoint(SpacecraftRecoveryWidth()/2, 0, 0);
-		QList<AuPointAlpha> verts;
+		QVector<AuPointAlpha>& verts = re.StreamSpriteBuffer();
 		int lights = SpacecraftRecoveryLength() / (10*FeetPerMeter());
 		for(int e=0; e<=lights; e++)
 		{
@@ -152,17 +144,8 @@ void PsLandingSystem::Render(const AuMatrix4x4& projection, const AuMatrix4x4& m
 			verts << AuPointAlpha(posl.x, posl.y, posl.z, 1);
 			verts << AuPointAlpha(posr.x, posr.y, posr.z, 1);
 		}
-		AuGLVAO vao;
 		re.CullSprites(projection * model, verts);
-		vao.CreateForSprites(re, verts, GL_STREAM_DRAW);
-		if(vao.VAO())
-		{
-			// Display the VAO once and clean it up.
-			vao.SelectGL();
-			vao.DrawGL(GL_POINTS);
-			vao.DeselectGL();
-			vao.DeleteGL();
-		}
+		re.DrawStreamSprites(verts);
 	}
 
 	// Render white moving sprites.
@@ -177,21 +160,12 @@ void PsLandingSystem::Render(const AuMatrix4x4& projection, const AuMatrix4x4& m
 	{
 		re.GLSL().SpriteSizeShader().SetColor(1, 1, 1, 1);
 		re.GLSL().SpriteSizeShader().SetSize(GetSize()*10 * scale);
-		QList<AuPointAlpha> verts;
+		QVector<AuPointAlpha>& verts = re.StreamSpriteBuffer();
 		for(int i=0; i<3; i++)
 			verts << AuPointAlpha(emitPos.x, emitPos.y, emitPos.z, 1);
 		verts << AuPointAlpha(endPos.x, endPos.y, endPos.z, 1);
-		AuGLVAO vao;
 		re.CullSprites(projection * model, verts);
-		vao.CreateForSprites(re, verts, GL_STREAM_DRAW);
-		if(vao.VAO())
-		{
-			// Display the VAO once and clean it up.
-			vao.SelectGL();
-			vao.DrawGL(GL_POINTS);
-			vao.DeselectGL();
-			vao.DeleteGL();
-		}
+		re.DrawStreamSprites(verts);
 	}
 
 	re.glDisable(GL_PROGRAM_POINT_SIZE); 

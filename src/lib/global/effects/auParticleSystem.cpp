@@ -55,14 +55,8 @@ AuParticleSystem::~AuParticleSystem()
 
 int AuParticleSystem::Init(AuGLEffects& re)
 {
-	// Get max point size
-	float range[2];
-	re.glGetFloatv(GL_POINT_SIZE_RANGE, range);
-	m_fMaxPointSize = range[1];
-
-	//if(m_fMaxPointSize > 0)
-		//re.glPointSize(m_fMaxPointSize);
-
+	// Use cached max point size instead of a synchronous glGetFloatv every frame.
+	m_fMaxPointSize = re.MaxPointSize();
 	return 1;
 }
 
@@ -254,26 +248,16 @@ void AuParticleSystem::Render(const AuMatrix4x4& projection, const AuMatrix4x4& 
 	*/
 
 	// Compile a list of vertex locations of the particles.
-	QList<AuPointAlpha> verts;
+	QVector<AuPointAlpha>& verts = re.StreamSpriteBuffer();
 	while(pParticle)
 	{
 		verts << AuPointAlpha(pParticle->m_vCurPos);
 		pParticle = pParticle->m_pNext;
 	}
 
-	// Make a VAO of the vertex locations.
-	AuGLVAO vao;
+	// Cull and draw using the shared stream sprite VAO.
 	re.CullSprites(projection * model, verts);
-	vao.CreateForSprites(re, verts, GL_STREAM_DRAW);
-
-	// Display the VAO once and clean it up.
-	if(vao.VAO())
-	{
-		vao.SelectGL();
-		vao.DrawGL(GL_POINTS);
-		vao.DeselectGL();
-		vao.DeleteGL();
-	}
+	re.DrawStreamSprites(verts);
 
 	re.glDisable(GL_PROGRAM_POINT_SIZE); 
 }
@@ -311,7 +295,7 @@ void AuParticleSystem::RenderCloud(const AuMatrix4x4& projection, const AuMatrix
 	*/
 
 	// Compile a list of vertex locations of the particles.
-	QList<AuPointAlpha> verts;
+	QVector<AuPointAlpha>& verts = re.StreamSpriteBuffer();
 	while(pParticle)
 	{
 		float partAlpha = (1.f - (GetCurTime() - pParticle->m_fInitTime) / GetLifeCycle()) / 2.f;
@@ -319,19 +303,9 @@ void AuParticleSystem::RenderCloud(const AuMatrix4x4& projection, const AuMatrix
 		pParticle = pParticle->m_pNext;
 	}
 
-	// Make a VAO of the vertex locations.
-	AuGLVAO vao;
+	// Cull and draw using the shared stream sprite VAO.
 	re.CullSprites(projection * model, verts);
-	vao.CreateForSprites(re, verts, GL_STREAM_DRAW);
-
-	// Display the VAO once and clean it up.
-	if(vao.VAO())
-	{
-		vao.SelectGL();
-		vao.DrawGL(GL_POINTS);
-		vao.DeselectGL();
-		vao.DeleteGL();
-	}
+	re.DrawStreamSprites(verts);
 
 	re.glDisable(GL_PROGRAM_POINT_SIZE); 
 }
