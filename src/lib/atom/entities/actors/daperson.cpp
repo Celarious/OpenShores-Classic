@@ -248,6 +248,14 @@ const DiControlInput s_PersonDefaults[] =
 				DaPerson::CI_RoomLightsDarker, Qt::Key_K, Qt::ShiftModifier,
 				DiControlInput::MT_None, Qt::NoModifier,
 				DiControlInput::JT_None, 0, 100, false),
+	DiControlInput(QObject::tr("System Names Toggle"),
+				DaPerson::CI_RoomNavSystemNames, Qt::Key_Y, Qt::AltModifier,
+				DiControlInput::MT_None, Qt::NoModifier,
+				DiControlInput::JT_None, 0, 100, false),
+	DiControlInput(QObject::tr("Orbit Rings Toggle"),
+				DaPerson::CI_RoomNavOrbitRings, Qt::Key_O, Qt::AltModifier,
+				DiControlInput::MT_None, Qt::NoModifier,
+				DiControlInput::JT_None, 0, 100, false),
 	DiControlInput(QObject::tr("Door Open"),
 			QObject::tr("Opens the door you are facing. The door must be closed."),
 				DaPerson::CI_DoorOpen, Qt::Key_O, Qt::NoModifier,
@@ -4089,6 +4097,19 @@ void DaPerson::EnumViewControls(QList<AuControlButton>& controls, AuAtomRenderIn
 	if(IsAwaitingSpawn() || NeedsInit() || IsAwaitingSpawnRecall())
 		return;
 
+	const DaSc* legacyShip = dynamic_cast<const DaSc*>(FindParentVesselInEnv());
+	if(legacyShip && legacyShip->IsLegacyDebug())
+	{
+		if((HasConsole() || IsConsolePose()) && !IsNavStationPose())
+		{
+			GLuint texNames = ari.re->CreateTextureFromBitmap(Id().GetID(), "EVNames", ":data/ac_NamesOn.bmp");
+			controls.append(AuControlButton(tr("Names"), Id(), 0, (qint8)CI_RoomNavSystemNames, texNames));
+			GLuint texRings = ari.re->CreateTextureFromBitmap(Id().GetID(), "EVRings", ":data/pc_RingsBoth.bmp");
+			controls.append(AuControlButton(tr("Orbits"), Id(), 0, (qint8)CI_RoomNavOrbitRings, texRings));
+		}
+		return;
+	}
+
 	const DaVehicle* vehicle = dynamic_cast<const DaVehicle*>(Parent());
 	if(vehicle)
 	{
@@ -4738,29 +4759,27 @@ void DaPerson::ProcessControlInput(const DiControlInputArray& aActiveControls, D
 				if(IsInCapsule())
 				{
 					QString roomName = CapsuleRoomName();
-					if(!roomName.isEmpty())
+					DaCapsule* cap = FindParentCapsuleInEnv();
+					const DaSc* legacyShip = dynamic_cast<const DaSc*>(cap);
+					if(cap && (!roomName.isEmpty() || (legacyShip && legacyShip->IsLegacyDebug())))
 					{
-						DaCapsule* cap = FindParentCapsuleInEnv();
-						if(cap)
+						bool oo = cap->OrbitRingsVisible(roomName);
+						bool moono = cap->MoonOrbitRingsVisible(roomName);
+						if(!oo)
 						{
-							bool oo = cap->OrbitRingsVisible(roomName);
-							bool moono = cap->MoonOrbitRingsVisible(roomName);
-							if(!oo)
-							{
-								cap->SetOrbitRingsVisible(roomName, true);
-								cap->SetMoonOrbitRingsVisible(roomName, false);
-							}
-							else if(!moono)
-							{
-								cap->SetMoonOrbitRingsVisible(roomName, true);
-							}
-							else
-							{
-								cap->SetOrbitRingsVisible(roomName, false);
-								cap->SetMoonOrbitRingsVisible(roomName, false);
-							}
-							cap->SetModified();
+							cap->SetOrbitRingsVisible(roomName, true);
+							cap->SetMoonOrbitRingsVisible(roomName, false);
 						}
+						else if(!moono)
+						{
+							cap->SetMoonOrbitRingsVisible(roomName, true);
+						}
+						else
+						{
+							cap->SetOrbitRingsVisible(roomName, false);
+							cap->SetMoonOrbitRingsVisible(roomName, false);
+						}
+						cap->SetModified();
 					}
 				}
 			}
@@ -4769,30 +4788,28 @@ void DaPerson::ProcessControlInput(const DiControlInputArray& aActiveControls, D
 				if(IsInCapsule())
 				{
 					QString roomName = CapsuleRoomName();
-					if(!roomName.isEmpty())
+					DaCapsule* cap = FindParentCapsuleInEnv();
+					const DaSc* legacyShip = dynamic_cast<const DaSc*>(cap);
+					if(cap && (!roomName.isEmpty() || (legacyShip && legacyShip->IsLegacyDebug())))
 					{
-						DaCapsule* cap = FindParentCapsuleInEnv();
-						if(cap)
+						bool oo = cap->OrbitRingsVisible(roomName);
+						bool moono = cap->MoonOrbitRingsVisible(roomName);
+						if(!oo)
 						{
-							bool oo = cap->OrbitRingsVisible(roomName);
-							bool moono = cap->MoonOrbitRingsVisible(roomName);
-							if(!oo)
-							{
-								AuEffect buttonClick(sceneAtom->ButtonSoundLoc(), AuPoint(0,0), AuPoint(0,0), d_OrbitRings, 1,.9f);
-								sceneAtom->AddEffect(buttonClick);
-							}
-							else if(!moono)
-							{
-								AuEffect buttonClick(sceneAtom->ButtonSoundLoc(), AuPoint(0,0), AuPoint(0,0), d_OrbitRings, 1,1);
-								sceneAtom->AddEffect(buttonClick);
-							}
-							else
-							{
-								AuEffect buttonClick(sceneAtom->ButtonSoundLoc(), AuPoint(0,0), AuPoint(0,0), d_OrbitRings, 1,.8f);
-								sceneAtom->AddEffect(buttonClick);
-							}
-							cap->SetModified();
+							AuEffect buttonClick(sceneAtom->ButtonSoundLoc(), AuPoint(0,0), AuPoint(0,0), d_OrbitRings, 1,.9f);
+							sceneAtom->AddEffect(buttonClick);
 						}
+						else if(!moono)
+						{
+							AuEffect buttonClick(sceneAtom->ButtonSoundLoc(), AuPoint(0,0), AuPoint(0,0), d_OrbitRings, 1,1);
+							sceneAtom->AddEffect(buttonClick);
+						}
+						else
+						{
+							AuEffect buttonClick(sceneAtom->ButtonSoundLoc(), AuPoint(0,0), AuPoint(0,0), d_OrbitRings, 1,.8f);
+							sceneAtom->AddEffect(buttonClick);
+						}
+						cap->SetModified();
 					}
 				}
 			}
@@ -4803,18 +4820,16 @@ void DaPerson::ProcessControlInput(const DiControlInputArray& aActiveControls, D
 				if(IsInCapsule())
 				{
 					QString roomName = CapsuleRoomName();
-					if(!roomName.isEmpty())
+					DaCapsule* cap = FindParentCapsuleInEnv();
+					const DaSc* legacyShip = dynamic_cast<const DaSc*>(cap);
+					if(cap && (!roomName.isEmpty() || (legacyShip && legacyShip->IsLegacyDebug())))
 					{
-						DaCapsule* cap = FindParentCapsuleInEnv();
-						if(cap)
-						{
-							int vis = cap->SystemNamesVisible(roomName);
-							vis++;
-							if(vis > 2)
-								vis = 0;
-							cap->SetSystemNamesVisible(roomName, vis);
-							cap->SetModified();
-						}
+						int vis = cap->SystemNamesVisible(roomName);
+						vis++;
+						if(vis > 2)
+							vis = 0;
+						cap->SetSystemNamesVisible(roomName, vis);
+						cap->SetModified();
 					}
 				}
 			}
@@ -4824,19 +4839,17 @@ void DaPerson::ProcessControlInput(const DiControlInputArray& aActiveControls, D
 				if(IsInCapsule())
 				{
 					QString roomName = CapsuleRoomName();
-					if(!roomName.isEmpty())
+					DaCapsule* cap = FindParentCapsuleInEnv();
+					const DaSc* legacyShip = dynamic_cast<const DaSc*>(cap);
+					if(cap && (!roomName.isEmpty() || (legacyShip && legacyShip->IsLegacyDebug())))
 					{
-						DaCapsule* cap = FindParentCapsuleInEnv();
-						if(cap)
-						{
-							int vis = cap->SystemNamesVisible(roomName);
-							vis++;
-							if(vis > 2)
-								vis = 0;
-							float bp = .8f + vis/10.f;	// button pitch
-							AuEffect buttonClick(sceneAtom->ButtonSoundLoc(), AuPoint(0,0), AuPoint(0,0), d_SystemNames, 1,bp);
-							sceneAtom->AddEffect(buttonClick);
-						}
+						int vis = cap->SystemNamesVisible(roomName);
+						vis++;
+						if(vis > 2)
+							vis = 0;
+						float bp = .8f + vis/10.f;	// button pitch
+						AuEffect buttonClick(sceneAtom->ButtonSoundLoc(), AuPoint(0,0), AuPoint(0,0), d_SystemNames, 1,bp);
+						sceneAtom->AddEffect(buttonClick);
 					}
 				}
 			}

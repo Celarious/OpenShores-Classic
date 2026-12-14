@@ -16054,13 +16054,12 @@ void AuDesignerView::PositionControlButtons()
 		const DaSc* ship = dynamic_cast<const DaSc*>(sceneAtom->FindParentVesselInEnv());
 		if(ship && ship->IsLegacyDebug())
 		{
-			// The 2016 client had no contextual side buttons. Suppress both
-			// targeted-panel and avatar actions, including aboard vehicles.
-			m_ControlButtonAt = AuControlButton();
-			m_ControlButtonPressed = AuControlButton();
-			UnlockSceneAtom();
-			return;
+			// The 2016 client had no contextual side buttons. Only surface the
+			// ship-wide orbit ring and system name toggles aboard legacy ships.
+			sceneAtom->EnumViewControls(m_ControlButtons, *m_RenderInfo);
 		}
+		else
+		{
 		QPoint pxFind(rect().center());
 		qint16 idPanel;
 		AuPoint panelLoc;
@@ -16104,6 +16103,7 @@ void AuDesignerView::PositionControlButtons()
 		}
 		// Parent atom may have controls available just by standing there.
 		sceneAtom->EnumViewControls(m_ControlButtons, *m_RenderInfo);
+		}
 	}
 	UnlockSceneAtom();
 
@@ -16224,9 +16224,17 @@ void AuDesignerView::ControlButtonClicked(const AuControlButton& button)
 		const DaSc* ship = dynamic_cast<const DaSc*>(sceneAtom->FindParentVesselInEnv());
 		if(ship && ship->IsLegacyDebug())
 		{
-			// A button pressed before boarding must not dispatch a cached action.
-			UnlockSceneAtom();
-			return;
+			// Only allow the selectively enabled legacy nav HUD buttons while
+			// seated at a console; ignore any cached button.
+			const bool allowedLegacyNav = (sceneAtom->HasConsole() || sceneAtom->IsConsolePose())
+				&& button.m_AtomId == sceneAtom->Id()
+				&& (button.m_AtomPanelControlId == static_cast<quint8>(DaPerson::CI_RoomNavOrbitRings)
+					|| button.m_AtomPanelControlId == static_cast<quint8>(DaPerson::CI_RoomNavSystemNames));
+			if(!allowedLegacyNav)
+			{
+				UnlockSceneAtom();
+				return;
+			}
 		}
 		DaAtom* env = sceneAtom->FindEnvironmentAtom();
 		if(env)

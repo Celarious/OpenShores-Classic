@@ -7760,7 +7760,9 @@ bool DaSc::InteriorLightToggle(const QString& roomName, INTERIOR_LIGHT state)
 bool DaSc::MoonOrbitRingsVisible(const QString& roomName) const
 {
 	m_RoomLightLock.lockForRead();
-	bool v = m_RoomLightStates.MoonOrbitRingsVisible(roomName);
+	const QString key = (IsLegacyDebug() && !m_RoomLightStates.contains(roomName) && !m_RoomLightStates.isEmpty())
+		? m_RoomLightStates.cbegin().key() : roomName;
+	bool v = m_RoomLightStates.MoonOrbitRingsVisible(key);
 	m_RoomLightLock.unlock();
 	return v;
 }
@@ -7768,7 +7770,18 @@ bool DaSc::MoonOrbitRingsVisible(const QString& roomName) const
 bool DaSc::SetMoonOrbitRingsVisible(const QString& roomName, bool visible)
 {
 	m_RoomLightLock.lockForWrite();
-	bool anySet = m_RoomLightStates.SetMoonOrbitRingsVisible(roomName, visible);
+	bool anySet = false;
+	if(IsLegacyDebug())
+	{
+		if(m_RoomLightStates.isEmpty())
+			m_RoomLightStates.insert(QStringLiteral("Legacy"), INTLIGHT_Dark);
+		const QList<QString> keys = m_RoomLightStates.keys();
+		for(int i = 0; i < keys.size(); ++i)
+			if(m_RoomLightStates.SetMoonOrbitRingsVisible(keys.at(i), visible))
+				anySet = true;
+	}
+	else
+		anySet = m_RoomLightStates.SetMoonOrbitRingsVisible(roomName, visible);
 	if(anySet)
 		m_RoomLightChg.Set();
 	m_RoomLightLock.unlock();
@@ -7780,7 +7793,9 @@ bool DaSc::SetMoonOrbitRingsVisible(const QString& roomName, bool visible)
 bool DaSc::OrbitRingsVisible(const QString& roomName) const
 {
 	m_RoomLightLock.lockForRead();
-	bool v = m_RoomLightStates.OrbitRingsVisible(roomName);
+	const QString key = (IsLegacyDebug() && !m_RoomLightStates.contains(roomName) && !m_RoomLightStates.isEmpty())
+		? m_RoomLightStates.cbegin().key() : roomName;
+	bool v = m_RoomLightStates.OrbitRingsVisible(key);
 	m_RoomLightLock.unlock();
 	return v;
 }
@@ -7788,7 +7803,18 @@ bool DaSc::OrbitRingsVisible(const QString& roomName) const
 bool DaSc::SetOrbitRingsVisible(const QString& roomName, bool visible)
 {
 	m_RoomLightLock.lockForWrite();
-	bool anySet = m_RoomLightStates.SetOrbitRingsVisible(roomName, visible);
+	bool anySet = false;
+	if(IsLegacyDebug())
+	{
+		if(m_RoomLightStates.isEmpty())
+			m_RoomLightStates.insert(QStringLiteral("Legacy"), INTLIGHT_Dark);
+		const QList<QString> keys = m_RoomLightStates.keys();
+		for(int i = 0; i < keys.size(); ++i)
+			if(m_RoomLightStates.SetOrbitRingsVisible(keys.at(i), visible))
+				anySet = true;
+	}
+	else
+		anySet = m_RoomLightStates.SetOrbitRingsVisible(roomName, visible);
 	if(anySet)
 		m_RoomLightChg.Set();
 	m_RoomLightLock.unlock();
@@ -7800,7 +7826,9 @@ bool DaSc::SetOrbitRingsVisible(const QString& roomName, bool visible)
 int DaSc::SystemNamesVisible(const QString& roomName) const
 {
 	m_RoomLightLock.lockForRead();
-	int v = m_RoomLightStates.SystemNamesVisible(roomName);
+	const QString key = (IsLegacyDebug() && !m_RoomLightStates.contains(roomName) && !m_RoomLightStates.isEmpty())
+		? m_RoomLightStates.cbegin().key() : roomName;
+	int v = m_RoomLightStates.SystemNamesVisible(key);
 	m_RoomLightLock.unlock();
 	return v;
 }
@@ -7808,7 +7836,18 @@ int DaSc::SystemNamesVisible(const QString& roomName) const
 bool DaSc::SetSystemNamesVisible(const QString& roomName, int visible)
 {
 	m_RoomLightLock.lockForWrite();
-	bool anySet = m_RoomLightStates.SetSystemNamesVisible(roomName, visible);
+	bool anySet = false;
+	if(IsLegacyDebug())
+	{
+		if(m_RoomLightStates.isEmpty())
+			m_RoomLightStates.insert(QStringLiteral("Legacy"), INTLIGHT_Dark);
+		const QList<QString> keys = m_RoomLightStates.keys();
+		for(int i = 0; i < keys.size(); ++i)
+			if(m_RoomLightStates.SetSystemNamesVisible(keys.at(i), visible))
+				anySet = true;
+	}
+	else
+		anySet = m_RoomLightStates.SetSystemNamesVisible(roomName, visible);
 	if(anySet)
 		m_RoomLightChg.Set();
 	m_RoomLightLock.unlock();

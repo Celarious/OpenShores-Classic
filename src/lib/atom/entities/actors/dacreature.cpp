@@ -3764,12 +3764,10 @@ bool DaCreature::CanSeeOrbitRings() const
 	else if(IsInsideCapsule())
 	{
 		QString capRoom(CapsuleRoomName());
-		if(!capRoom.isEmpty())
-		{
-			const DaCapsule* cap = FindParentCapsuleInEnv();
-			if(cap)
-				return cap->OrbitRingsVisible(capRoom);
-		}
+		const DaCapsule* cap = FindParentCapsuleInEnv();
+		const DaSc* legacyShip = dynamic_cast<const DaSc*>(cap);
+		if(cap && (!capRoom.isEmpty() || (legacyShip && legacyShip->IsLegacyDebug())))
+			return cap->OrbitRingsVisible(capRoom);
 	}
 	return false;
 }
@@ -3790,12 +3788,10 @@ bool DaCreature::CanSeeMoonOrbitRings() const
 	else if(IsInsideCapsule())
 	{
 		QString capRoom(CapsuleRoomName());
-		if(!capRoom.isEmpty())
-		{
-			const DaCapsule* cap = FindParentCapsuleInEnv();
-			if(cap)
-				return cap->MoonOrbitRingsVisible(capRoom);
-		}
+		const DaCapsule* cap = FindParentCapsuleInEnv();
+		const DaSc* legacyShip = dynamic_cast<const DaSc*>(cap);
+		if(cap && (!capRoom.isEmpty() || (legacyShip && legacyShip->IsLegacyDebug())))
+			return cap->MoonOrbitRingsVisible(capRoom);
 	}
 	return false;
 }
@@ -3829,19 +3825,23 @@ int DaCreature::CanSeeSystemNames() const
 	if(m_Console)
 	{
 		visible = m_Console->SystemNamesVisible();
-		if(visible >= 0)
+		if(visible > 0)
 			return visible;
+		if(visible == 0)
+		{
+			const DaSc* legacyShip = IsInsideCapsule() ? dynamic_cast<const DaSc*>(FindParentCapsuleInEnv()) : 0;
+			if(!(legacyShip && legacyShip->IsLegacyDebug() && !IsNavStationPose()))
+				return 0;
+		}
 		visible = 0;
 	}
 	if(IsInsideCapsule())
 	{
 		QString capRoom(CapsuleRoomName());
-		if(!capRoom.isEmpty())
-		{
-			const DaCapsule* cap = FindParentCapsuleInEnv();
-			if(cap)
-				visible = cap->SystemNamesVisible(capRoom);
-		}
+		const DaCapsule* cap = FindParentCapsuleInEnv();
+		const DaSc* legacyShip = dynamic_cast<const DaSc*>(cap);
+		if(cap && (!capRoom.isEmpty() || (legacyShip && legacyShip->IsLegacyDebug())))
+			visible = cap->SystemNamesVisible(capRoom);
 	}
 	return visible;
 }
