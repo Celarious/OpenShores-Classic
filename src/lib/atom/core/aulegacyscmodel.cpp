@@ -7,11 +7,53 @@
 #include <QThreadPool>
 #include <QRunnable>
 #include <QElapsedTimer>
+#include <algorithm>
 #include <memory>
 #include <cmath>
 
 namespace
 {
+void ExpandBounds(const AuPoint& point, AuPoint& minimum, AuPoint& maximum, bool& valid)
+{
+	if(!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) return;
+	if(!valid)
+	{
+		minimum = point;
+		maximum = point;
+		valid = true;
+		return;
+	}
+	if(point.x < minimum.x) minimum.x = point.x;
+	if(point.y < minimum.y) minimum.y = point.y;
+	if(point.z < minimum.z) minimum.z = point.z;
+	if(point.x > maximum.x) maximum.x = point.x;
+	if(point.y > maximum.y) maximum.y = point.y;
+	if(point.z > maximum.z) maximum.z = point.z;
+}
+
+bool ComputeTriBounds(const AuScTriRenderList& tris, AuPoint& minimum, AuPoint& maximum)
+{
+	bool valid = false;
+	for(auto it = tris.cbegin(); it != tris.cend(); ++it)
+	{
+		const AuScTriRender& tri = it.value();
+		ExpandBounds(tri.V0(), minimum, maximum, valid);
+		ExpandBounds(tri.V1(), minimum, maximum, valid);
+		ExpandBounds(tri.V2(), minimum, maximum, valid);
+	}
+	return valid;
+}
+
+quint64 SpatialCellKey(const AuScTriRender& tri)
+{
+	const double cx = (tri.V0().x + tri.V1().x + tri.V2().x) / 3.0;
+	const double cy = (tri.V0().y + tri.V1().y + tri.V2().y) / 3.0;
+	const double cz = (tri.V0().z + tri.V1().z + tri.V2().z) / 3.0;
+	const long long ix = std::max(0LL, std::min(0x1fffffLL, static_cast<long long>(std::floor(cx / 96.0)) + 0x100000LL));
+	const long long iy = std::max(0LL, std::min(0x1fffffLL, static_cast<long long>(std::floor(cy / 96.0)) + 0x100000LL));
+	const long long iz = std::max(0LL, std::min(0x1fffffLL, static_cast<long long>(std::floor(cz / 32.0)) + 0x100000LL));
+	return (quint64(ix) << 42) | (quint64(iy) << 21) | quint64(iz);
+}
 bool FullyOpaque(const QImage& image)
 {
 	if(image.isNull()) return false;
@@ -89,6 +131,7 @@ void AuLegacyScModel::Prepare()
 		const AuScDesign* design = snapshot.get();
 		QString& error = m_Error;
 		const auto build = [&]() -> bool {
+			m_BoundsValid = false;
 			if(!design || m_Cancelled.load(std::memory_order_acquire))
 			{
 				error = QStringLiteral("Legacy blueprint changed before model preparation.");
@@ -342,13 +385,57 @@ void AuLegacyScModel::Prepare()
 						if(occluderMaterial && draw.opacity == 1 && !draw.turretId
 							&& (!draw.doorId || draw.doorState == AuScDoor::Closed))
 							m_NpcOcclusion.Add(group.value(), draw.doorId);
-						AuScVAO::Prepare(group.value(), prepared.vertices);
-						for(const AuScVertexData& vao : prepared.vertices)
-							m_VertexBytes += quint64(vao.Vertices()) * 24 * sizeof(GLfloat);
-						m_PreparedDraws.append(prepared);
+						AuPoint groupMin, groupMax;
+						const bool groupBoundsValid = ComputeTriBounds(group.value(), groupMin, groupMax);
+						if(groupBoundsValid)
+						{
+							ExpandBounds(groupMin, m_BoundsMin, m_BoundsMax, m_BoundsValid);
+							ExpandBounds(groupMax, m_BoundsMin, m_BoundsMax, m_BoundsValid);
+						}
+						const bool splitStatic = !draw.doorId && !draw.turretId && groupBoundsValid
+							&& group.value().size() > 1000
+							&& ((groupMax.x - groupMin.x) > 96.0
+								|| (groupMax.y - groupMin.y) > 96.0
+								|| (groupMax.z - groupMin.z) > 32.0);
+						if(splitStatic)
+						{
+							QMap<quint64, AuScTriRenderList> cells;
+							for(auto it = group.value().cbegin(); it != group.value().cend(); ++it)
+								cells[SpatialCellKey(it.value())].insert(it.key(), it.value());
+							for(auto cell = cells.cbegin(); cell != cells.cend(); ++cell)
+							{
+								PreparedDraw cellPrepared = prepared;
+								cellPrepared.draw.boundsValid = ComputeTriBounds(
+									cell.value(), cellPrepared.draw.boundsMin, cellPrepared.draw.boundsMax);
+								AuScVAO::Prepare(cell.value(), cellPrepared.vertices);
+								for(const AuScVertexData& vao : cellPrepared.vertices)
+									m_VertexBytes += quint64(vao.Vertices()) * 24 * sizeof(GLfloat);
+								m_PreparedDraws.append(cellPrepared);
+							}
+						}
+						else
+						{
+							draw.boundsMin = groupMin;
+							draw.boundsMax = groupMax;
+							draw.boundsValid = groupBoundsValid;
+							AuScVAO::Prepare(group.value(), prepared.vertices);
+							for(const AuScVertexData& vao : prepared.vertices)
+								m_VertexBytes += quint64(vao.Vertices()) * 24 * sizeof(GLfloat);
+							m_PreparedDraws.append(prepared);
+						}
 					}
 				}
 			}
+			std::stable_sort(m_PreparedDraws.begin(), m_PreparedDraws.end(),
+				[](const PreparedDraw& a, const PreparedDraw& b) -> bool {
+					if(a.draw.translucent != b.draw.translucent) return !a.draw.translucent;
+					if(a.draw.interior != b.draw.interior) return !a.draw.interior;
+					if(a.draw.hullSurface != b.draw.hullSurface) return !a.draw.hullSurface;
+					if(a.material != b.material) return a.material < b.material;
+					if(a.draw.effectFirstFrame != b.draw.effectFirstFrame)
+						return a.draw.effectFirstFrame < b.draw.effectFirstFrame;
+					return a.draw.turretId < b.draw.turretId;
+				});
 			m_NpcOcclusion.Build();
 			return !m_PreparedDraws.isEmpty();
 		};
@@ -358,6 +445,7 @@ void AuLegacyScModel::Prepare()
 			m_PreparedDraws.clear();
 			m_Materials.clear();
 			m_Effects.clear();
+			m_BoundsValid = false;
 			if(!m_Cancelled.load(std::memory_order_acquire)) qWarning() << "Legacy model preparation:" << m_DesignId << error;
 		}
 	}

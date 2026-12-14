@@ -36,6 +36,9 @@ struct AuLegacyScDraw
 	quint16 weaponBayId = 0;
 	quint16 transporterId = 0;
 	quint8 doorState = 0;
+	AuPoint boundsMin;
+	AuPoint boundsMax;
+	bool boundsValid = false;
 };
 
 // One immutable design's shared geometry. GPU operations and drawing belong
@@ -55,6 +58,13 @@ public:
 	bool Ready() const { return m_Ready && m_Context && !m_Cancelled.load(std::memory_order_acquire); }
 	quint64 VertexBytes() const;
 	QVector<AuLegacyScDraw>& Draws() { return m_Draws; }
+	bool GetBounds(AuPoint& minimum, AuPoint& maximum) const
+	{
+		if(!Ready() || !m_BoundsValid) return false;
+		minimum = m_BoundsMin;
+		maximum = m_BoundsMax;
+		return true;
+	}
 	bool NpcOccluded(const AuBox& bounds, const AuPoint& eye, const QSet<quint16>& closedDoors) const
 		{ return Ready() && m_NpcOcclusion.Occluded(bounds, eye, closedDoors); }
 
@@ -86,6 +96,9 @@ private:
 	QVector<PreparedDraw> m_PreparedDraws;
 	AuLegacyScNpcOcclusion m_NpcOcclusion;
 	quint64 m_VertexBytes = 0;
+	AuPoint m_BoundsMin;
+	AuPoint m_BoundsMax;
+	bool m_BoundsValid = false;
 	// Render-thread state, accessed only after acquire of m_State.
 	QPointer<QOpenGLContext> m_Context;
 	QVector<AuLegacyScDraw> m_Draws;

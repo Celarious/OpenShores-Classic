@@ -1438,6 +1438,7 @@ QSharedPointer<const AuLegacyScGeometry::CollisionWorld> DaSc::LegacyCollision(c
 	if(m_LegacyCollisionDesignId != design.Id())
 	{
 		m_LegacyCollision.clear();
+		m_LegacySightCache.clear();
 		m_LegacyCollisionDesignId = design.Id();
 	}
 	if(!m_LegacyCollision && AuLegacyScGeometry::IsCollisionDesign(design))
@@ -1448,6 +1449,87 @@ QSharedPointer<const AuLegacyScGeometry::CollisionWorld> DaSc::LegacyCollision(c
 			.arg(Id().GetID()).arg(design.Id()).arg(m_LegacyCollision->TriangleCount()).arg(m_LegacyCollision->IsValid()));
 	}
 	return m_LegacyCollision;
+}
+
+QSharedPointer<const DaSc::LegacySightCache> DaSc::LegacySight(const AuScDesign& design) const
+{
+	QMutexLocker guard(&m_LegacyCollisionLock);
+	if(m_LegacySightCache && m_LegacySightCache->designId == design.Id())
+		return m_LegacySightCache;
+	QSharedPointer<LegacySightCache> cache(new LegacySightCache);
+	cache->designId = design.Id();
+	const auto includeBounds = [&](const AuPoint& bMin, const AuPoint& bMax) {
+		if(!cache->boundsValid)
+		{
+			cache->boundsMin = bMin;
+			cache->boundsMax = bMax;
+			cache->boundsValid = true;
+			return;
+		}
+		cache->boundsMin.x = std::min(cache->boundsMin.x, bMin.x);
+		cache->boundsMin.y = std::min(cache->boundsMin.y, bMin.y);
+		cache->boundsMin.z = std::min(cache->boundsMin.z, bMin.z);
+		cache->boundsMax.x = std::max(cache->boundsMax.x, bMax.x);
+		cache->boundsMax.y = std::max(cache->boundsMax.y, bMax.y);
+		cache->boundsMax.z = std::max(cache->boundsMax.z, bMax.z);
+	};
+	const AuScParts& parts = design.Parts();
+	for(AuScParts::const_iterator pi = parts.cbegin(); pi != parts.cend(); ++pi)
+	{
+		const AuScPart* part = *pi;
+		if(part->IsOmitted()) continue;
+		if(part->IsHullMesh())
+		{
+			if(!cache->hullPartId) cache->hullPartId = pi.key();
+			AuPoint pMin, pMax;
+			if(part->ModelExtents(pMin, pMax)) includeBounds(pMin, pMax);
+			continue;
+		}
+		if(part->IsBarrier())
+		{
+			if(!cache->fallbackBarrierId) cache->fallbackBarrierId = pi.key();
+			AuPoint pMin, pMax;
+			if(part->ModelExtents(pMin, pMax)) includeBounds(pMin, pMax);
+			continue;
+		}
+		if(part->IsRoomMesh() || part->IsRoomVoid())
+			continue;
+		const QString& group = part->GroupName();
+		if(group.startsWith(QStringLiteral("legacy/berth/detail/"))
+			|| group.startsWith(QStringLiteral("legacy/parking/detail/"))
+			|| group.startsWith(QStringLiteral("legacy/emitter/bay/"))
+			|| group.startsWith(QStringLiteral("legacy/opening/detail/"))
+			|| group.startsWith(QStringLiteral("legacy/hatch-ladder/detail/")))
+			continue;
+		LegacySightPart entry;
+		entry.partId = pi.key();
+		if(group.startsWith(QStringLiteral("legacy/target/detail/")))
+		{
+			const AuPoint center = part->Center();
+			entry.boundsMin = AuPoint(center.x - 2.5, center.y - 2.5, center.z - 2.5);
+			entry.boundsMax = AuPoint(center.x + 2.5, center.y + 2.5, center.z + AuLegacyShip::DeckHeight + 2.5);
+			entry.hasBounds = true;
+		}
+		else
+		{
+			AuPoint pMin, pMax;
+			if(part->ModelExtents(pMin, pMax))
+			{
+				entry.boundsMin = AuPoint(pMin.x - 2.0, pMin.y - 2.0, pMin.z - 2.0);
+				entry.boundsMax = AuPoint(pMax.x + 2.0, pMax.y + 2.0, pMax.z + 2.0);
+				entry.hasBounds = true;
+			}
+		}
+		if(entry.hasBounds) includeBounds(entry.boundsMin, entry.boundsMax);
+		cache->parts.append(entry);
+	}
+	if(cache->boundsValid)
+	{
+		cache->boundsMin = AuPoint(cache->boundsMin.x - 2.0, cache->boundsMin.y - 2.0, cache->boundsMin.z - 2.0);
+		cache->boundsMax = AuPoint(cache->boundsMax.x + 2.0, cache->boundsMax.y + 2.0, cache->boundsMax.z + 2.0);
+	}
+	m_LegacySightCache = cache;
+	return m_LegacySightCache;
 }
 
 bool DaSc::LegacyBodyOffsets(const DaAtom& who, AuBox& offsets) const
@@ -3574,13 +3656,21 @@ void DaSc::RenderLegacyTextures(const AuGLSLScBase& shader, AuAtomRenderInfo& ar
 	bool transparent, AuSunShadowPass* shadowPass)
 {
 	if(!m_LegacyScModel || !m_LegacyScModel->Ready()) return;
-	GLboolean polygonOffsetEnabled;
-	GLfloat polygonOffsetFactor, polygonOffsetUnits;
-	ari.re->glGetBooleanv(GL_POLYGON_OFFSET_FILL, &polygonOffsetEnabled);
-	ari.re->glGetFloatv(GL_POLYGON_OFFSET_FACTOR, &polygonOffsetFactor);
-	ari.re->glGetFloatv(GL_POLYGON_OFFSET_UNITS, &polygonOffsetUnits);
+	const bool doFrustumCull = !shadowPass && ari.re->FrustumCulling() && m_HasLegacyRenderProjection;
+	AuViewFrustum shipFrustum;
+	if(doFrustumCull)
+	{
+		shipFrustum.Set(m_LegacyRenderProjection * model);
+		AuPoint modelMin, modelMax;
+		if(m_LegacyScModel->GetBounds(modelMin, modelMax))
+		{
+			const AuPoint pad(8.0, 8.0, 8.0);
+			if(!shipFrustum.IntersectsBox(modelMin - pad, modelMax + pad)) return;
+		}
+	}
 	const GLuint effects[EFF_Count] = {};
 	const bool powered = CapacitorLevel() > 0;
+	const INTERIOR_LIGHT legacyLight = powered ? InteriorLight(QString()) : INTLIGHT_Dark;
 	// AuAtom13:1803c9950 gates berth, life-support and surgery overlays with
 	// life-support allocation alone, even when the capacitor is empty.
 	const bool lifeSupportAllocated = !shadowPass && GetPowerConsumption(SYS_LifeSupport) > 0;
@@ -3606,7 +3696,19 @@ void DaSc::RenderLegacyTextures(const AuGLSLScBase& shader, AuAtomRenderInfo& ar
 	}
 	const qint64 frameTime = AuTime::CurrentMSecsSinceEpoch() / LegacyEffectFrameMSec;
 	const bool exteriorLightEnabled = m_MyExtLight >= 0 && ari.re->Light(m_MyExtLight).m_bEnabled;
+	bool sunEnabled[MAX_SUNS];
+	for(int sunIndex = 0; sunIndex < MAX_SUNS; ++sunIndex)
+		sunEnabled[sunIndex] = ari.re->Sun(sunIndex).m_Enabled;
+	float interiorAmbR = m_AmbientR, interiorAmbG = m_AmbientG, interiorAmbB = m_AmbientB;
+	bool interiorSunsBlocked = m_SunsBlocked;
+	AuPoint interiorAmbientUp;
+	if(!shadowPass && m_InsideVisible)
+	{
+		InteriorAmbientLight(QString(), interiorAmbR, interiorAmbG, interiorAmbB, interiorSunsBlocked);
+		interiorAmbientUp = model.ProjectVector(0, 0, 1);
+	}
 	QHash<quint16, AuMatrix4x4> turretModels;
+	QHash<quint16, AuViewFrustum> turretFrustums;
 	DaAtomList gunners;
 	FindGunners(gunners);
 	if(!gunners.isEmpty())
@@ -3620,18 +3722,37 @@ void DaSc::RenderLegacyTextures(const AuGLSLScBase& shader, AuAtomRenderInfo& ar
 				if(!turret || !turret->GroupName().startsWith(QStringLiteral("legacy/turret/detail/"))) continue;
 				AuMatrix4x4 gun;
 				turret->TurretGunMatrix(gunner->Rotation().z, gunner->CurrentHeadTilt(), gun);
-				turretModels.insert(gunner->StationId(), model * gun);
+				const AuMatrix4x4 turretModel = model * gun;
+				turretModels.insert(gunner->StationId(), turretModel);
+				if(doFrustumCull)
+					turretFrustums.insert(gunner->StationId(), AuViewFrustum(m_LegacyRenderProjection * turretModel));
 			}
 		UnlockDesign();
 	}
-	shader.SetEffectTexture(0, 0);
-	if(transparent)
-	{
-		ari.re->glEnable(GL_BLEND);
-		ari.re->glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-	}
+	if(shadowPass) shader.SetModelView(model);
+
+	bool blendEnabled = false;
+	bool polygonOffsetSaved = false;
+	bool polygonOffsetActive = false;
+	GLboolean polygonOffsetEnabled = GL_FALSE;
+	GLfloat polygonOffsetFactor = 0.f, polygonOffsetUnits = 0.f;
+	bool surfaceTexSet = false;
+	GLuint lastSurfaceTex = 0;
+	bool glowDiscardSet = false;
+	float lastDiscardAlpha = .01f;
+	bool legacySurfaceSet = false;
+	int lastLegacyMode = 0;
+	float lastInsetX = 0.f, lastInsetY = 0.f, lastOpacity = 1.f;
+	bool effectTexSet = false;
+	GLuint lastEffectTex = 0;
+	quint16 activeTurretId = 0;
+	int lightingMode = -1; // -1 unset, 0 exterior, 1 interior
+
 	for(AuLegacyScDraw& draw : m_LegacyScModel->Draws())
 	{
+		if(transparent && (draw.cutout || !draw.translucent)) continue;
+		if(!transparent && !draw.cutout && draw.opacity < .999f) continue;
+		if(draw.interior && !m_InsideVisible && !shadowPass) continue;
 		if(draw.doorId)
 		{
 			const quint8 state = m_DoorRenderState.value(draw.doorId, m_DoorStates.DoorState(draw.doorId));
@@ -3639,44 +3760,82 @@ void DaSc::RenderLegacyTextures(const AuGLSLScBase& shader, AuAtomRenderInfo& ar
 				? AuScDoor::Open : state == AuScDoor::Open50 ? AuScDoor::Open50 : AuScDoor::Closed;
 			if(draw.doorState != frame) continue;
 		}
-		if(transparent && (draw.cutout || !draw.translucent)) continue;
-		if(!transparent && !draw.cutout && draw.opacity < .999f) continue;
-		const INTERIOR_LIGHT light = powered ? InteriorLight(draw.roomName) : INTLIGHT_Dark;
+		if(doFrustumCull && draw.boundsValid)
+		{
+			if(draw.turretId)
+			{
+				const auto it = turretFrustums.constFind(draw.turretId);
+				if(it != turretFrustums.cend() ? !it.value().IntersectsBox(draw.boundsMin, draw.boundsMax)
+					: !shipFrustum.IntersectsBox(draw.boundsMin, draw.boundsMax))
+					continue;
+			}
+			else if(!shipFrustum.IntersectsBox(draw.boundsMin, draw.boundsMax))
+				continue;
+		}
 		// The colour and depth passes share door frames, turret transforms,
 		// atlas insets and the cutout/opaque material rules.
 		// On and Dim use the illuminated atlas; Off and loss of capacitor
 		// charge use its original unlit counterpart, as in the offline renderer.
-		shader.SetSurfaceTexture(0, light == INTLIGHT_Dark ? draw.unlitTexture : draw.texture);
+		const GLuint surfaceTex = legacyLight == INTLIGHT_Dark ? draw.unlitTexture : draw.texture;
+		if(!surfaceTexSet || surfaceTex != lastSurfaceTex)
+		{
+			shader.SetSurfaceTexture(0, surfaceTex);
+			lastSurfaceTex = surfaceTex;
+			surfaceTexSet = true;
+		}
 		const float discardAlpha = !draw.cutout ? .01f
-			: light == INTLIGHT_Bright ? .2f : draw.interior ? .1f : 0.f;
-		shader.SetGlowDiscard(0, 0, 0, discardAlpha);
-		shader.SetLegacySurface(draw.cutout ? 1 : transparent ? 3 : 2,
-			draw.textureInset.x(), draw.textureInset.y(), draw.opacity);
-		shader.SetModelView(turretModels.value(draw.turretId, model));
+			: legacyLight == INTLIGHT_Bright ? .2f : draw.interior ? .1f : 0.f;
+		if(!glowDiscardSet || discardAlpha != lastDiscardAlpha)
+		{
+			shader.SetGlowDiscard(0, 0, 0, discardAlpha);
+			lastDiscardAlpha = discardAlpha;
+			glowDiscardSet = true;
+		}
+		const int legacyMode = draw.cutout ? 1 : transparent ? 3 : 2;
+		const float insetX = draw.textureInset.x();
+		const float insetY = draw.textureInset.y();
+		if(!legacySurfaceSet || legacyMode != lastLegacyMode || insetX != lastInsetX
+			|| insetY != lastInsetY || draw.opacity != lastOpacity)
+		{
+			shader.SetLegacySurface(legacyMode, insetX, insetY, draw.opacity);
+			lastLegacyMode = legacyMode;
+			lastInsetX = insetX;
+			lastInsetY = insetY;
+			lastOpacity = draw.opacity;
+			legacySurfaceSet = true;
+		}
+		const quint16 targetTurret = (draw.turretId && turretModels.contains(draw.turretId)) ? draw.turretId : 0;
+		if(targetTurret != activeTurretId)
+		{
+			shader.SetModelView(targetTurret ? turretModels.value(targetTurret) : model);
+			activeTurretId = targetTurret;
+		}
 		if(shadowPass)
 		{
 			draw.vao.DrawSc(shader, effects, 0);
 			shadowPass->Drew();
 			continue;
 		}
-		if(draw.interior)
+		const int wantLighting = draw.interior ? 1 : 0;
+		if(wantLighting != lightingMode)
 		{
-			float ambientR, ambientG, ambientB;
-			bool sunsBlocked;
-			InteriorAmbientLight(draw.roomName, ambientR, ambientG, ambientB, sunsBlocked);
-			shader.SetAmbientLight(ambientR, ambientG, ambientB);
-			shader.SetAmbientLightUp(model.ProjectVector(0, 0, 1));
-			for(int sunIndex = 0; sunIndex < MAX_SUNS; ++sunIndex)
-				shader.SetSunEnabled(sunIndex, ari.re->Sun(sunIndex).m_Enabled && !sunsBlocked);
-			if(m_MyExtLight >= 0) shader.SetLightEnabled(m_MyExtLight, false);
-		}
-		else
-		{
-			shader.SetAmbientLight(m_AmbientR, m_AmbientG, m_AmbientB);
-			shader.SetAmbientLightUp(m_AmbientUp);
-			for(int sunIndex = 0; sunIndex < MAX_SUNS; ++sunIndex)
-				shader.SetSunEnabled(sunIndex, ari.re->Sun(sunIndex).m_Enabled && !m_SunsBlocked);
-			if(m_MyExtLight >= 0) shader.SetLightEnabled(m_MyExtLight, exteriorLightEnabled);
+			if(wantLighting)
+			{
+				shader.SetAmbientLight(interiorAmbR, interiorAmbG, interiorAmbB);
+				shader.SetAmbientLightUp(interiorAmbientUp);
+				for(int sunIndex = 0; sunIndex < MAX_SUNS; ++sunIndex)
+					shader.SetSunEnabled(sunIndex, sunEnabled[sunIndex] && !interiorSunsBlocked);
+				if(m_MyExtLight >= 0) shader.SetLightEnabled(m_MyExtLight, false);
+			}
+			else
+			{
+				shader.SetAmbientLight(m_AmbientR, m_AmbientG, m_AmbientB);
+				shader.SetAmbientLightUp(m_AmbientUp);
+				for(int sunIndex = 0; sunIndex < MAX_SUNS; ++sunIndex)
+					shader.SetSunEnabled(sunIndex, sunEnabled[sunIndex] && !m_SunsBlocked);
+				if(m_MyExtLight >= 0) shader.SetLightEnabled(m_MyExtLight, exteriorLightEnabled);
+			}
+			lightingMode = wantLighting;
 		}
 		GLuint effectTexture = 0;
 		const bool effectActive = draw.effectFirstFrame == 20 ? powerPlantWorking
@@ -3698,33 +3857,61 @@ void DaSc::RenderLegacyTextures(const AuGLSLScBase& shader, AuAtomRenderInfo& ar
 		}
 		// Each draw has one recovered effect atlas region; native vertex data
 		// still controls which surfaces receive the glowing overlay.
-		shader.SetEffectTexture(effectTexture, effectTexture ? 2 : 0);
+		if(!effectTexSet || effectTexture != lastEffectTex)
+		{
+			shader.SetEffectTexture(effectTexture, effectTexture ? 2 : 0);
+			lastEffectTex = effectTexture;
+			effectTexSet = true;
+		}
+		if(transparent && !blendEnabled)
+		{
+			ari.re->glEnable(GL_BLEND);
+			ari.re->glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+			blendEnabled = true;
+		}
 		const bool prioritizeHull = draw.hullSurface && !transparent;
-		if(prioritizeHull)
+		if(prioritizeHull && !polygonOffsetActive)
 		{
 			// Distant interior modules can quantize to the hull's depth.
 			// Prefer the opaque hull without changing geometry or camera clipping.
+			if(!polygonOffsetSaved)
+			{
+				ari.re->glGetBooleanv(GL_POLYGON_OFFSET_FILL, &polygonOffsetEnabled);
+				ari.re->glGetFloatv(GL_POLYGON_OFFSET_FACTOR, &polygonOffsetFactor);
+				ari.re->glGetFloatv(GL_POLYGON_OFFSET_UNITS, &polygonOffsetUnits);
+				polygonOffsetSaved = true;
+			}
 			ari.re->glEnable(GL_POLYGON_OFFSET_FILL);
 			ari.re->glPolygonOffset(-1.f, -1.f);
+			polygonOffsetActive = true;
 		}
-		draw.vao.DrawSc(shader, effects, 0);
-		if(prioritizeHull)
+		else if(!prioritizeHull && polygonOffsetActive)
 		{
 			ari.re->glPolygonOffset(polygonOffsetFactor, polygonOffsetUnits);
 			if(!polygonOffsetEnabled) ari.re->glDisable(GL_POLYGON_OFFSET_FILL);
+			polygonOffsetActive = false;
 		}
+		draw.vao.DrawSc(shader, effects, 0);
 	}
-	shader.SetModelView(model);
-	shader.SetEffectTexture(0, 0);
-	shader.SetLegacySurface(0);
-	shader.SetGlowDiscard(0, 0, 0, .01f);
+	if(polygonOffsetActive)
+	{
+		ari.re->glPolygonOffset(polygonOffsetFactor, polygonOffsetUnits);
+		if(!polygonOffsetEnabled) ari.re->glDisable(GL_POLYGON_OFFSET_FILL);
+	}
+	if(activeTurretId != 0) shader.SetModelView(model);
+	if(effectTexSet && lastEffectTex != 0) shader.SetEffectTexture(0, 0);
+	if(legacySurfaceSet) shader.SetLegacySurface(0);
+	if(glowDiscardSet && lastDiscardAlpha != .01f) shader.SetGlowDiscard(0, 0, 0, .01f);
 	if(shadowPass) return;
-	shader.SetAmbientLight(m_AmbientR, m_AmbientG, m_AmbientB);
-	shader.SetAmbientLightUp(m_AmbientUp);
-	for(int sunIndex = 0; sunIndex < MAX_SUNS; ++sunIndex)
-		shader.SetSunEnabled(sunIndex, ari.re->Sun(sunIndex).m_Enabled && !m_SunsBlocked);
-	if(m_MyExtLight >= 0) shader.SetLightEnabled(m_MyExtLight, exteriorLightEnabled);
-	if(transparent) ari.re->glDisable(GL_BLEND);
+	if(lightingMode == 1)
+	{
+		shader.SetAmbientLight(m_AmbientR, m_AmbientG, m_AmbientB);
+		shader.SetAmbientLightUp(m_AmbientUp);
+		for(int sunIndex = 0; sunIndex < MAX_SUNS; ++sunIndex)
+			shader.SetSunEnabled(sunIndex, sunEnabled[sunIndex] && !m_SunsBlocked);
+		if(m_MyExtLight >= 0) shader.SetLightEnabled(m_MyExtLight, exteriorLightEnabled);
+	}
+	if(blendEnabled) ari.re->glDisable(GL_BLEND);
 }
 
 void DaSc::CreateDeviceObjects(AuAtomRenderInfo& ari)
@@ -9826,6 +10013,60 @@ void DaSc::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRenderIn
 			insideVisible = false;
 			rendership = false;
 		}
+		else if(IsLegacyDebug() && ari.re->FrustumCulling())
+		{
+			AuPoint cullMin(std::min(hMin.x, hMax.x), std::min(hMin.y, hMax.y), std::min(hMin.z, hMax.z));
+			AuPoint cullMax(std::max(hMin.x, hMax.x), std::max(hMin.y, hMax.y), std::max(hMin.z, hMax.z));
+			bool hasBounds = (cullMin != cullMax) || (cullMax != AuPoint(0, 0, 0));
+			AuPoint mMin, mMax;
+			if(m_LegacyScModel && m_LegacyScModel->GetBounds(mMin, mMax))
+			{
+				if(!hasBounds)
+				{
+					cullMin = mMin;
+					cullMax = mMax;
+					hasBounds = true;
+				}
+				else
+				{
+					cullMin.x = std::min(cullMin.x, mMin.x);
+					cullMin.y = std::min(cullMin.y, mMin.y);
+					cullMin.z = std::min(cullMin.z, mMin.z);
+					cullMax.x = std::max(cullMax.x, mMax.x);
+					cullMax.y = std::max(cullMax.y, mMax.y);
+					cullMax.z = std::max(cullMax.z, mMax.z);
+				}
+			}
+			const double pad = (ShieldsWorkingAndUp() ? diag * 0.25 : 0.0) + 10.0;
+			const AuViewFrustum shipFrustum(projection * tThis);
+			bool hasActiveContrails = false;
+			if(!m_Contrails.empty())
+			{
+				const bool gDriveOn = GravityDriveWorking() && GravityDriveState() == GD_On;
+				for(PsEngineTrail* trail : m_Contrails)
+				{
+					if(gDriveOn || trail->GetParticleCount() > 0)
+					{
+						hasActiveContrails = true;
+						break;
+					}
+				}
+			}
+			if(hasBounds && !shipFrustum.IntersectsBox(
+				AuPoint(cullMin.x - pad, cullMin.y - pad, cullMin.z - pad),
+				AuPoint(cullMax.x + pad, cullMax.y + pad, cullMax.z + pad))
+				&& !hasActiveContrails && !IsAnyConditionVisible() && !IsSmoldering())
+			{
+				insideVisible = false;
+				rendership = false;
+			}
+			else
+			{
+				double insideDist = diag * 0.5 + 100*FeetPerMeter();
+				insideVisible = (dist2 < insideDist*insideDist);
+				rendership = true;
+			}
+		}
 		else
 		{
 			// This ship is ahead of the camera or within 1/2 its extents of the camera.
@@ -9903,6 +10144,11 @@ void DaSc::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRenderIn
 	}
 
 	// Render again in RenderLast for shield and engine contrail effects.
+	if(IsLegacyDebug())
+	{
+		m_LegacyRenderProjection = projection;
+		m_HasLegacyRenderProjection = true;
+	}
 	renderLast.Insert(rmod, this);
 
 	// Render solid parts. Transparent parts are saved for RenderLast.
@@ -9928,6 +10174,29 @@ void DaSc::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRenderIn
 		const AuScDesign* scd = LockDesign();
 		if(scd)
 		{
+			const bool legacyShip = IsLegacyDebug();
+			const bool cullLegacyConsoles = legacyShip && ari.re->FrustumCulling();
+			AuViewFrustum legacyConsoleFrustum;
+			float legacyConsoleAmbR = 0.f, legacyConsoleAmbG = 0.f, legacyConsoleAmbB = 0.f;
+			if(legacyShip)
+			{
+				if(cullLegacyConsoles)
+					legacyConsoleFrustum.Set(projection * tThis);
+				bool sunsBlocked = false;
+				InteriorAmbientLight(QString(), legacyConsoleAmbR, legacyConsoleAmbG, legacyConsoleAmbB, sunsBlocked);
+			}
+			const auto setConsoleAmbient = [&](const QString& groupName) {
+				if(legacyShip)
+				{
+					ari.re->SetAmbientLight(legacyConsoleAmbR, legacyConsoleAmbG, legacyConsoleAmbB, 1);
+					return;
+				}
+				float ambientR, ambientG, ambientB;
+				bool sunsBlocked;
+				InteriorAmbientLight(groupName, ambientR, ambientG, ambientB, sunsBlocked);
+				ari.re->SetAmbientLight(ambientR, ambientG, ambientB, 1);
+			};
+
 			// Captain's chairs.
 			for(AuScReportStationHash::const_iterator si = m_Design.CommandStations().cbegin();
 					si != m_Design.CommandStations().cend(); si++)
@@ -9939,6 +10208,8 @@ void DaSc::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRenderIn
 				AuScParts::const_iterator pi = scd->Parts().find(si.key());
 				if(pi == scd->Parts().cend())
 					continue;
+				if(cullLegacyConsoles && !legacyConsoleFrustum.IntersectsSphere((*pi)->PositionMatrix().Translation(), 8.0))
+					continue;
 
 				switch((AuScPart::PART_TYPE)(*si).PartType())
 				{
@@ -9946,10 +10217,7 @@ void DaSc::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRenderIn
 					{
 						// Console is unmanned.
 						// Console model gets ambient lighting for the room.
-						float ambientR, ambientG, ambientB;
-						bool sunsBlocked;
-						InteriorAmbientLight((*pi)->GroupName(), ambientR, ambientG, ambientB, sunsBlocked);
-						ari.re->SetAmbientLight(ambientR, ambientG, ambientB, 1);
+						setConsoleAmbient((*pi)->GroupName());
 
 						// Position the model according to up in the room.
 						AuMatrix4x4 tcon(tThis * (*pi)->PositionMatrix());
@@ -9982,6 +10250,8 @@ void DaSc::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRenderIn
 				AuScParts::const_iterator pi = scd->Parts().find(si.key());
 				if(pi == scd->Parts().cend())
 					continue;
+				if(cullLegacyConsoles && !legacyConsoleFrustum.IntersectsSphere((*pi)->PositionMatrix().Translation(), 8.0))
+					continue;
 
 				switch((AuScPart::PART_TYPE)(*si).PartType())
 				{
@@ -9989,10 +10259,7 @@ void DaSc::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRenderIn
 					{
 						// Console is unmanned.
 						// Console model gets ambient lighting for the room.
-						float ambientR, ambientG, ambientB;
-						bool sunsBlocked;
-						InteriorAmbientLight((*pi)->GroupName(), ambientR, ambientG, ambientB, sunsBlocked);
-						ari.re->SetAmbientLight(ambientR, ambientG, ambientB, 1);
+						setConsoleAmbient((*pi)->GroupName());
 
 						// Position the model according to up in the room.
 						AuMatrix4x4 tcon(tThis * (*pi)->PositionMatrix());
@@ -10004,10 +10271,7 @@ void DaSc::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRenderIn
 					{
 						// Console is unmanned.
 						// Console model gets ambient lighting for the room.
-						float ambientR, ambientG, ambientB;
-						bool sunsBlocked;
-						InteriorAmbientLight((*pi)->GroupName(), ambientR, ambientG, ambientB, sunsBlocked);
-						ari.re->SetAmbientLight(ambientR, ambientG, ambientB, 1);
+						setConsoleAmbient((*pi)->GroupName());
 
 						// Position the model according to up in the room.
 						AuMatrix4x4 tcon(tThis * (*pi)->PositionMatrix());
@@ -10019,10 +10283,7 @@ void DaSc::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRenderIn
 					{
 						// Console is unmanned.
 						// Console model gets ambient lighting for the room.
-						float ambientR, ambientG, ambientB;
-						bool sunsBlocked;
-						InteriorAmbientLight((*pi)->GroupName(), ambientR, ambientG, ambientB, sunsBlocked);
-						ari.re->SetAmbientLight(ambientR, ambientG, ambientB, 1);
+						setConsoleAmbient((*pi)->GroupName());
 
 						// Position the model according to up in the room.
 						AuMatrix4x4 tcon(tThis * (*pi)->PositionMatrix());
@@ -10034,10 +10295,7 @@ void DaSc::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRenderIn
 					{
 						// Console is unmanned.
 						// Console model gets ambient lighting for the room.
-						float ambientR, ambientG, ambientB;
-						bool sunsBlocked;
-						InteriorAmbientLight((*pi)->GroupName(), ambientR, ambientG, ambientB, sunsBlocked);
-						ari.re->SetAmbientLight(ambientR, ambientG, ambientB, 1);
+						setConsoleAmbient((*pi)->GroupName());
 
 						// Position the model according to up in the room.
 						AuMatrix4x4 tcon(tThis * (*pi)->PositionMatrix());
@@ -10049,10 +10307,7 @@ void DaSc::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRenderIn
 					{
 						// Console is unmanned.
 						// Console model gets ambient lighting for the room.
-						float ambientR, ambientG, ambientB;
-						bool sunsBlocked;
-						InteriorAmbientLight((*pi)->GroupName(), ambientR, ambientG, ambientB, sunsBlocked);
-						ari.re->SetAmbientLight(ambientR, ambientG, ambientB, 1);
+						setConsoleAmbient((*pi)->GroupName());
 
 						// Position the model according to up in the room.
 						AuMatrix4x4 tcon(tThis * (*pi)->PositionMatrix());
@@ -10064,10 +10319,7 @@ void DaSc::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRenderIn
 					{
 						// Console is unmanned.
 						// Console model gets ambient lighting for the room.
-						float ambientR, ambientG, ambientB;
-						bool sunsBlocked;
-						InteriorAmbientLight((*pi)->GroupName(), ambientR, ambientG, ambientB, sunsBlocked);
-						ari.re->SetAmbientLight(ambientR, ambientG, ambientB, 1);
+						setConsoleAmbient((*pi)->GroupName());
 
 						// Position the model according to up in the room.
 						AuMatrix4x4 tcon(tThis * (*pi)->PositionMatrix());
@@ -10079,10 +10331,7 @@ void DaSc::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRenderIn
 					{
 						// Console is unmanned.
 						// Console model gets ambient lighting for the room.
-						float ambientR, ambientG, ambientB;
-						bool sunsBlocked;
-						InteriorAmbientLight((*pi)->GroupName(), ambientR, ambientG, ambientB, sunsBlocked);
-						ari.re->SetAmbientLight(ambientR, ambientG, ambientB, 1);
+						setConsoleAmbient((*pi)->GroupName());
 
 						// Position the model according to up in the room.
 						AuMatrix4x4 tcon(tThis * (*pi)->PositionMatrix());
@@ -10094,10 +10343,7 @@ void DaSc::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRenderIn
 					{
 						// Console is unmanned.
 						// Console model gets ambient lighting for the room.
-						float ambientR, ambientG, ambientB;
-						bool sunsBlocked;
-						InteriorAmbientLight((*pi)->GroupName(), ambientR, ambientG, ambientB, sunsBlocked);
-						ari.re->SetAmbientLight(ambientR, ambientG, ambientB, 1);
+						setConsoleAmbient((*pi)->GroupName());
 
 						// Position the model according to up in the room.
 						AuMatrix4x4 tcon(tThis * (*pi)->PositionMatrix());
@@ -10193,6 +10439,8 @@ void DaSc::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRenderIn
 				AuScParts::const_iterator pi = scd->Parts().find(si.key());
 				if(pi == scd->Parts().cend())
 					continue;
+				if(cullLegacyConsoles && !legacyConsoleFrustum.IntersectsSphere((*pi)->PositionMatrix().Translation(), 8.0))
+					continue;
 
 				switch((AuScPart::PART_TYPE)(*si).PartType())
 				{
@@ -10200,10 +10448,7 @@ void DaSc::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRenderIn
 					{
 						// Console is unmanned.
 						// Console model gets ambient lighting for the room.
-						float ambientR, ambientG, ambientB;
-						bool sunsBlocked;
-						InteriorAmbientLight((*pi)->GroupName(), ambientR, ambientG, ambientB, sunsBlocked);
-						ari.re->SetAmbientLight(ambientR, ambientG, ambientB, 1);
+						setConsoleAmbient((*pi)->GroupName());
 
 						// Position the model according to up in the room.
 						AuMatrix4x4 tcon(tThis * (*pi)->PositionMatrix());
@@ -10233,12 +10478,11 @@ void DaSc::RenderEnvironmentObject(const AuMatrix4x4& projection, AuAtomRenderIn
 				AuScParts::const_iterator pi = scd->Parts().find(gi.key());
 				if(pi == scd->Parts().cend())
 					continue;
+				if(cullLegacyConsoles && !legacyConsoleFrustum.IntersectsSphere((*pi)->PositionMatrix().Translation(), 8.0))
+					continue;
 
 				// Console model gets ambient lighting for the room.
-				float ambientR, ambientG, ambientB;
-				bool sunsBlocked;
-				InteriorAmbientLight((*pi)->GroupName(), ambientR, ambientG, ambientB, sunsBlocked);
-				ari.re->SetAmbientLight(ambientR, ambientG, ambientB, 1);
+				setConsoleAmbient((*pi)->GroupName());
 
 				AuMatrix4x4 t(tThis * (*pi)->PositionMatrix());
 				RenderGameTable(projection, t, *ari.re, AuPoint(0,0), 0, pi.key());
@@ -10464,6 +10708,11 @@ void DaSc::RenderLast(const AuMatrix4x4& projection, AuAtomRenderInfo& ari, AuMo
 	}
 
 	// Render transparent parts.
+	if(IsLegacyDebug())
+	{
+		m_LegacyRenderProjection = projection;
+		m_HasLegacyRenderProjection = true;
+	}
 	RenderDesign(myM, ari, sceneAtom, true, m_IsAboard, m_InsideVisible, shadSc, shadScFog, shadScGlobe, shadScGlobeFog,
 			shadScRingworld, shadScRingworldFog);
 
@@ -12100,7 +12349,57 @@ bool DaSc::SightTargetDetails(const AuPoint& eyeLoc, const AuMatrix4x4 &model, A
 	{
 		quint16 sightedPartId = 0;
 		AuPoint sN;
-		hitMe = scd->Sight(eLoc, sLoc, sightedPartId, m_DoorStates, m_LandingGearStates, m_Lifts, sN);
+		if(IsLegacyDebug())
+		{
+			const auto world = LegacyCollision(*scd);
+			const auto cache = LegacySight(*scd);
+			if(world && world->IsValid() && cache)
+			{
+				AuPoint segMin(std::min(eLoc.x, sLoc.x), std::min(eLoc.y, sLoc.y), std::min(eLoc.z, sLoc.z));
+				AuPoint segMax(std::max(eLoc.x, sLoc.x), std::max(eLoc.y, sLoc.y), std::max(eLoc.z, sLoc.z));
+				if(!cache->boundsValid
+					|| !(segMax.x < cache->boundsMin.x || segMin.x > cache->boundsMax.x
+						|| segMax.y < cache->boundsMin.y || segMin.y > cache->boundsMax.y
+						|| segMax.z < cache->boundsMin.z || segMin.z > cache->boundsMax.z))
+				{
+					AuPoint bvhHit;
+					AuPoint bvhNormal;
+					if(world->IntersectSightSegment(eLoc, sLoc, bvhHit, &bvhNormal, true))
+					{
+						sLoc = bvhHit;
+						sN = bvhNormal;
+						hitMe = true;
+						segMin = AuPoint(std::min(eLoc.x, sLoc.x), std::min(eLoc.y, sLoc.y), std::min(eLoc.z, sLoc.z));
+						segMax = AuPoint(std::max(eLoc.x, sLoc.x), std::max(eLoc.y, sLoc.y), std::max(eLoc.z, sLoc.z));
+					}
+					const AuScParts& parts = scd->Parts();
+					for(int i = 0; i < cache->parts.size(); ++i)
+					{
+						const LegacySightPart& entry = cache->parts.at(i);
+						if(entry.hasBounds
+							&& (segMax.x < entry.boundsMin.x || segMin.x > entry.boundsMax.x
+								|| segMax.y < entry.boundsMin.y || segMin.y > entry.boundsMax.y
+								|| segMax.z < entry.boundsMin.z || segMin.z > entry.boundsMax.z))
+							continue;
+						const AuScParts::const_iterator pi = parts.constFind(entry.partId);
+						if(pi == parts.cend()) continue;
+						if((*pi)->Sight(entry.partId, eLoc, sLoc, m_DoorStates, m_LandingGearStates, m_Lifts, sN))
+						{
+							sightedPartId = entry.partId;
+							hitMe = true;
+							segMin = AuPoint(std::min(eLoc.x, sLoc.x), std::min(eLoc.y, sLoc.y), std::min(eLoc.z, sLoc.z));
+							segMax = AuPoint(std::max(eLoc.x, sLoc.x), std::max(eLoc.y, sLoc.y), std::max(eLoc.z, sLoc.z));
+						}
+					}
+					if(hitMe && !sightedPartId)
+						sightedPartId = cache->hullPartId ? cache->hullPartId : cache->fallbackBarrierId;
+				}
+			}
+			else
+				hitMe = scd->Sight(eLoc, sLoc, sightedPartId, m_DoorStates, m_LandingGearStates, m_Lifts, sN);
+		}
+		else
+			hitMe = scd->Sight(eLoc, sLoc, sightedPartId, m_DoorStates, m_LandingGearStates, m_Lifts, sN);
 		if(hitMe)
 		{
 			sightedLoc = model.Project(sLoc);	// Project sighted location into the 'model' space.

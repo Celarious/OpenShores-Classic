@@ -49,6 +49,8 @@ class AUATOM_DLL DaSc : public DaVessel
 	AuGLVAO m_LegacyDeckIcons;
 	GLuint m_LegacyDeckAtlas = 0;
 	bool m_LegacyDeckRequested = false;
+	AuMatrix4x4 m_LegacyRenderProjection;
+	bool m_HasLegacyRenderProjection = false;
 	QSharedPointer<const AuLegacyScDeckPlan> m_LegacyRenderedDeckPlan;
 	int m_LegacyRenderedDeck = 0;
 	QSharedPointer<const AuLegacyScDeckPlan> LegacyDeckPlan() const;
@@ -68,11 +70,30 @@ private:
 	mutable QMutex m_LegacyCollisionLock;
 	mutable quint32 m_LegacyCollisionDesignId = 0;
 	mutable QSharedPointer<const AuLegacyScGeometry::CollisionWorld> m_LegacyCollision;
+	struct LegacySightPart
+	{
+		quint16 partId = 0;
+		AuPoint boundsMin;
+		AuPoint boundsMax;
+		bool hasBounds = false;
+	};
+	struct LegacySightCache
+	{
+		quint32 designId = 0;
+		quint16 hullPartId = 0;
+		quint16 fallbackBarrierId = 0;
+		AuPoint boundsMin;
+		AuPoint boundsMax;
+		bool boundsValid = false;
+		QVector<LegacySightPart> parts;
+	};
+	mutable QSharedPointer<const LegacySightCache> m_LegacySightCache;
 	mutable AuElapsedTimer m_LegacyCollisionLogTime;
 	// Runtime terrain observations; independent of movement and saved ship state.
 	AuId m_LegacyTerrainWorldId;
 	AuElapsedTimer m_LegacyTerrainChangeTime;
 	QSharedPointer<const AuLegacyScGeometry::CollisionWorld> LegacyCollision(const AuScDesign& design) const;
+	QSharedPointer<const LegacySightCache> LegacySight(const AuScDesign& design) const;
 	QVector<quint16> LegacyDoorOperationGroup(unsigned int doorIndex) const;
 	int ClosestLegacyDoor(const AuPoint& location, double& distance, int openState, const DaSentient* who) const;
 	void QueueLegacyDoorSound(const AuScPart& part, const AuScDoorState& door, bool opening);

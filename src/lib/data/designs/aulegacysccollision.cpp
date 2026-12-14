@@ -717,7 +717,8 @@ public:
 
 	void RayNode(int id, const AuPoint& origin, const AuPoint& direction, double& distance,
 		AuPoint& normal, bool& stair, bool* boardingStep, const AuDoorStateHash* doorStates,
-		double minAbsDot = .5, double minDistance = -Skin, AuPoint* faceNormal = nullptr) const
+		double minAbsDot = .5, double minDistance = -Skin, AuPoint* faceNormal = nullptr,
+		bool skipDoorsAndObstacles = false) const
 	{
 		const Node& node = nodes[id];
 		if(!node.bounds.IntersectsRay(origin, direction, distance)) return;
@@ -726,6 +727,7 @@ public:
 			for(int index = node.first; index < node.first + node.count; ++index)
 			{
 				const Triangle& triangle = triangles[index];
+				if(skipDoorsAndObstacles && (triangle.doorId || triangle.obstacle >= 0)) continue;
 				if(DoorOpen(triangle, doorStates)) continue;
 				const double divisor = triangle.normal.Dot(direction);
 				if(std::abs(divisor) < minAbsDot) continue;
@@ -738,8 +740,8 @@ public:
 			}
 			return;
 		}
-		RayNode(node.left, origin, direction, distance, normal, stair, boardingStep, doorStates, minAbsDot, minDistance, faceNormal);
-		RayNode(node.right, origin, direction, distance, normal, stair, boardingStep, doorStates, minAbsDot, minDistance, faceNormal);
+		RayNode(node.left, origin, direction, distance, normal, stair, boardingStep, doorStates, minAbsDot, minDistance, faceNormal, skipDoorsAndObstacles);
+		RayNode(node.right, origin, direction, distance, normal, stair, boardingStep, doorStates, minAbsDot, minDistance, faceNormal, skipDoorsAndObstacles);
 	}
 
 	double Floor(const AuPoint& origin, const AuPoint& up, AuPoint& normal, bool& stair, bool* boardingStep,
@@ -969,7 +971,7 @@ bool CollisionWorld::IsBodyPathBlocked(const AuPoint& from, const AuPoint& to, c
 }
 
 bool CollisionWorld::IntersectSightSegment(const AuPoint& from, const AuPoint& to, AuPoint& hitLoc,
-	AuPoint* faceNormal) const
+	AuPoint* faceNormal, bool skipDoorsAndObstacles) const
 {
 	const AuPoint segment = to - from;
 	double distance = segment.Length();
@@ -978,7 +980,7 @@ bool CollisionWorld::IntersectSightSegment(const AuPoint& from, const AuPoint& t
 	AuPoint normal;
 	bool stair = false;
 	// Sight includes glancing hits and stops at the current closest target.
-	m_Impl->RayNode(0, from, direction, distance, normal, stair, nullptr, nullptr, 1e-12, 0., faceNormal);
+	m_Impl->RayNode(0, from, direction, distance, normal, stair, nullptr, nullptr, 1e-12, 0., faceNormal, skipDoorsAndObstacles);
 	if(normal.IsZero()) return false;
 	hitLoc = from + direction * distance;
 	return true;
