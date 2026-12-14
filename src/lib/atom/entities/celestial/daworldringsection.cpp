@@ -1662,6 +1662,7 @@ void DaWorldRingSection::RenderSeaGlobe(const AuMatrix4x4& projection, const AuM
 			&& (!bothLayers || !m_UnderseaGlobe.IntersectsFrustum(frustum)))
 			return;
 	}
+	const bool shoreFade = SeaShoreFadeDepthFt > 0.f && re.CaptureSceneDepth();
 
 	if(g_Au.BumpMapSeas())
 	{
@@ -1731,6 +1732,8 @@ void DaWorldRingSection::RenderSeaGlobe(const AuMatrix4x4& projection, const AuM
 
 			// Prepare for rendering sea surface transparently.
 			re.GLSL().WaterRingworldShader().SetOpacity(WaterOpacity(illumination));
+			if(shoreFade)
+				re.GLSL().WaterRingworldShader().SetShoreDepth(re.SceneDepth(), projection, SeaShoreFadeDepthFt);
 
 			// Ambient light is modulated to 80% so the noon-day sun doesn't wash out all detail.
 			re.GLSL().WaterRingworldShader().SetAmbientLight(illumination*.8f);
@@ -1871,6 +1874,8 @@ void DaWorldRingSection::RenderSeaGlobe(const AuMatrix4x4& projection, const AuM
 
 			// Prepare for rendering sea surface transparently.
 			re.GLSL().WaterRingworldNoHoleShader().SetOpacity(WaterOpacity(illumination));
+			if(shoreFade)
+				re.GLSL().WaterRingworldNoHoleShader().SetShoreDepth(re.SceneDepth(), projection, SeaShoreFadeDepthFt);
 
 			// Ambient light is modulated to 80% so the noon-day sun doesn't wash out all detail.
 			re.GLSL().WaterRingworldNoHoleShader().SetAmbientLight(illumination*.8f);
@@ -1969,6 +1974,8 @@ void DaWorldRingSection::RenderSeaGlobe(const AuMatrix4x4& projection, const AuM
 
 			// Prepare for rendering sea surface transparently.
 			re.GLSL().WaterRingworldNoBumpShader().SetOpacity(WaterOpacity(illumination));
+			if(shoreFade)
+				re.GLSL().WaterRingworldNoBumpShader().SetShoreDepth(re.SceneDepth(), projection, SeaShoreFadeDepthFt);
 
 			// Ambient light is modulated to 80% so the noon-day sun doesn't wash out all detail.
 			re.GLSL().WaterRingworldNoBumpShader().SetAmbientLight(illumination*.8f);
@@ -2057,6 +2064,8 @@ void DaWorldRingSection::RenderSeaGlobe(const AuMatrix4x4& projection, const AuM
 
 			// Prepare for rendering sea surface transparently.
 			re.GLSL().WaterRingworldNoBumpNoHoleShader().SetOpacity(WaterOpacity(illumination));
+			if(shoreFade)
+				re.GLSL().WaterRingworldNoBumpNoHoleShader().SetShoreDepth(re.SceneDepth(), projection, SeaShoreFadeDepthFt);
 
 			// Ambient light is modulated to 80% so the noon-day sun doesn't wash out all detail.
 			re.GLSL().WaterRingworldNoBumpNoHoleShader().SetAmbientLight(illumination*.8f);

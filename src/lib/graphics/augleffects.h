@@ -661,6 +661,7 @@ private:
 	bool m_CrosshairSmoothing;
 	float m_CrosshairSpread;								// Displayed spread, independent of target acquisition.
 	AuGLSL								m_GLSL;					// Contains all GLSL shaders.
+	AuGLDepthCopy						m_SceneDepth;			// Shared scene depth copy (volumetric clouds, soft shorelines).
 	AuVolClouds*						m_VolClouds;
 	bool								m_VolCloudView;
 	AuGLVAO								m_HeadingVAO;			// For rendering heading tape on HUD.
@@ -1141,6 +1142,16 @@ public:
 	inline AuGLSL& GLSL()
 	{
 		return m_GLSL;
+	}
+
+	inline const AuGLDepthCopy& SceneDepth() const
+	{
+		return m_SceneDepth;
+	}
+
+	inline bool CaptureSceneDepth(const int* rect = 0, const char** failWhat = 0, unsigned int* failCode = 0)
+	{
+		return m_SceneDepth.Capture(*this, rect, failWhat, failCode);
 	}
 
 	AuVolClouds* VolClouds();

@@ -78,6 +78,7 @@ int main(int argc, char** argv)
 		QSurfaceFormat glformat;
 		glformat.setProfile(QSurfaceFormat::CoreProfile);
 		glformat.setVersion(GLMajorVersion, GLMinorVersion);
+		glformat.setDepthBufferSize(24);
 
 		{
 			QSettings::Format settingsFormat = QSettings::NativeFormat;

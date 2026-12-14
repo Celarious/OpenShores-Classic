@@ -2269,6 +2269,7 @@ void DaWorldGlobe::RenderSeaGlobe(const AuMatrix4x4& projection, const AuMatrix4
 			&& (!bothLayers || !m_UnderseaGlobe.IntersectsFrustum(frustum)))
 			return;
 	}
+	const bool shoreFade = OrbitZone() != OZONE_Inferno && SeaShoreFadeDepthFt > 0.f && re.CaptureSceneDepth();
 	const AuPoint seaEyeLoc = model.UnProject(re.EyeLocation());
 	const AuPoint* horizonEye = (cull && !showUndersideOfSurface) ? &seaEyeLoc : 0;
 	const double seaHorizonR = SeaLevelRadius();
@@ -2458,6 +2459,8 @@ void DaWorldGlobe::RenderSeaGlobe(const AuMatrix4x4& projection, const AuMatrix4
 
 				// Prepare for rendering sea surface transparently.
 				re.GLSL().WaterShader().SetOpacity(WaterOpacity(illumination));
+				if(shoreFade)
+					re.GLSL().WaterShader().SetShoreDepth(re.SceneDepth(), projection, SeaShoreFadeDepthFt);
 
 				// Ambient light is modulated to 80% so the noon-day sun doesn't wash out all detail.
 				re.GLSL().WaterShader().SetAmbientLight(illumination*.8f);
@@ -2582,6 +2585,8 @@ void DaWorldGlobe::RenderSeaGlobe(const AuMatrix4x4& projection, const AuMatrix4
 
 				// Prepare for rendering sea surface transparently.
 				re.GLSL().WaterNoHoleShader().SetOpacity(WaterOpacity(illumination));
+				if(shoreFade)
+					re.GLSL().WaterNoHoleShader().SetShoreDepth(re.SceneDepth(), projection, SeaShoreFadeDepthFt);
 
 				// Ambient light is modulated to 80% so the noon-day sun doesn't wash out all detail.
 				re.GLSL().WaterNoHoleShader().SetAmbientLight(illumination*.8f);
@@ -2743,6 +2748,8 @@ void DaWorldGlobe::RenderSeaGlobe(const AuMatrix4x4& projection, const AuMatrix4
 
 				// Prepare for rendering sea surface transparently.
 				re.GLSL().WaterNoBumpShader().SetOpacity(WaterOpacity(illumination));
+				if(shoreFade)
+					re.GLSL().WaterNoBumpShader().SetShoreDepth(re.SceneDepth(), projection, SeaShoreFadeDepthFt);
 
 				// Ambient light is modulated to 80% so the noon-day sun doesn't wash out all detail.
 				re.GLSL().WaterNoBumpShader().SetAmbientLight(illumination*.8f);
@@ -2822,6 +2829,8 @@ void DaWorldGlobe::RenderSeaGlobe(const AuMatrix4x4& projection, const AuMatrix4
 
 				// Prepare for rendering sea surface transparently.
 				re.GLSL().WaterNoBumpNoHoleShader().SetOpacity(WaterOpacity(illumination));
+				if(shoreFade)
+					re.GLSL().WaterNoBumpNoHoleShader().SetShoreDepth(re.SceneDepth(), projection, SeaShoreFadeDepthFt);
 
 				// Ambient light is modulated to 80% so the noon-day sun doesn't wash out all detail.
 				re.GLSL().WaterNoBumpNoHoleShader().SetAmbientLight(illumination*.8f);

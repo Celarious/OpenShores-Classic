@@ -23,6 +23,166 @@
 
 const bool s_DebugGLSL = false;									// Set true to see debug messages generated in this file.
 
+AuGLDepthCopy::AuGLDepthCopy()
+{
+	m_FBO = 0;
+	m_Texture = 0;
+	m_SourceFBO = -1;
+	m_Width = 0;
+	m_Height = 0;
+	m_Format = 0;
+	m_ViewX = 0;
+	m_ViewY = 0;
+	m_ViewW = 0;
+	m_ViewH = 0;
+	m_BlitVerified = false;
+}
+
+bool AuGLDepthCopy::Capture(AuOpenGLFunctions& gl, const int* rect, const char** failWhat, unsigned int* failCode)
+{
+	GLint viewport[4];
+	gl.glGetIntegerv(GL_VIEWPORT, viewport);
+	m_ViewX = viewport[0];
+	m_ViewY = viewport[1];
+	m_ViewW = viewport[2];
+	m_ViewH = viewport[3];
+	if(m_ViewW <= 0 || m_ViewH <= 0)
+		return false;
+
+	GLint source = 0;
+	gl.glGetIntegerv(GL_FRAMEBUFFER_BINDING, &source);
+
+	// Steady-state fast path: skip per-frame attachment queries and glGetError() sync stalls.
+	if(m_BlitVerified && m_Texture && source == m_SourceFBO && m_ViewW == m_Width && m_ViewH == m_Height)
+	{
+		gl.glBindFramebuffer(GL_READ_FRAMEBUFFER, source);
+		gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_FBO);
+		if(rect)
+			gl.glBlitFramebuffer(rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3], rect[0] - m_ViewX, rect[1] - m_ViewY,
+					rect[0] - m_ViewX + rect[2], rect[1] - m_ViewY + rect[3], GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+		else
+			gl.glBlitFramebuffer(m_ViewX, m_ViewY, m_ViewX + m_ViewW, m_ViewY + m_ViewH, 0, 0, m_ViewW, m_ViewH,
+					GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+		gl.glBindFramebuffer(GL_FRAMEBUFFER, source);
+		return true;
+	}
+
+	GLint depthBits = 24, stencilBits = 0, type = GL_NONE;
+	if(source)
+	{
+		gl.glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+				GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE, &depthBits);
+		gl.glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+				GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE, &type);
+		GLint stencilObj = GL_NONE;
+		gl.glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT,
+				GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE, &stencilObj);
+		if(stencilObj != GL_NONE)
+			gl.glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT,
+					GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE, &stencilBits);
+	}
+	else
+	{
+		gl.glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_DEPTH,
+				GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE, &depthBits);
+		gl.glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_DEPTH,
+				GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE, &type);
+		gl.glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, GL_STENCIL,
+				GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE, &stencilBits);
+	}
+	GLenum format = GL_DEPTH_COMPONENT24;
+	if(stencilBits > 0)
+		format = depthBits > 24 ? GL_DEPTH32F_STENCIL8 : GL_DEPTH24_STENCIL8;
+	else if(type == GL_FLOAT)
+		format = GL_DEPTH_COMPONENT32F;
+	else if(depthBits == 16)
+		format = GL_DEPTH_COMPONENT16;
+	else if(depthBits > 24)
+		format = GL_DEPTH_COMPONENT32;
+
+	if(m_ViewW != m_Width || m_ViewH != m_Height || format != m_Format || !m_Texture)
+	{
+		GLint saved = 0;
+		gl.glGetIntegerv(GL_TEXTURE_BINDING_2D, &saved);
+		if(!m_Texture)
+		{
+			gl.glGenTextures(1, &m_Texture);
+			gl.glGenFramebuffers(1, &m_FBO);
+		}
+		gl.glBindTexture(GL_TEXTURE_2D, m_Texture);
+		bool packed = format == GL_DEPTH24_STENCIL8 || format == GL_DEPTH32F_STENCIL8;
+		gl.glTexImage2D(GL_TEXTURE_2D, 0, format, m_ViewW, m_ViewH, 0, packed ? GL_DEPTH_STENCIL : GL_DEPTH_COMPONENT,
+				format == GL_DEPTH32F_STENCIL8 ? GL_FLOAT_32_UNSIGNED_INT_24_8_REV : packed
+						? GL_UNSIGNED_INT_24_8 : GL_UNSIGNED_INT, 0);
+		gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+		gl.glBindFramebuffer(GL_FRAMEBUFFER, m_FBO);
+		gl.glFramebufferTexture2D(GL_FRAMEBUFFER, packed ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
+				m_Texture, 0);
+		gl.glDrawBuffer(GL_NONE);
+		gl.glReadBuffer(GL_NONE);
+		GLenum status = gl.glCheckFramebufferStatus(GL_FRAMEBUFFER);
+		gl.glBindFramebuffer(GL_FRAMEBUFFER, source);
+		gl.glBindTexture(GL_TEXTURE_2D, saved);
+		if(status != GL_FRAMEBUFFER_COMPLETE)
+		{
+			m_Width = m_Height = 0;
+			m_BlitVerified = false;
+			if(failWhat) *failWhat = "framebuffer status";
+			if(failCode) *failCode = (unsigned int)status;
+			return false;
+		}
+		m_Width = m_ViewW;
+		m_Height = m_ViewH;
+		m_Format = format;
+	}
+	while(gl.glGetError() != GL_NO_ERROR)
+		;
+	gl.glBindFramebuffer(GL_READ_FRAMEBUFFER, source);
+	gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_FBO);
+	if(rect)
+		gl.glBlitFramebuffer(rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3], rect[0] - m_ViewX, rect[1] - m_ViewY,
+				rect[0] - m_ViewX + rect[2], rect[1] - m_ViewY + rect[3], GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+	else
+		gl.glBlitFramebuffer(m_ViewX, m_ViewY, m_ViewX + m_ViewW, m_ViewY + m_ViewH, 0, 0, m_ViewW, m_ViewH,
+				GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+	GLenum blitError = gl.glGetError();
+	gl.glBindFramebuffer(GL_FRAMEBUFFER, source);
+	if(blitError != GL_NO_ERROR)
+	{
+		m_Width = m_Height = 0;
+		m_BlitVerified = false;
+		if(failWhat) *failWhat = "blit error";
+		if(failCode) *failCode = (unsigned int)blitError;
+		return false;
+	}
+	m_SourceFBO = source;
+	m_BlitVerified = true;
+	return true;
+}
+
+void AuGLDepthCopy::Release(AuOpenGLFunctions& gl)
+{
+	if(m_Texture)
+	{
+		gl.glDeleteTextures(1, &m_Texture);
+		m_Texture = 0;
+	}
+	if(m_FBO)
+	{
+		gl.glDeleteFramebuffers(1, &m_FBO);
+		m_FBO = 0;
+	}
+	m_SourceFBO = -1;
+	m_Width = m_Height = 0;
+	m_Format = 0;
+	m_ViewX = m_ViewY = m_ViewW = m_ViewH = 0;
+	m_BlitVerified = false;
+}
+
 void AuGLVAO::SetBounds(const GLfloat* positions, unsigned int vertices, unsigned int stride)
 {
 	m_BoundsValid = false;
@@ -2689,6 +2849,12 @@ AuGLSLProgram::AuGLSLProgram()
 	m_fogLayerEye = -1;
 	m_FogLayerLooked = false;
 	m_FogLayerSerial = 0;
+	m_texSceneDepth = -1;
+	m_shoreDepthP = -1;
+	m_shoreViewOrigin = -1;
+	m_shoreFadeDepth = -1;
+	m_ShoreDepthLooked = false;
+	m_ShoreDepthBound = false;
 }
 
 AuGLSLProgram::~AuGLSLProgram()
@@ -3022,8 +3188,57 @@ void AuGLSLProgram::DeleteGL()
 	m_Program = 0;
 }
 
+void AuGLSLProgram::SetShoreDepth(const AuGLDepthCopy& depthCopy, const AuMatrix4x4& projection, float fadeDepthFt)
+{
+	if(!m_GLf || !m_Program)
+		return;
+	if(!m_ShoreDepthLooked)
+	{
+		m_texSceneDepth = m_GLf->glGetUniformLocation(m_Program, "texSceneDepth");
+		m_shoreDepthP = m_GLf->glGetUniformLocation(m_Program, "shoreDepthP");
+		m_shoreViewOrigin = m_GLf->glGetUniformLocation(m_Program, "shoreViewOrigin");
+		m_shoreFadeDepth = m_GLf->glGetUniformLocation(m_Program, "shoreFadeDepth");
+		m_ShoreDepthLooked = true;
+	}
+	if(m_shoreFadeDepth < 0 || m_texSceneDepth < 0 || m_shoreDepthP < 0 || m_shoreViewOrigin < 0)
+		return;
+	if(fadeDepthFt <= 0.f || !depthCopy.IsValid())
+	{
+		ClearShoreDepth();
+		return;
+	}
+	const int unit = 2;
+	m_GLf->glActiveTexture(GL_TEXTURE0 + unit);
+	m_GLf->glBindTexture(GL_TEXTURE_2D, depthCopy.Texture());
+	m_GLf->glActiveTexture(GL_TEXTURE0);
+	m_ShoreDepthBound = true;
+	m_GLf->glUniform1i(m_texSceneDepth, unit);
+	m_GLf->glUniform2f(m_shoreDepthP, (GLfloat)projection[10], (GLfloat)projection[14]);
+	m_GLf->glUniform4f(m_shoreViewOrigin, (GLfloat)depthCopy.ViewX(), (GLfloat)depthCopy.ViewY(),
+			(GLfloat)(depthCopy.ViewW() - 1), (GLfloat)(depthCopy.ViewH() - 1));
+	m_GLf->glUniform1f(m_shoreFadeDepth, fadeDepthFt);
+}
+
+void AuGLSLProgram::ClearShoreDepth()
+{
+	if(!m_GLf || !m_Program)
+		return;
+	if(m_ShoreDepthLooked && m_shoreFadeDepth >= 0)
+		m_GLf->glUniform1f(m_shoreFadeDepth, 0.f);
+	if(m_ShoreDepthBound)
+	{
+		const int unit = 2;
+		m_GLf->glActiveTexture(GL_TEXTURE0 + unit);
+		m_GLf->glBindTexture(GL_TEXTURE_2D, 0);
+		m_GLf->glActiveTexture(GL_TEXTURE0);
+		m_ShoreDepthBound = false;
+	}
+}
+
 void AuGLSLProgram::Deselect()
 {
+	if(m_ShoreDepthBound)
+		ClearShoreDepth();
 	m_GLf->glUseProgram(0);
 	OutputGLError("AuGLSLProgram::Deselect");
 }

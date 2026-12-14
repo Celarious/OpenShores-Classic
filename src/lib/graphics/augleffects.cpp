@@ -1307,6 +1307,8 @@ bool AuGLEffects::LightIntersectsFrustum(const AuGLLight& light) const
 AuGLEffects::~AuGLEffects()
 {
 	ReleaseVolClouds();
+	if(QOpenGLContext::currentContext() != 0)
+		m_SceneDepth.Release(*this);
 	// Clean up textures.
 	for(QVector<AuGLTexture*>::iterator it = m_Textures.begin(); it != m_Textures.end(); it++)
 		delete *it;

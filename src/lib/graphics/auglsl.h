@@ -178,6 +178,37 @@ public:
 	static quint64						s_Vertices;
 };
 
+// Reusable single-sample copy of the current framebuffer's depth buffer.
+// Handles MSAA resolve and format matching for effects that sample scene depth.
+class AUGL_DLL AuGLDepthCopy
+{
+private:
+	GLuint								m_FBO;
+	GLuint								m_Texture;
+	GLint								m_SourceFBO;
+	int									m_Width;
+	int									m_Height;
+	GLenum								m_Format;
+	int									m_ViewX;
+	int									m_ViewY;
+	int									m_ViewW;
+	int									m_ViewH;
+	bool								m_BlitVerified;
+
+public:
+	AuGLDepthCopy();
+
+	bool Capture(AuOpenGLFunctions& gl, const int* rect = 0, const char** failWhat = 0, unsigned int* failCode = 0);
+	void Release(AuOpenGLFunctions& gl);
+
+	inline GLuint Texture() const { return m_Texture; }
+	inline int ViewX() const { return m_ViewX; }
+	inline int ViewY() const { return m_ViewY; }
+	inline int ViewW() const { return m_ViewW; }
+	inline int ViewH() const { return m_ViewH; }
+	inline bool IsValid() const { return m_Texture != 0 && m_ViewW > 0 && m_ViewH > 0; }
+};
+
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 // NOTE: OpenGL context must be current when calling all NnnGL() functions.
 
@@ -797,6 +828,13 @@ private:
 	bool								m_FogLayerLooked;
 	unsigned int						m_FogLayerSerial;
 
+	GLint								m_texSceneDepth;
+	GLint								m_shoreDepthP;
+	GLint								m_shoreViewOrigin;
+	GLint								m_shoreFadeDepth;
+	bool								m_ShoreDepthLooked;
+	bool								m_ShoreDepthBound;
+
 public:
 	AuGLSLProgram();
 	virtual ~AuGLSLProgram();
@@ -814,10 +852,14 @@ public:
 		m_SunShadowMapLocalOn = -1;
 		m_FogLayerLooked = false;
 		m_FogLayerSerial = 0;
+		m_ShoreDepthLooked = false;
+		m_ShoreDepthBound = false;
 	}
 
 	void SetShadowBodiesLocal(const AuMatrix4x4& model);
 	void SetFogLayerLocal(const AuMatrix4x4& model);
+	void SetShoreDepth(const AuGLDepthCopy& depthCopy, const AuMatrix4x4& projection, float fadeDepthFt);
+	void ClearShoreDepth();
 
 	void DeleteProgram();
 

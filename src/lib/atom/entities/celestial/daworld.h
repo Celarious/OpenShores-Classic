@@ -964,6 +964,10 @@ public:
 	{
 	}
 
+	// View-ray water depth (in feet) over which the sea surface fades out at shorelines.
+	// Set to 0.f to disable soft shoreline fading.
+	static constexpr float SeaShoreFadeDepthFt = 3.0f;
+
 	// Sea surface is slightly transparent in bright sun.
 	// 'illumination' is light level at viewer. 1 is noonday sun.
 	// Returns the opacity value that will be used by the Water shader for rendering water surface at a given illumination level.

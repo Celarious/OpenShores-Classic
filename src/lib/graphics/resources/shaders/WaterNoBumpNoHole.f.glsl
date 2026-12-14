@@ -394,6 +394,30 @@ float heightFogOpticalDepth(vec3 eyeVec, float baseDensity)
 	return d;
 }
 
+uniform sampler2D						texSceneDepth;			// Scene depth copy for soft shoreline fade.
+uniform vec2							shoreDepthP;			// Projection depth terms (p[2][2], p[3][2]).
+uniform vec4							shoreViewOrigin;		// Viewport origin (xy) and max texel coord (zw).
+uniform float							shoreFadeDepth;			// View-ray depth in feet over which water fades out (<=0 disables).
+
+float shoreFadeAlpha(vec3 eyePos)
+{
+	if(shoreFadeDepth <= 0.0)
+		return 1.0;
+	ivec2 pix = clamp(ivec2(gl_FragCoord.xy - shoreViewOrigin.xy), ivec2(0), ivec2(shoreViewOrigin.zw));
+	float z = texelFetch(texSceneDepth, pix, 0).r;
+	if(z >= 1.0)
+		return 1.0;
+	float denom = z * 2.0 - 1.0 + shoreDepthP.x;
+	if(denom >= -1e-9)
+		return 1.0;
+	float sceneEyeZ = shoreDepthP.y / denom;
+	float waterEyeZ = -eyePos.z;
+	if(waterEyeZ <= 1e-4)
+		return 1.0;
+	float rayDepth = (sceneEyeZ - waterEyeZ) * (length(eyePos) / waterEyeZ);
+	return smoothstep(0.0, shoreFadeDepth, max(rayDepth, 0.0));
+}
+
 void main()
 {
 #ifdef PER_PIXEL_LIGHTING
@@ -408,4 +432,5 @@ void main()
 	float fogDist = heightFogOpticalDepth(vertFogEyePos, fogDensity);
 	float fogFactor = 1.0 - exp(-fogDist * fogDist);
 	fragColor = mix(fragColor, vec4(fogColor, 1.0), fogFactor);
+	fragColor.a *= shoreFadeAlpha(vertFogEyePos);
 }

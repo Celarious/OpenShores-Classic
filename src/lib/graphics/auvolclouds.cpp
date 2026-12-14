@@ -359,8 +359,6 @@ AuVolClouds::AuVolClouds(AuGLEffects& re) : m_RE(re)
 	m_TexNoise = 0;
 	m_TexBlue = 0;
 	m_EmptyVAO = 0;
-	m_DepthFBO = 0;
-	m_TexDepth = 0;
 	m_MarchFBO = 0;
 	m_BlurFBO = 0;
 	m_BlurHFBO = 0;
@@ -374,9 +372,6 @@ AuVolClouds::AuVolClouds(AuGLEffects& re) : m_RE(re)
 	m_TexQDist = 0;
 	m_TexHist[0] = m_TexHist[1] = 0;
 	m_TexHistDist[0] = m_TexHistDist[1] = 0;
-	m_DepthW = 0;
-	m_DepthH = 0;
-	m_DepthFormat = 0;
 	m_LowW = 0;
 	m_LowH = 0;
 	m_HistW = 0;
@@ -419,10 +414,10 @@ AuVolClouds::~AuVolClouds()
 		GLuint tex = pi.value();
 		m_RE.glDeleteTextures(1, &tex);
 	}
-	GLuint textures[6] = { m_TexNoise, m_TexBlue, m_TexDepth, m_TexColor, m_TexDist, m_TexBlur };
-	m_RE.glDeleteTextures(6, textures);
-	GLuint framebuffers[3] = { m_DepthFBO, m_MarchFBO, m_BlurFBO };
-	m_RE.glDeleteFramebuffers(3, framebuffers);
+	GLuint textures[5] = { m_TexNoise, m_TexBlue, m_TexColor, m_TexDist, m_TexBlur };
+	m_RE.glDeleteTextures(5, textures);
+	GLuint framebuffers[2] = { m_MarchFBO, m_BlurFBO };
+	m_RE.glDeleteFramebuffers(2, framebuffers);
 	GLuint stage2Textures[7] = { m_TexBlurH, m_TexQColor, m_TexQDist, m_TexHist[0], m_TexHist[1], m_TexHistDist[0],
 			m_TexHistDist[1] };
 	m_RE.glDeleteTextures(7, stage2Textures);
@@ -588,92 +583,20 @@ bool AuVolClouds::Capture(const AuMatrix4x4& projection, const AuMatrix4x4& mode
 	if(m_Failed)
 		return false;
 	SetView(projection, model);
-	GLint viewport[4];
-	m_RE.glGetIntegerv(GL_VIEWPORT, viewport);
-	m_ViewX = viewport[0];
-	m_ViewY = viewport[1];
-	m_ViewW = viewport[2];
-	m_ViewH = viewport[3];
-	if(m_ViewW <= 0 || m_ViewH <= 0)
-		return false;
-
-	GLint source = 0;
-	m_RE.glGetIntegerv(GL_FRAMEBUFFER_BINDING, &source);
-	GLint depthBits = 24, stencilBits = 0, type = GL_NONE;
-	GLenum attachment = source ? GL_DEPTH_ATTACHMENT : GL_DEPTH;
-	m_RE.glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, attachment, GL_FRAMEBUFFER_ATTACHMENT_DEPTH_SIZE, &depthBits);
-	m_RE.glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, attachment, GL_FRAMEBUFFER_ATTACHMENT_STENCIL_SIZE, &stencilBits);
-	m_RE.glGetFramebufferAttachmentParameteriv(GL_FRAMEBUFFER, attachment, GL_FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE, &type);
-	GLenum format = GL_DEPTH_COMPONENT24;
-	if(stencilBits > 0)
-		format = depthBits > 24 ? GL_DEPTH32F_STENCIL8 : GL_DEPTH24_STENCIL8;
-	else if(type == GL_FLOAT)
-		format = GL_DEPTH_COMPONENT32F;
-	else if(depthBits == 16)
-		format = GL_DEPTH_COMPONENT16;
-	else if(depthBits > 24)
-		format = GL_DEPTH_COMPONENT32;
-
-	if(m_ViewW != m_DepthW || m_ViewH != m_DepthH || format != m_DepthFormat)
+	const char* failWhat = 0;
+	unsigned int failCode = 0;
+	if(!m_RE.CaptureSceneDepth(rect, &failWhat, &failCode))
 	{
-		GLint saved = 0;
-		m_RE.glGetIntegerv(GL_TEXTURE_BINDING_2D, &saved);
-		if(!m_TexDepth)
-		{
-			m_RE.glGenTextures(1, &m_TexDepth);
-			m_RE.glGenFramebuffers(1, &m_DepthFBO);
-		}
-		m_RE.glBindTexture(GL_TEXTURE_2D, m_TexDepth);
-		bool packed = format == GL_DEPTH24_STENCIL8 || format == GL_DEPTH32F_STENCIL8;
-		m_RE.glTexImage2D(GL_TEXTURE_2D, 0, format, m_ViewW, m_ViewH, 0, packed ? GL_DEPTH_STENCIL : GL_DEPTH_COMPONENT,
-				format == GL_DEPTH32F_STENCIL8 ? GL_FLOAT_32_UNSIGNED_INT_24_8_REV : packed
-						? GL_UNSIGNED_INT_24_8 : GL_UNSIGNED_INT, 0);
-		m_RE.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-		m_RE.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-		m_RE.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		m_RE.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-		m_RE.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
-		m_RE.glBindFramebuffer(GL_FRAMEBUFFER, m_DepthFBO);
-		m_RE.glFramebufferTexture2D(GL_FRAMEBUFFER, packed ? GL_DEPTH_STENCIL_ATTACHMENT : GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
-				m_TexDepth, 0);
-		m_RE.glDrawBuffer(GL_NONE);
-		m_RE.glReadBuffer(GL_NONE);
-		GLenum status = m_RE.glCheckFramebufferStatus(GL_FRAMEBUFFER);
-		m_RE.glBindFramebuffer(GL_FRAMEBUFFER, source);
-		m_RE.glBindTexture(GL_TEXTURE_2D, saved);
-		if(status != GL_FRAMEBUFFER_COMPLETE)
-		{
-			m_DepthW = m_DepthH = 0;
-			if(VolCaptureFailed("framebuffer status", (unsigned)status))
-				m_Failed = true;
-			return false;
-		}
-		m_DepthW = m_ViewW;
-		m_DepthH = m_ViewH;
-		m_DepthFormat = format;
-	}
-	while(m_RE.glGetError() != GL_NO_ERROR)
-		;
-	m_RE.glBindFramebuffer(GL_READ_FRAMEBUFFER, source);
-	m_RE.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_DepthFBO);
-	if(rect)
-		m_RE.glBlitFramebuffer(rect[0], rect[1], rect[0] + rect[2], rect[1] + rect[3], rect[0] - m_ViewX, rect[1] - m_ViewY,
-				rect[0] - m_ViewX + rect[2], rect[1] - m_ViewY + rect[3], GL_DEPTH_BUFFER_BIT, GL_NEAREST);
-	else
-		m_RE.glBlitFramebuffer(m_ViewX, m_ViewY, m_ViewX + m_ViewW, m_ViewY + m_ViewH, 0, 0, m_ViewW, m_ViewH,
-				GL_DEPTH_BUFFER_BIT, GL_NEAREST);
-	GLenum blitError = m_RE.glGetError();
-	bool blitted = blitError == GL_NO_ERROR;
-	m_RE.glBindFramebuffer(GL_FRAMEBUFFER, source);
-	if(!blitted)
-	{
-		m_DepthW = m_DepthH = 0;
-		if(VolCaptureFailed("blit error", (unsigned)blitError))
+		if(failWhat && VolCaptureFailed(failWhat, failCode))
 			m_Failed = true;
+		return false;
 	}
-	else
-		s_VolCaptureFailures = 0;
-	return blitted;
+	m_ViewX = m_RE.SceneDepth().ViewX();
+	m_ViewY = m_RE.SceneDepth().ViewY();
+	m_ViewW = m_RE.SceneDepth().ViewW();
+	m_ViewH = m_RE.SceneDepth().ViewH();
+	s_VolCaptureFailures = 0;
+	return true;
 }
 
 bool AuVolClouds::CreateHistTargets(int width, int height)
@@ -971,7 +894,7 @@ void AuVolClouds::DrawShadow(const AuVolCloudWorld& w, float strength)
 	p.Use();
 	SetCommon(p, w);
 	SetCamera(p);
-	BindTexture(p, "texDepth", 9, GL_TEXTURE_2D, m_TexDepth);
+	BindTexture(p, "texDepth", 9, GL_TEXTURE_2D, m_RE.SceneDepth().Texture());
 	p.Set3p("sunPos", w.sunPos);
 	p.Set1f("cloudRadius", w.layerRadius);
 	p.Set1f("shadowStrength", strength);
@@ -1250,7 +1173,7 @@ void AuVolClouds::Composite(int, int, float fade, GLint framebuffer, GLuint colo
 		p.Use();
 		BindTexture(p, "texCloud", 0, GL_TEXTURE_2D, m_TexBlur);
 		BindTexture(p, "texDist", 1, GL_TEXTURE_2D, dist);
-		BindTexture(p, "texDepth", 2, GL_TEXTURE_2D, m_TexDepth);
+		BindTexture(p, "texDepth", 2, GL_TEXTURE_2D, m_RE.SceneDepth().Texture());
 		SetCamera(p);
 		p.Set1f("fade", fade);
 		m_RE.glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -1270,7 +1193,7 @@ void AuVolClouds::DrawRingShadow(const AuVolCloudWorld& w, float strength)
 	SetCommon(p, w);
 	SetRing(p, w);
 	SetCamera(p);
-	BindTexture(p, "texDepth", 9, GL_TEXTURE_2D, m_TexDepth);
+	BindTexture(p, "texDepth", 9, GL_TEXTURE_2D, m_RE.SceneDepth().Texture());
 	p.Set1f("shadowStrength", strength);
 	SetShadowFog(p, w);
 	m_RE.glBindVertexArray(m_EmptyVAO);
@@ -1297,7 +1220,7 @@ void AuVolClouds::DrawRingVolume(const AuVolCloudWorld& w, float fade, int scale
 		SetRing(p, w);
 		SetAir(p, w);
 		SetCamera(p);
-		BindTexture(p, "texDepth", 9, GL_TEXTURE_2D, m_TexDepth);
+		BindTexture(p, "texDepth", 9, GL_TEXTURE_2D, m_RE.SceneDepth().Texture());
 		BindTexture(p, "texBlue", 8, GL_TEXTURE_2D, m_TexBlue);
 		p.Set1f("pixelAngle", m_TanHalf[1]*2.f/lowH);
 		p.Set2f("slab", -.1f, 2.6f);
@@ -1352,7 +1275,7 @@ void AuVolClouds::DrawVolume(const AuVolCloudWorld& w, float, int scalePercent)
 		p.Use();
 		SetCommon(p, w);
 		SetCamera(p);
-		BindTexture(p, "texDepth", 9, GL_TEXTURE_2D, m_TexDepth);
+		BindTexture(p, "texDepth", 9, GL_TEXTURE_2D, m_RE.SceneDepth().Texture());
 		BindTexture(p, "texBlue", 8, GL_TEXTURE_2D, m_TexBlue);
 		p.Set1i("volFlags", VOL_FLAGS);
 		p.Set1i("deckSplit", 1);
@@ -1386,7 +1309,7 @@ void AuVolClouds::DrawVolume(const AuVolCloudWorld& w, float, int scalePercent)
 		BindTexture(t, "texFreshDist", 1, GL_TEXTURE_2D, reuse ? m_TexQDist : m_TexDist);
 		BindTexture(t, "texHist", 2, GL_TEXTURE_2D, m_TexHist[m_HistIdx]);
 		BindTexture(t, "texHistDist", 3, GL_TEXTURE_2D, m_TexHistDist[m_HistIdx]);
-		BindTexture(t, "texDepth", 9, GL_TEXTURE_2D, m_TexDepth);
+		BindTexture(t, "texDepth", 9, GL_TEXTURE_2D, m_RE.SceneDepth().Texture());
 		SetCamera(t);
 		m_RE.glUniform4i(t.Location("marchGrid"), offX, offY, stride, 0);
 		t.Set2f("marchSize", (float)lowW, (float)lowH);
@@ -1442,7 +1365,7 @@ void AuVolClouds::DrawGlare(const AuVolCloudWorld& w)
 	AuGLSLVolCloud& p = *m_Glare;
 	p.Use();
 	BindTexture(p, "texCloud", 0, GL_TEXTURE_2D, m_TexBlur);
-	BindTexture(p, "texDepth", 2, GL_TEXTURE_2D, m_TexDepth);
+	BindTexture(p, "texDepth", 2, GL_TEXTURE_2D, m_RE.SceneDepth().Texture());
 	p.Set2f("sunUV", u, v);
 	p.Set1f("aspect", m_TanHalf[0]/m_TanHalf[1]);
 	p.Set3f("glareColor", w.sunColor[0]*rise, w.sunColor[1]*rise, w.sunColor[2]*rise);
@@ -1475,7 +1398,7 @@ void AuVolClouds::DrawGlobe(const AuVolCloudWorld& w, AuGLVAO& sphere, const AuM
 	p.Set1i("farOverlay", overlay ? 1 : 0);
 	p.Set2f("depthP", m_DepthP[0], m_DepthP[1]);
 	if(overlay)
-		BindTexture(p, "texDepth", 9, GL_TEXTURE_2D, m_TexDepth);
+		BindTexture(p, "texDepth", 9, GL_TEXTURE_2D, m_RE.SceneDepth().Texture());
 	p.Set1i("flashCount", w.flashCount);
 	m_RE.glUniform4fv(p.Location("flashP[0]"), 8, w.flash);
 	p.Set1f("flashRadius", .0035f);

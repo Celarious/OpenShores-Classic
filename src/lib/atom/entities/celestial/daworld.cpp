@@ -29,6 +29,8 @@
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
+constexpr float DaWorld::SeaShoreFadeDepthFt;
+
 DaWorld::DaWorld()
 {
 	m_OrbitZone = OZONE_Inferno;

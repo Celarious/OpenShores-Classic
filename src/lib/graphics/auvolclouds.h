@@ -142,8 +142,6 @@ private:
 	GLuint								m_TexNoise;
 	GLuint								m_TexBlue;
 	GLuint								m_EmptyVAO;
-	GLuint								m_DepthFBO;
-	GLuint								m_TexDepth;
 	GLuint								m_MarchFBO;
 	GLuint								m_BlurFBO;
 	GLuint								m_BlurHFBO;
@@ -157,9 +155,6 @@ private:
 	GLuint								m_TexQDist;
 	GLuint								m_TexHist[2];
 	GLuint								m_TexHistDist[2];
-	int									m_DepthW;
-	int									m_DepthH;
-	GLenum								m_DepthFormat;
 	int									m_LowW;
 	int									m_LowH;
 	int									m_HistW;
