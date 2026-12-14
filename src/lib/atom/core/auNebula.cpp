@@ -574,7 +574,16 @@ bool auNebula::BuildSkyBox(AuGLEffects& re, const AuPoint& pos, unsigned int pan
 		break;
 	}
 
-	// Enable some blending and other attributes before drawing
+	// Enable some blending and other attributes before drawing, and isolate
+	// offscreen face rendering from any scene GL state when invoked on the
+	// main thread (e.g. incremental fallback or non-background generation).
+	const GLboolean oldDepthTest = re.glIsEnabled(GL_DEPTH_TEST);
+	const GLboolean oldCullFace = re.glIsEnabled(GL_CULL_FACE);
+	const GLboolean oldScissorTest = re.glIsEnabled(GL_SCISSOR_TEST);
+	re.glDisable(GL_DEPTH_TEST);
+	re.glDisable(GL_CULL_FACE);
+	re.glDisable(GL_SCISSOR_TEST);
+	re.glActiveTexture(GL_TEXTURE0);
 	re.glDepthMask(GL_FALSE);
 	re.glEnable(GL_BLEND);
 	re.glBlendFunc(GL_SRC_ALPHA, GL_ONE);
@@ -660,6 +669,9 @@ bool auNebula::BuildSkyBox(AuGLEffects& re, const AuPoint& pos, unsigned int pan
 	// Disable blending and other attributes now that drawing is done
 	re.glDisable(GL_BLEND);
 	re.glDepthMask(GL_TRUE);
+	if(oldScissorTest) re.glEnable(GL_SCISSOR_TEST);
+	if(oldCullFace) re.glEnable(GL_CULL_FACE);
+	if(oldDepthTest) re.glEnable(GL_DEPTH_TEST);
 
 	if(mipMap && (face < 0 || face == 5))
 	{

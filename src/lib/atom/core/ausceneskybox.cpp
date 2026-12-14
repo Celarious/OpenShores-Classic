@@ -85,6 +85,11 @@ std::shared_ptr<auNebula> PrepareCpu(const Description& d, const std::atomic<boo
 	return sky;
 }
 
+void ClearGlErrors(AuGLEffects& re)
+{
+	while(re.glGetError() != GL_NO_ERROR) {}
+}
+
 bool ReadCube(AuGLEffects& re, const Description& d, GLuint& texture,
 	QColor& cloudColour, const std::atomic<bool>& cancelled)
 {
@@ -105,6 +110,8 @@ bool ReadCube(AuGLEffects& re, const Description& d, GLuint& texture,
 	const quint64 bytes = quint64(paneSize) * paneSize * 4;
 	if(!bytes || bytes > quint64(std::numeric_limits<int>::max() - 65536)) return false;
 	TextureCleanup cube(re);
+	ClearGlErrors(re);
+	re.glActiveTexture(GL_TEXTURE0);
 	re.glGenTextures(1, &cube.name);
 	if(!cube.name) return false;
 	re.glBindTexture(GL_TEXTURE_CUBE_MAP, cube.name);
@@ -138,7 +145,7 @@ bool ReadCube(AuGLEffects& re, const Description& d, GLuint& texture,
 				if(cancelled.load()) { valid = false; break; }
 				const int rows = qMin(rowsPerUpload, int(paneSize) - row);
 				re.glTexSubImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face, 0, 0, row,
-					paneSize, rows, GL_RGBA, GL_UNSIGNED_BYTE, pixels.constData() + row * paneSize * 4);
+					paneSize, rows, GL_RGBA, GL_UNSIGNED_BYTE, pixels.constData() + quint64(row) * paneSize * 4);
 				QThread::yieldCurrentThread();
 			}
 		}
@@ -167,6 +174,8 @@ void WriteCube(AuGLEffects& re, const Description& d, GLuint texture,
 	const quint64 bytes = quint64(d.paneSize) * d.paneSize * 4;
 	if(!bytes || bytes > quint64(std::numeric_limits<int>::max() - 65536)) return;
 	QByteArray pixels(int(bytes), '\0');
+	ClearGlErrors(re);
+	re.glActiveTexture(GL_TEXTURE0);
 	re.glBindTexture(GL_TEXTURE_CUBE_MAP, texture);
 	for(int face = 0; face < 6; ++face)
 	{
