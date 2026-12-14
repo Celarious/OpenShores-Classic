@@ -4259,7 +4259,7 @@ void DaNpc::DoScan()
 				if(SayNoRepeat(msg, AuVisage::Closed))
 				{
 					// This will send a signal to the farm that updates everybody.
-					system->ScannedBy(ship->EmpireId(), system->GenHab(), system->GenSeed());
+					system->ScannedBy(ship->EmpireId(), system->GenHab(), system->GenSeed(), system->RawStarSeed());
 					if(ship->MissionOrderReportToCommand())
 					{
 						// Survey scan report only sent if chain-of-command selected.
@@ -4367,7 +4367,7 @@ void DaNpc::DoScan()
 						return;
 					}
 
-					system->ScannedBy(ship->EmpireId(), system->GenHab(), system->GenSeed());
+					system->ScannedBy(ship->EmpireId(), system->GenHab(), system->GenSeed(), system->RawStarSeed());
 					IncreaseSkill(AuSkill::Sensor, 1);
 
 					QString text = tr("Sir, system survey of %1 is complete. "

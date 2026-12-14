@@ -359,6 +359,8 @@ private:
 	unordered_map<AuId,bool, AuIdHash>	m_SyncLastAtomIds;		// Hash of non-permanent atoms ids sent with the previous sync.
 	unsigned int						m_SyncLastBytes[c_SyncHistory];	// Qty of bytes sent in last c_SyncHistory refreshes.
 	AuId								m_SyncSector;			// Scene atom's sector at last sync. (Locked by m_muTxBuffer)
+	AuId								m_SyncSystem;			// Scene atom's solar system at last sync.
+	quint32								m_SyncEmpire;			// Scene atom's empire at last sync.
 	unsigned int						m_SyncTotalAtoms;		// Total atoms sent in all refreshes.
 	unsigned int						m_SyncTotalBytes;		// Total bytes sent in all refreshes.
 	mutable QReadWriteLock				m_rwSync;				// Guards all 'Sync' section variables.

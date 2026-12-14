@@ -15,6 +15,7 @@
 #include "aunoise.h"
 #include "auParticleSystem.h"
 #include "ausegment.h"
+#include "auuniverseprf.h"
 #include "daarena.h"
 #include "daasteroid.h"
 #include "daatomlist.h"
@@ -167,6 +168,7 @@ DaSolarSystem::DaSolarSystem()
 	m_Final = false;
 	m_GenHab = HABITABLE_Unspecified;
 	m_GenSeed = 0;
+	m_StarSeed = 0;
 //	m_glModels = 0;
 	m_HighestQShip = 0;
 	m_isOnlyStarFieldLoaded = false;
@@ -187,6 +189,7 @@ DaSolarSystem::DaSolarSystem(const DaSolarSystem &rhs) : DaAtom(rhs)
 	m_Final = rhs.m_Final;
 	m_GenHab = rhs.m_GenHab;
 	m_GenSeed = rhs.m_GenSeed;
+	m_StarSeed = rhs.m_StarSeed;
 	m_HighestQShip = rhs.m_HighestQShip;
 	m_isOnlyStarFieldLoaded = rhs.m_isOnlyStarFieldLoaded;
 	m_WormholesFinalized = rhs.m_WormholesFinalized;
@@ -271,8 +274,17 @@ void DaSolarSystem::TxUpdate(QDataStream& toClient, const AuTime& tmLastUpdate, 
 {
 	DaAtom::TxUpdate(toClient, tmLastUpdate, lastTx, sceneAtom);
 
+	const quint32 empireId = sceneAtom.EmpireId();
+	bool isExplored = false;
+	QVector<quint32> exploredBy;
+	m_ExploredByLock.lockForRead();
+	exploredBy = m_ExploredBy;
+	if(empireId)
+		isExplored = m_ExploredBy.contains(empireId);
+	m_ExploredByLock.unlock();
+
 	// Do not send the name to people whose empire has not explored this system.
-	if(HasName() && IsExploredBy(sceneAtom.EmpireId()))
+	if(HasName() && isExplored)
 	{
 		m_NameLock.lockForRead();
 		toClient << m_sName;
@@ -285,16 +297,19 @@ void DaSolarSystem::TxUpdate(QDataStream& toClient, const AuTime& tmLastUpdate, 
 	m_Wormholes.Tx(toClient);
 	m_WormholesLock.unlock();
 
-	m_ExploredByLock.lockForRead();
-	toClient << m_ExploredBy;			// Empire ids that have explored this system.
-	m_ExploredByLock.unlock();
+	toClient << exploredBy;				// Empire ids that have explored this system.
 
 	m_ScannedByLock.lockForRead();
 	toClient << m_ScannedBy;			// Empire ids that have scanned this system.
 	m_ScannedByLock.unlock();
 
-	toClient << (quint8)m_GenHab;
-	toClient << m_GenSeed;
+	// Withhold planetary/resource seed and homeworld habitability flag until the empire explores
+	// the system or the player is physically inside it. Always send the independent observatory star seed.
+	const bool revealGenSeed = isExplored || (sceneAtom.FindParentSolarSystem() == this);
+	const HABITABILITY txGenHab = (!revealGenSeed && m_GenHab == HABITABLE_HomeWorld) ? HABITABLE_System : m_GenHab;
+	toClient << (quint8)txGenHab;
+	toClient << (revealGenSeed ? m_GenSeed : static_cast<quint32>(0));
+	toClient << m_StarSeed;
 }
 
 // Receive updates to this atom from a server.
@@ -309,6 +324,7 @@ void DaSolarSystem::RxUpdate(QDataStream& fromServer, bool isFirstUpdate)
 	fromServer >> ui8;
 	m_GenHab = (HABITABILITY)ui8;
 	fromServer >> m_GenSeed;
+	fromServer >> m_StarSeed;
 }
 
 // Refresh data from valid counterpart.
@@ -319,6 +335,7 @@ bool DaSolarSystem::Refresh(DaAtom* pAtom, AuAtomRenderInfo* ari)
 	const DaSolarSystem* pA = (const DaSolarSystem*)pAtom;
 	m_GenHab = pA->m_GenHab;
 	m_GenSeed = pA->m_GenSeed;
+	m_StarSeed = pA->m_StarSeed;
 
 	pA->m_ExploredByLock.lockForRead();
 	m_ExploredByLock.lockForWrite();
@@ -352,12 +369,13 @@ DaAtom *DaSolarSystem::Clone() const
 	return new DaSolarSystem(*this);
 }
 
-void DaSolarSystem::Create(HABITABILITY genHab, quint32 genSeed)
+void DaSolarSystem::Create(HABITABILITY genHab, quint32 genSeed, quint32 starSeed)
 {
 	Q_ASSERT(genHab == HABITABLE_HomeWorld || genHab == HABITABLE_System || genHab == HABITABLE_EmptySystem);
 	DaAtom::Create();
 	m_GenHab = genHab;
 	m_GenSeed = genSeed;
+	m_StarSeed = starSeed;
 }
 
 // Returns the default name of this solar system, based on galaxy catalog code and galaxy location.
@@ -494,9 +512,11 @@ void DaSolarSystem::StarMapInfo(quint32 empireId, AuStarMapSystem& sm) const
 {
 	sm.m_Name = NameKnownTo(empireId);
 	sm.m_Loc = Location();
-	sm.m_GenHab = GenHab();
-	sm.m_GenSeed = GenSeed();
 	bool isExplored = IsExploredBy(empireId);
+	const HABITABILITY genHab = GenHab();
+	sm.m_GenHab = (!isExplored && genHab == HABITABLE_HomeWorld) ? HABITABLE_System : genHab;
+	sm.m_GenSeed = isExplored ? GenSeed() : 0;
+	sm.m_StarSeed = RawStarSeed();
 	if(isExplored)
 	{
 		sm.m_InfoBits = AuStarMapSystem::Explored;				// System was explored by 'empireId'.
@@ -536,13 +556,17 @@ DaStar* DaSolarSystem::CreateStars() const
 	AuEther* ether = Ether();
 	if(!ether)
 		return 0;
-	AuDice dice(m_GenSeed);
+	const quint32 starSeed = StarSeed();
+	if(!starSeed)
+		return 0;
+	AuDice dice(starSeed);
+	const bool allowExoticStars = (m_StarSeed != 0) || (m_GenHab == HABITABLE_System);
 	// Determine the general nature of the system: solitary, binary, or trinary
 	// The core is always at least a binary, so blackhole always has a companion star.
 	bool isCoreBlackHole = IsCoreBlackHole();
 	int lNature = dice.Roll(2,6, isCoreBlackHole ? 6 : 0);	// +6 guarantees a secondary star.
 	bool isStellarBlackHole = false;
-	if(!isCoreBlackHole && m_GenHab == HABITABLE_System)
+	if(!isCoreBlackHole && allowExoticStars)
 	{
 		// Check to see if this is a stellar black hole system.
 		int nat = dice.Roll(1,100);
@@ -596,7 +620,7 @@ DaStar* DaSolarSystem::CreateStars() const
 			else
 			{
 				// 1% chance for a neutron star
-				if(m_GenHab == HABITABLE_System && dice.Roll(1,100) <= 1)
+				if(allowExoticStars && dice.Roll(1,100) <= 1)
 					pStar->GenNeutronStar(dice, lCompTypeMod, lCompSizeMod);
 				else
 				{
@@ -615,7 +639,7 @@ DaStar* DaSolarSystem::CreateStars() const
 			ether->AddAtom(pStar);
 
 			int companion;
-			if(m_GenHab == HABITABLE_System && (pPrimary->IsAnyBlackHole() || pPrimary->IsNeutronStar()))
+			if(allowExoticStars && (pPrimary->IsAnyBlackHole() || pPrimary->IsNeutronStar()))
 				companion = lStar;	// Push companions of black holes and neutron stars farther out.
 			else
 				companion = lStar-1;
@@ -640,7 +664,7 @@ DaStar* DaSolarSystem::CreateStars() const
 			do
 			{
 				// 1% chance for a neutron star
-				if(m_GenHab == HABITABLE_System && dice.Roll(1,100) <= 1)
+				if(allowExoticStars && dice.Roll(1,100) <= 1)
 					pStar->GenNeutronStar(dice, lCompTypeMod, lCompSizeMod);
 				else
 				{
@@ -670,13 +694,17 @@ DaStar* DaSolarSystem::CreateStarsForScan(GALAXY galaxy) const
 	AuEther* ether = Ether();
 	if(!ether)
 		return 0;
-	AuDice dice(m_GenSeed);
+	const quint32 starSeed = StarSeed();
+	if(!starSeed)
+		return 0;
+	AuDice dice(starSeed);
+	const bool allowExoticStars = (m_StarSeed != 0) || (m_GenHab == HABITABLE_System);
 	// Determine the general nature of the system: solitary, binary, or trinary
 	// The core is always at least a binary, so blackhole always has a companion star.
 	bool isCoreBlackHole = IsCoreBlackHole();
 	int lNature = dice.Roll(2,6, isCoreBlackHole ? 6 : 0);	// +6 guarantees a secondary star.
 	bool isStellarBlackHole = false;
-	if(!isCoreBlackHole && m_GenHab == HABITABLE_System)
+	if(!isCoreBlackHole && allowExoticStars)
 	{
 		// Check to see if this is a stellar black hole system.
 		int nat = dice.Roll(1,100);
@@ -726,7 +754,7 @@ DaStar* DaSolarSystem::CreateStarsForScan(GALAXY galaxy) const
 			else
 			{
 				// 1% chance for a neutron star
-				if(m_GenHab == HABITABLE_System && dice.Roll(1,100) <= 1)
+				if(allowExoticStars && dice.Roll(1,100) <= 1)
 					pStar->GenNeutronStar(dice, lCompTypeMod, lCompSizeMod);
 				else
 				{
@@ -745,7 +773,7 @@ DaStar* DaSolarSystem::CreateStarsForScan(GALAXY galaxy) const
 			ether->AddAtom(pStar);
 
 			int companion;
-			if(m_GenHab == HABITABLE_System && (pPrimary->IsAnyBlackHole() || pPrimary->IsNeutronStar()))
+			if(allowExoticStars && (pPrimary->IsAnyBlackHole() || pPrimary->IsNeutronStar()))
 				companion = lStar;	// Push companions of black holes and neutron stars farther out.
 			else
 				companion = lStar-1;
@@ -770,7 +798,7 @@ DaStar* DaSolarSystem::CreateStarsForScan(GALAXY galaxy) const
 			do
 			{
 				// 1% chance for a neutron star
-				if(m_GenHab == HABITABLE_System && dice.Roll(1,100) <= 1)
+				if(allowExoticStars && dice.Roll(1,100) <= 1)
 					pStar->GenNeutronStar(dice, lCompTypeMod, lCompSizeMod);
 				else
 				{
@@ -874,7 +902,8 @@ void DaSolarSystem::AddFinalPrimary(DaStar* primary)
 }
 
 void DaSolarSystem::PrepareForResourceScan(const QString& catalogName, const QString& systemName, GALAXY galaxy,
-		HABITABILITY genHab, quint32 genSeed, bool isCoreBlackHole, const AuMatrix4x4& systemT, float starLight)
+		HABITABILITY genHab, quint32 genSeed, bool isCoreBlackHole, const AuMatrix4x4& systemT, float starLight,
+		quint32 starSeed)
 {
 	SetFinal(true);
 	m_NameLock.lockForWrite();
@@ -888,7 +917,7 @@ void DaSolarSystem::PrepareForResourceScan(const QString& catalogName, const QSt
 
 	ChangePosAndOrient(AuAtomPos(ParentId(), systemT));
 
-	CreateContentsForScan(galaxy, genHab, genSeed, isCoreBlackHole);
+	CreateContentsForScan(galaxy, genHab, genSeed, isCoreBlackHole, starSeed);
 
 	m_StarLightLock.lockForWrite();
 	m_StarLight = starLight;
@@ -900,20 +929,25 @@ void DaSolarSystem::PrepareForResourceScan(const QString& catalogName, const QSt
 		(*it)->PrepareForScan();
 }
 
-void DaSolarSystem::CreateContentsForScan(GALAXY galaxy, HABITABILITY genHab, quint32 genSeed, bool isCoreBlackHole)
+void DaSolarSystem::CreateContentsForScan(GALAXY galaxy, HABITABILITY genHab, quint32 genSeed, bool isCoreBlackHole,
+		quint32 starSeed)
 {
 	m_GenHab = genHab;
 	m_GenSeed = genSeed;
+	m_StarSeed = starSeed;
 	m_StrongGravity = isCoreBlackHole ? 2 : 1;
 	if(genHab == HABITABLE_EmptySystem)
+		return;
+	if(!StarSeed())
 		return;
 
 	DaStar* primary = CreateStarsForScan(galaxy);	// Create primary star and companions
 	if(!primary)
 		return;	// wut?
 
-	// Create planets around the stars, invoking logic to increase the prevalence of habitable worlds.
-	primary->CreatePlanetsForScan(GenHab(), galaxy);
+	// Create planets around the stars only when the planetary/resource seed is available (explored system).
+	if(m_GenSeed)
+		primary->CreatePlanetsForScan(GenHab(), galaxy);
 	if(primary->IsStellarBlackHole())
 		m_StrongGravity = 3;
 	else if(primary->IsNeutronStar())
@@ -930,16 +964,20 @@ DaWorldGlobe* DaSolarSystem::CreateHomeWorld()
 	//Q_ASSERT(g_Au.IsSceneManager());
 	//Q_ASSERT(m_GenHab == HABITABLE_HomeWorld);
 	// Generate stars and planets repeatedly until we're satisfied with the result.
+	const quint32 initialSeed = m_GenSeed;
+	const quint32 initialStarSeed = m_StarSeed;
+	const quint32 galaxyId = static_cast<quint32>(Galaxy());
+	const AuPoint gloc = GalaxyLoc();
+	const qint64 gx10 = qRound64(gloc.x * 10.0);
+	const qint64 gy10 = qRound64(gloc.y * 10.0);
+	const qint64 gz10 = qRound64(gloc.z * 10.0);
+	quint32 retryAttempt = 0;
 	DaStar* primary;
 	DaWorldGlobe* pHomeWorld;
 	do
 	{
-		// Create primary star and companions using the last gen seed that was set.
+		// Create primary star and companions using the last star seed that was set.
 		primary = CreateStars();
-
-		// Create planets around the stars, invoking 'homeworld' logic.
-		primary->CreatePlanets(GenHab());
-		//qDebug() << "DaSolarSystem::CreateHomeWorld" << Id() << Name() << "Generated system contents, primary" << primary->Id();
 
 		// To be a valid home system, insure there is eludium and lumenite present.
 		// Due to the way resources are distributed on the terrain, this test is not perfect. It is possible to detect
@@ -947,29 +985,40 @@ DaWorldGlobe* DaSolarSystem::CreateHomeWorld()
 		// is present it tends to be abundant.
 		int eludium = 0;
 		int lumenite = 0;
-		pHomeWorld = dynamic_cast<DaWorldGlobe*>(primary->GetHabitableWorld(HABITABLE_HomeWorld));
-		if(pHomeWorld)
+		pHomeWorld = 0;
+		if(primary && !primary->IsAnyBlackHole() && !primary->IsNeutronStar())
 		{
-			primary->FindStartupResources(eludium, lumenite);
-			//qDebug() << "DaSolarSystem::CreateHomeWorld" << Id() << Name() << "eludium" << eludium << "lumenite" << lumenite;
+			// Create planets around the stars, invoking 'homeworld' logic.
+			primary->CreatePlanets(GenHab());
+			//qDebug() << "DaSolarSystem::CreateHomeWorld" << Id() << Name() << "Generated system contents, primary" << primary->Id();
+
+			pHomeWorld = dynamic_cast<DaWorldGlobe*>(primary->GetHabitableWorld(HABITABLE_HomeWorld));
+			if(pHomeWorld)
+			{
+				primary->FindStartupResources(eludium, lumenite);
+				//qDebug() << "DaSolarSystem::CreateHomeWorld" << Id() << Name() << "eludium" << eludium << "lumenite" << lumenite;
+			}
+			//else
+				//qDebug() << "DaSolarSystem::CreateHomeWorld" << Id() << Name() << "no suitable homeWorld";
 		}
-		//else
-			//qDebug() << "DaSolarSystem::CreateHomeWorld" << Id() << Name() << "no suitable homeWorld";
 
 		if(eludium < 10 || lumenite < 10)
 		{
 			// Insufficient startup resources so force regen of the system contents.
 			pHomeWorld = 0;
-			TrashSubatom(primary->Id());					// Delete the failed attempt in preparation for next attempt.
+			if(primary)
+				TrashSubatom(primary->Id());					// Delete the failed attempt in preparation for next attempt.
 
-			// Use noise to select a nu genSeed value for the next attempt.
-			int randFunc = m_GenSeed % 12;	// The random noise function is based on my initial genSeed.
-			do
-			{
-				double noise = AuNoise::IntegerNoise(randFunc, m_GenSeed);
-				m_GenSeed += (quint32)(noise * 0xffffffff);
-			}
-			while(!m_GenSeed);
+			// Derive independent retry seeds via HMAC-SHA256 using the server-only universe secret.
+			++retryAttempt;
+			const QByteArray universeSecret = g_Au.UniverseSecret();
+			if(universeSecret.size() != AuUniversePrf::SecretSize)
+				qFatal("DaSolarSystem::CreateHomeWorld called without a valid 256-bit universe secret");
+			m_GenSeed = AuUniversePrf::DeriveHomeWorldRetrySeed(universeSecret, galaxyId,
+					gx10, gy10, gz10, initialSeed, retryAttempt);
+			if(initialStarSeed)
+				m_StarSeed = AuUniversePrf::DeriveHomeWorldRetryStarSeed(universeSecret, galaxyId,
+						gx10, gy10, gz10, initialStarSeed, retryAttempt);
 		}
 	}
 	while(!pHomeWorld);
@@ -1893,11 +1942,12 @@ DaAtom *DaSolarSystem::FindClosestAtom(const QPoint &pxFind, const AuMatrix4x4 &
 // List atoms that should be in the scene when this atom is the scene atom.
 void DaSolarSystem::ListSceneSubatoms(const DaPerson *pSceneAtom, const AuPoint& cameraEnvLoc, DaAtomList& sceneAtoms)
 {
-	if(pSceneAtom->FindParentSolarSystem() == this || pSceneAtom->IsMonitoringSystem(Id()))
+	if(pSceneAtom->FindParentSolarSystem() == this ||
+			(IsExploredBy(pSceneAtom->EmpireId()) && pSceneAtom->IsMonitoringSystem(Id())))
 	{
 		// The scene atom is in this solar system.
 		// OR
-		// The scene atom is monitoring this solar system.
+		// The scene atom is monitoring this explored solar system.
 		DaAtom::ListSceneSubatoms(pSceneAtom, cameraEnvLoc, sceneAtoms);
 	}
 }
@@ -2632,8 +2682,8 @@ void DaSolarSystem::Insert(QSqlDatabase& db) const
 	QString sq("INSERT INTO a_SolarSystem (id, idp, locX,locY,locZ, rotX,rotY,rotZ, "
 				"timeCreate, timeModified, timeTock, timeDeath, "
 				"name,wormholes,exploredBy,scannedBy,lastActiveLand,lastVisit,lastOfficerVisit, "
-				"genHab,genSeed,lastPirateStation,warpSignature,final) "
-				"VALUES (?, ?, ?,?,?, ?,?,?, ?, ?, ?, ?, ?,?,?,?,?,?,?, ?,?,?,?,?);");
+				"genHab,genSeed,starSeed,lastPirateStation,warpSignature,final) "
+				"VALUES (?, ?, ?,?,?, ?,?,?, ?, ?, ?, ?, ?,?,?,?,?,?,?, ?,?,?,?,?,?);");
 	qa.prepare(sq);
 	qa.addBindValue(Id().GetID());
 	qa.addBindValue(pos.ParentId().GetID());
@@ -2685,6 +2735,7 @@ void DaSolarSystem::Insert(QSqlDatabase& db) const
 	qa.addBindValue(m_LastOfficerVisit.UTC());
 	qa.addBindValue(m_GenHab);
 	qa.addBindValue((qint32)m_GenSeed);
+	qa.addBindValue(static_cast<qint64>(m_StarSeed));
 	qa.addBindValue(m_LastFlagInfluence.UTC());	// Used to be m_LastPirateStation.
 	qa.addBindValue((qint32)m_WarpSignature);
 	qa.addBindValue(m_Final);
@@ -2774,7 +2825,7 @@ void DaSolarSystem::Update(QSqlDatabase& db) const
 
 		sq = QString("UPDATE a_SolarSystem SET idp=?, locX=?, locY=?, locZ=?, rotX=?, rotY=?, "
 				"rotZ=?, timeModified=?, timeTock=?, timeDeath=?, name=?, "
-				"wormholes=?, exploredBy=?, scannedBy=?, lastActiveLand=?, lastVisit=?, lastOfficerVisit=?, genHab=?, genSeed=?, "
+				"wormholes=?, exploredBy=?, scannedBy=?, lastActiveLand=?, lastVisit=?, lastOfficerVisit=?, genHab=?, genSeed=?, starSeed=?, "
 				"lastPirateStation=?, warpSignature=?, final=? %2 "
 				"WHERE id=%1;").arg(Id().GetID()).arg(hengeDestField);
 		qa.prepare(sq);
@@ -2826,6 +2877,7 @@ void DaSolarSystem::Update(QSqlDatabase& db) const
 		qa.addBindValue(m_LastOfficerVisit.UTC());
 		qa.addBindValue(m_GenHab);
 		qa.addBindValue((qint32)m_GenSeed);
+		qa.addBindValue(static_cast<qint64>(m_StarSeed));
 		qa.addBindValue(m_LastFlagInfluence.UTC());	// Used to be m_LastPirateStation.
 		qa.addBindValue((qint32)m_WarpSignature);
 		qa.addBindValue(m_Final);
@@ -2877,19 +2929,19 @@ DaSolarSystem* DaSolarSystem::LoadSubatoms(AuEther& ether, QSqlDatabase& db, con
 		sq = QString("SELECT id,locX,locY,locZ,rotX,rotY,rotZ,timeCreate,"
 				"timeModified,timeTock,timeDeath, name,wormholes,exploredBy,scannedBy,lastActiveLand,lastVisit,"
 				"lastOfficerVisit,"
-				"genHab,genSeed,lastPirateStation,warpSignature,final,detectedBy "	// Only master loads detectedBy field.
+				"genHab,genSeed,starSeed,lastPirateStation,warpSignature,final,detectedBy "	// Only master loads detectedBy field.
 				"FROM a_SolarSystem WHERE ");
 	else if(isWorker)
 		sq = QString("SELECT id,locX,locY,locZ,rotX,rotY,rotZ,timeCreate,"
 				"timeModified,timeTock,timeDeath, name,wormholes,exploredBy,scannedBy,lastActiveLand,lastVisit,"
 				"lastOfficerVisit,"
-				"genHab,genSeed,lastPirateStation,warpSignature,final,hengeDest "
+				"genHab,genSeed,starSeed,lastPirateStation,warpSignature,final,hengeDest "
 				"FROM a_SolarSystem WHERE ");
 	else
 		sq = QString("SELECT id,locX,locY,locZ,rotX,rotY,rotZ,timeCreate,"
 				"timeModified,timeTock,timeDeath, name,wormholes,exploredBy,scannedBy,lastActiveLand,lastVisit,"
 				"lastOfficerVisit,"
-				"genHab,genSeed,lastPirateStation,warpSignature,final "
+				"genHab,genSeed,starSeed,lastPirateStation,warpSignature,final "
 				"FROM a_SolarSystem WHERE ");
 	if(!idToLoad.IsNull())
 		sq += " id=" + QVariant(idToLoad.GetID()).toString();
@@ -3000,6 +3052,7 @@ DaSolarSystem* DaSolarSystem::LoadSubatoms(AuEther& ether, QSqlDatabase& db, con
 					pnu->m_GenHab != HABITABLE_EmptySystem)
 				pnu->m_GenHab = HABITABLE_System;				// There's a lot more of these than HomeWorld systems.
 			pnu->m_GenSeed = qa.value(qv++).toUInt();
+			pnu->m_StarSeed = static_cast<quint32>(qa.value(qv++).toULongLong());
 
 			lv = qa.value(qv++).toDateTime();
 			lv.setTimeSpec(Qt::UTC);
@@ -4898,7 +4951,7 @@ void DaSolarSystem::HengeCreated(const AuId& fromSysId, quint8 fromSun, quint8 f
 			tempSys->SetId(Id());
 			tempEther.AddAtom(tempSys);
 			tempSys->PrepareForResourceScan(CatalogName(), Name(), Galaxy(), GenHab(), GenSeed(), IsCoreBlackHole(), Transform(),
-					-1);
+					-1, RawStarSeed());
 			DaStar* star = tempSys->HengeSun(toSun);
 			if(star)
 				star->HengeCreated(this, sectorId, fromSysId, fromSun, fromShadowPanels, fromArcSegment, toSun, toArcSegment);
@@ -5126,13 +5179,16 @@ void DaSolarSystem::ExploredBy(quint32 empire)
 		return;
 
 	if(IsOnlyStarFieldLoaded())
+	{
+		SetModified(NOTIFY_Scene);
 		return;
+	}
 
 	SetModified(NOTIFY_All);
 	emit SolarSystemExplored(Id(), empire);
 }
 
-void DaSolarSystem::ScannedBy(quint32 empire, HABITABILITY genHab, quint32 genSeed)
+void DaSolarSystem::ScannedBy(quint32 empire, HABITABILITY genHab, quint32 genSeed, quint32 starSeed)
 {
 	if(!empire)
 		return;	// Empire 0 does not scan systems.
@@ -5141,16 +5197,16 @@ void DaSolarSystem::ScannedBy(quint32 empire, HABITABILITY genHab, quint32 genSe
 	m_ScannedBy.insert(empire);
 	m_ScannedByLock.unlock();
 
-	if(g_Au.IsSceneMaster() || g_Au.IsSceneManager())
+	if(g_Au.IsSceneMaster() || g_Au.IsSceneManager() || IsOnlyStarFieldLoaded())
 	{
-		// The scene master may not have the genHab and genSeed values from the finalized solar system. The client sends
-		// them to us as a convenience when a system is scanned. They need to accompany starmap data so the client can regen
-		// the resources properly for the scan report.
+		// The scene master (and starfield-only copies) may not have the genHab, genSeed, and starSeed values
+		// from the finalized solar system. Update them when reported so starmap and scene sync stay consistent.
 		if(m_GenHab != genHab)
 			qWarning() << "warning: DaSolarSystem::ScannedBy" << Id() << Name() << "my genHab" << m_GenHab
 				<< "scanned genHab" << genHab;
 		m_GenHab = genHab;
 		m_GenSeed = genSeed;
+		m_StarSeed = starSeed;
 	}
 
 	// Only the scene worker responsible for this solar system updates the database.
@@ -5158,10 +5214,13 @@ void DaSolarSystem::ScannedBy(quint32 empire, HABITABILITY genHab, quint32 genSe
 		return;
 
 	if(IsOnlyStarFieldLoaded())
+	{
+		SetModified(NOTIFY_Scene);
 		return;
+	}
 
 	SetModified(NOTIFY_All);
-	emit SolarSystemScanned(Id(), empire, m_GenHab, m_GenSeed);
+	emit SolarSystemScanned(Id(), empire, m_GenHab, m_GenSeed, m_StarSeed);
 }
 
 void DaSolarSystem::CommodityAvailable(COMMODITYID cid, const AuId& bdId, quint32 empireId)
@@ -5867,12 +5926,13 @@ bool DaSolarSystem::StarMapSearch(const AuStarMapSystemSearch& search) const
 void DaSolarSystem::operator>>(QDataStream& out) const
 {
 	DaAtom::operator>>(out);
-	quint8 ver = 1;
+	quint8 ver = 2;
 	quint8 verGenHab = (ver << 4) | m_GenHab;
 
 	out << m_Final;
 	out << verGenHab;
 	out << m_GenSeed;
+	out << m_StarSeed;
 	out << m_HighestQShip;
 	out << m_isOnlyStarFieldLoaded;
 	out << m_StrongGravity;
@@ -5975,6 +6035,10 @@ void DaSolarSystem::operator<<(QDataStream& in)
 	m_GenHab = (HABITABILITY)(verGenHab & 0x0f);
 	quint8 ver = verGenHab >> 4;
 	in >> m_GenSeed;
+	if(ver >= 2)
+		in >> m_StarSeed;
+	else
+		m_StarSeed = 0;
 	in >> m_HighestQShip;
 	in >> m_isOnlyStarFieldLoaded;
 	in >> m_StrongGravity;
@@ -6080,7 +6144,7 @@ void DaSolarSystem::operator<<(QDataStream& in)
 }
 
 bool DaSolarSystem::IsSystem(const QString& systemName, GALAXY galaxy, HABITABILITY genHab, quint32 genSeed, bool isCoreBlackHole,
-		const AuPoint& systemLoc, float starLight)
+		const AuPoint& systemLoc, float starLight, quint32 starSeed)
 {
 	Q_UNUSED(galaxy);
 	Q_UNUSED(isCoreBlackHole);
@@ -6112,6 +6176,13 @@ bool DaSolarSystem::IsSystem(const QString& systemName, GALAXY galaxy, HABITABIL
 	{
 #if !defined(QT_NO_DEBUG)
 		qDebug() << "DaSolarSystem::IsSystem" << *this << "genSeed" << galaxy << "differs from m_GenSeed" << m_GenSeed;
+#endif
+		return false;
+	}
+	if(starSeed != m_StarSeed)
+	{
+#if !defined(QT_NO_DEBUG)
+		qDebug() << "DaSolarSystem::IsSystem" << *this << "starSeed" << starSeed << "differs from m_StarSeed" << m_StarSeed;
 #endif
 		return false;
 	}
@@ -6249,13 +6320,18 @@ bool DaSolarSystem::CouldHaveRingworld() const
 	if(GenHab() == HABITABLE_EmptySystem)
 		return false;
 
-	AuDice dice(m_GenSeed);
+	const quint32 starSeed = StarSeed();
+	if(!m_GenSeed || !starSeed)
+		return false;
+
+	AuDice dice(starSeed);
+	const bool allowExoticStars = (m_StarSeed != 0) || (m_GenHab == HABITABLE_System);
 	// Determine the general nature of the system: solitary, binary, or trinary
 	// The core is always at least a binary, so blackhole always has a companion star.
 	bool isCoreBlackHole = IsCoreBlackHole();
 	int lNature = dice.Roll(2,6, isCoreBlackHole ? 6 : 0);	// +6 guarantees a secondary star.
 	bool isStellarBlackHole = false;
-	if(!isCoreBlackHole && m_GenHab == HABITABLE_System)
+	if(!isCoreBlackHole && allowExoticStars)
 	{
 		// Check to see if this is a stellar black hole system.
 		int nat = dice.Roll(1,100);
@@ -6305,7 +6381,7 @@ bool DaSolarSystem::CouldHaveRingworld() const
 			else
 			{
 				// 1% chance for a neutron star
-				if(m_GenHab == HABITABLE_System && dice.Roll(1,100) <= 1)
+				if(allowExoticStars && dice.Roll(1,100) <= 1)
 					pStar->GenNeutronStar(dice, lCompTypeMod, lCompSizeMod);
 				else
 				{
@@ -6320,7 +6396,7 @@ bool DaSolarSystem::CouldHaveRingworld() const
 		{
 			// Companion stars orbit the primary.
 			int companion;
-			if(m_GenHab == HABITABLE_System && (pPrimary->IsAnyBlackHole() || pPrimary->IsNeutronStar()))
+			if(allowExoticStars && (pPrimary->IsAnyBlackHole() || pPrimary->IsNeutronStar()))
 				companion = lStar;	// Push companions of black holes and neutron stars farther out.
 			else
 				companion = lStar-1;
@@ -6345,7 +6421,7 @@ bool DaSolarSystem::CouldHaveRingworld() const
 			do
 			{
 				// 1% chance for a neutron star
-				if(m_GenHab == HABITABLE_System && dice.Roll(1,100) <= 1)
+				if(allowExoticStars && dice.Roll(1,100) <= 1)
 					pStar->GenNeutronStar(dice, lCompTypeMod, lCompSizeMod);
 				else
 				{

@@ -420,6 +420,7 @@ DtSceneServer::DtSceneServer(unsigned int id, int socketDesc, QObject* parent) :
 	m_IdEmpire = 0;
 	m_EmpireQuery = 0;
 	m_idUnitEmpire = 0;		// Id of player's person unit atom's empire.
+	m_SyncEmpire = 0;
 	//m_semAlive.acquire(1);			// I live...
 
 	m_PosAtRest = false;
@@ -1871,9 +1872,27 @@ void DtSceneServer::SyncClient()
 		return;
 	}
 
-	// We remember the parent sector of the scene atom for reference when we sync the next scene.
-	// This way we can tell if the parent sector has changed between refreshes.
+	// We remember the parent sector, system, and empire of the scene atom for reference when we sync the next scene.
+	// This way we can tell if visibility of solar system seeds or the parent sector has changed between refreshes.
 	m_rwSync.lockForWrite();
+	if(m_idUnitEmpire != m_SyncEmpire)
+	{
+		m_SyncEmpire = m_idUnitEmpire;
+		m_SyncSector = AuId();
+		for(QHash<AuId, AuAtomSync>::iterator si = m_AtomSync.begin(); si != m_AtomSync.end(); )
+		{
+			const DaAtom* a = ether.FindAtom(si.key());
+			if(!a || a->AtomType() == DaAtom::ATOM_SolarSystem)
+				si = m_AtomSync.erase(si);
+			else
+				++si;
+		}
+	}
+	if(system->Id() != m_SyncSystem)
+	{
+		m_SyncSystem = system->Id();
+		m_AtomSync.remove(system->Id());
+	}
 	if(personSector->Id() != m_SyncSector)
 	{
 		// The current sector is not the same sector as the last scene sync.

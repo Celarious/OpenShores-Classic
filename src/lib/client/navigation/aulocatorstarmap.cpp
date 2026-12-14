@@ -2981,7 +2981,7 @@ void AuLocatorStarMap::SaveStarMapXml()
 						AuMatrix4x4 systemT;
 						systemT.Translate(systemLoc);
 						system->PrepareForResourceScan(catname, sysname, gi.key(), (HABITABILITY)(*sysI).second.m_GenHab,
-								(*sysI).second.m_GenSeed, (*sysI).second.IsCoreBlackHole(), systemT, -1);
+								(*sysI).second.m_GenSeed, (*sysI).second.IsCoreBlackHole(), systemT, -1, (*sysI).second.m_StarSeed);
 						DaStar* primary = system->FindPrimaryStar();
 						if(primary)
 						{

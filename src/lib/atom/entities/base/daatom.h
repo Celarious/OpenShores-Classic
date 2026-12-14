@@ -4449,7 +4449,7 @@ signals:
 	void SolarSystemExplored(AuId id, quint32 empireId);
 	void SolarSystemFinal(AuId id);
 	void SolarSystemReadyToDecay(AuId id);
-	void SolarSystemScanned(AuId id, quint32 empireId, quint8 genHab, quint32 genSeed);
+	void SolarSystemScanned(AuId id, quint32 empireId, quint8 genHab, quint32 genSeed, quint32 starSeed);
 
 	void SpacecraftPositionReport(AuId id, AuId systemId, AuStarMapSpacecraft pos);
 

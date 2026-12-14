@@ -76,10 +76,9 @@ public:
 	// Returns false if 'galaxyLoc' does not fall within this sector.
 	bool GalaxyLocToSectorLoc(const AuPoint& galaxyLoc, AuPoint& sectorLoc) const;
 
-	// Returns a seed value for generating this sector that is based on its position in the galaxy. That way this sector will regen
-	// the same if it is removed and recreated due to decay or any other reason. We can't use the atom id because it will not be
-	// the same when the sector is regenerated.
-	quint32 GenSeed() const;
+	// Returns a public cosmetic seed for client-side nebula and skybox rendering based on this sector's position in the galaxy.
+	// Completely decoupled from the server-only universe secret used for sector layout and solar system generation.
+	quint32 VisualSeed() const;
 
 	// Returns true if 'sector' is one of the 26 sectors that are adjacent or diagonal to this sector.
 	bool IsNeighbor(const DaSector& sector) const;
@@ -157,6 +156,8 @@ public:
 
 private:
 	bool ListStarFieldSubs(const DaAtom *pSceneAtom, DaAtomList &sceneAtoms) const;
+	QByteArray SectorKey() const;
+	int HomeWorldSystems(const QByteArray& sectorKey) const;
 	
 public:
 	void ListAssignableSolarSystems(DaAtomList& systems) const;		// Not recursive.

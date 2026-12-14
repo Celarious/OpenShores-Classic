@@ -354,8 +354,8 @@ void AuServerChannel::incomingConnection(qintptr socketDescriptor)
 			auSceneServerApp, SLOT(SendFundsUp(AuId, QString, AuId, double, quint8, quint8, quint32)),
 			Qt::QueuedConnection);
 
-	connect(tserver, SIGNAL(SolarSystemFinal(AuId)),
-			auSceneServerApp, SLOT(SolarSystemFinal(AuId)),
+	connect(tserver, SIGNAL(SolarSystemFinal(AuId, quint32, quint32)),
+			auSceneServerApp, SLOT(SolarSystemFinalFromManager(AuId, quint32, quint32)),
 			Qt::QueuedConnection);
 
 	connect(tserver, SIGNAL(SolarSystemReadyToDecay(AuId)),
@@ -497,8 +497,8 @@ void AuServerChannel::incomingConnection(qintptr socketDescriptor)
 			auSceneServerApp, SLOT(SolarSystemExplored(AuId, quint32)),
 			Qt::QueuedConnection);
 
-	connect(tserver, SIGNAL(SystemScanned(AuId, quint32, quint8, quint32)),
-			auSceneServerApp, SLOT(SolarSystemScanned(AuId, quint32, quint8, quint32)),
+	connect(tserver, SIGNAL(SystemScanned(AuId, quint32, quint8, quint32, quint32)),
+			auSceneServerApp, SLOT(SolarSystemScanned(AuId, quint32, quint8, quint32, quint32)),
 			Qt::QueuedConnection);
 
 	connect(tserver, SIGNAL(SystemNameChanged(AuId, QString, AuId, QString)),

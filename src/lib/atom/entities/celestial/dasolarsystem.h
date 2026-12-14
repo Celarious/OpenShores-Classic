@@ -236,7 +236,8 @@ private:
 	// Unguarded
 	bool								m_Final;				// true if this solar system is final. Reset when it decays.
 	HABITABILITY						m_GenHab;				// HABITABILITY of this system. Never changes.
-	quint32								m_GenSeed;				// Random seed value used to generate the system contents.
+	quint32								m_GenSeed;				// Random seed value used to generate planets, worlds, and resources.
+	quint32								m_StarSeed;				// Independent observatory seed used to generate stars only (0 = legacy fallback to m_GenSeed).
 	quint8								m_HighestQShip;			// Highest Q non-pirate ship to visit this system.
 	bool								m_isOnlyStarFieldLoaded;
 	mutable quint8						m_StrongGravity;		// 0=unknown, 1=no, 2=supermassive, 3=stellar, 4=neutron star
@@ -598,12 +599,28 @@ public:
 		m_Final = isFinal;
 	}
 
-	// Returns a seed value for generating this system that is based on its position in the galaxy. That way this system will regen
-	// the same if it is removed and recreated due to decay or any other reason. We can't use the atom id because it will not be
-	// the same when the system is regenerated.
+	inline void SetFinalSeeds(quint32 genSeed, quint32 starSeed)
+	{
+		m_GenSeed = genSeed;
+		m_StarSeed = starSeed;
+	}
+
+	// Returns the exploration/body seed used to generate planets, worlds, and resources.
 	inline quint32 GenSeed() const
 	{
 		return m_GenSeed;
+	}
+
+	// Returns the effective seed used to generate stars (falls back to m_GenSeed for legacy pre-split systems).
+	inline quint32 StarSeed() const
+	{
+		return m_StarSeed ? m_StarSeed : m_GenSeed;
+	}
+
+	// Returns the raw observatory star seed (0 for legacy systems; never falls back to m_GenSeed).
+	inline quint32 RawStarSeed() const
+	{
+		return m_StarSeed;
 	}
 
 	// Returns the force of gravity in ft/sec/sec projected by this atom on
@@ -655,7 +672,7 @@ public:
 	// Returns true if this system will generate a ringworld if finalized.
 	bool CouldHaveRingworld() const;
 
-	void Create(HABITABILITY genHab, quint32 genSeed);
+	void Create(HABITABILITY genHab, quint32 genSeed, quint32 starSeed = 0);
 
 	void DecayContents();
 
@@ -686,7 +703,7 @@ public:
 	// Does nothing if already explored by 'empire'.
 	void ExploredBy(quint32 empire);
 
-	void ScannedBy(quint32 empire, HABITABILITY genHab, quint32 genSeed);
+	void ScannedBy(quint32 empire, HABITABILITY genHab, quint32 genSeed, quint32 starSeed = 0);
 
 	// Returns true if any units or cities are present that 'empireId' considers to be an enemy.
 	bool IsEnemyEmpirePresent(quint32 empireId) const;
@@ -931,7 +948,7 @@ public:
 	// 'systemLoc' is the Location() of this system relative to its parent sector
 	// 'starLight' is this system's StarLight value. 
 	void PrepareForResourceScan(const QString& catalogName, const QString& systemName, GALAXY galaxy, HABITABILITY genHab,
-			quint32 genSeed, bool isCoreBlackHole, const AuMatrix4x4& systemT, float starLight);
+			quint32 genSeed, bool isCoreBlackHole, const AuMatrix4x4& systemT, float starLight, quint32 starSeed = 0);
 
 	inline bool IsFinal() const		// True if contents creation is finished.
 	{
@@ -940,7 +957,7 @@ public:
 
 	// Used to verify this is the scanned system prepared with the passed arguments.
 	bool IsSystem(const QString& systemName, GALAXY galaxy, HABITABILITY genHab, quint32 genSeed, bool isCoreBlackHole,
-			const AuPoint& systemLoc, float starLight);
+			const AuPoint& systemLoc, float starLight, quint32 starSeed = 0);
 
 	// Returns a habitable planet within this solar system, if there is one. NULL if not.
 	DaWorldLL* FindHabitableWorld(HABITABILITY hab) const;
@@ -1074,7 +1091,7 @@ protected:
 	// 'genHab' is the HABITABILITY mode to use when calling DaStar::CreatePlanetsForScan. It is assigned to my m_GenHab variable.
 	// 'genSeed' is assigned to my m_GenSeed variable.
 	// 'isCoreBlackHole' is true if this solar system is the core solar system that contains the black hole.
-	void CreateContentsForScan(GALAXY galaxy, HABITABILITY genHab, quint32 genSeed, bool isCoreBlackHole);
+	void CreateContentsForScan(GALAXY galaxy, HABITABILITY genHab, quint32 genSeed, bool isCoreBlackHole, quint32 starSeed = 0);
 
 	DaWorldGlobe* CreateHomeWorld();
 

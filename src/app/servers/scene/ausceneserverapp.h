@@ -1345,12 +1345,13 @@ public slots:
 	void SolarSystemExploredDown(const AuId systemId, quint32 empireId);	// On the way down the server chain.
 
 	// 'genHab' is a HABITABILITY enum
-	void SolarSystemScanned(const AuId systemId, quint32 empireId, quint8 genHab, quint32 genSeed);		// up the server chain
+	void SolarSystemScanned(const AuId systemId, quint32 empireId, quint8 genHab, quint32 genSeed, quint32 starSeed);		// up the server chain
 
 	// 'genHab' is a HABITABILITY enum
-	void SolarSystemScannedDown(const AuId systemId, quint32 empireId, quint8 genHab, quint32 genSeed);	// down the server chain
+	void SolarSystemScannedDown(const AuId systemId, quint32 empireId, quint8 genHab, quint32 genSeed, quint32 starSeed);	// down the server chain
 
 	void SolarSystemFinal(AuId systemId);
+	void SolarSystemFinalFromManager(AuId systemId, quint32 genSeed, quint32 starSeed);
 
 	void SolarSystemReadyToDecay(AuId systemId);
 

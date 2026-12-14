@@ -1169,8 +1169,8 @@ void DaAtom::ConnectSignals()
 
 			qApp->connect(this, SIGNAL(SolarSystemExplored(AuId, quint32)), SLOT(SolarSystemExplored(AuId, quint32)),
 					Qt::QueuedConnection);
-			qApp->connect(this, SIGNAL(SolarSystemScanned(AuId, quint32, quint8, quint32)),
-					SLOT(SolarSystemScanned(AuId, quint32, quint8, quint32)), Qt::QueuedConnection);
+			qApp->connect(this, SIGNAL(SolarSystemScanned(AuId, quint32, quint8, quint32, quint32)),
+					SLOT(SolarSystemScanned(AuId, quint32, quint8, quint32, quint32)), Qt::QueuedConnection);
 			qApp->connect(this, SIGNAL(SolarSystemFinal(AuId)), SLOT(SolarSystemFinal(AuId)), Qt::QueuedConnection);
 			qApp->connect(this, SIGNAL(SolarSystemReadyToDecay(AuId)), SLOT(SolarSystemReadyToDecay(AuId)), Qt::QueuedConnection);
 
@@ -1382,8 +1382,8 @@ void DaAtom::ConnectSignals()
 
 			qApp->connect(this, SIGNAL(SolarSystemExplored(AuId, quint32)), SLOT(SolarSystemExplored(AuId, quint32)),
 					Qt::QueuedConnection);
-			qApp->connect(this, SIGNAL(SolarSystemScanned(AuId, quint32, quint8, quint32)),
-					SLOT(SolarSystemScanned(AuId, quint32, quint8, quint32)), Qt::QueuedConnection);
+			qApp->connect(this, SIGNAL(SolarSystemScanned(AuId, quint32, quint8, quint32, quint32)),
+					SLOT(SolarSystemScanned(AuId, quint32, quint8, quint32, quint32)), Qt::QueuedConnection);
 			qApp->connect(this, SIGNAL(SolarSystemFinal(AuId)), SLOT(SolarSystemFinal(AuId)), Qt::QueuedConnection);
 			qApp->connect(this, SIGNAL(SolarSystemReadyToDecay(AuId)), SLOT(SolarSystemReadyToDecay(AuId)), Qt::QueuedConnection);
 

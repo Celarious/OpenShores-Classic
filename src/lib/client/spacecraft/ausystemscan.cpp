@@ -47,7 +47,7 @@ void AuLocatorSystemScanDock::UpdateTitleShortcut()
 
 AuSystemScanDialog::AuSystemScanDialog(const AuId& sectorId, const QString& sectorName, const AuId& systemId,
 		const QString& systemName, GALAXY galaxy, bool isCoreBlackHole, HABITABILITY genHab, quint32 genSeed,
-		const AuPoint& systemGalaxyLoc, float starLight, int scanEx, QWidget* parent) :
+		const AuPoint& systemGalaxyLoc, float starLight, int scanEx, QWidget* parent, quint32 starSeed) :
 	AuDialog(parent)
 {
 	SetWikiTopic("System Survey");
@@ -71,7 +71,7 @@ AuSystemScanDialog::AuSystemScanDialog(const AuId& sectorId, const QString& sect
 
 	AuSystemScan* scan = new AuSystemScan(false, this);
 	scan->SetSystem(sectorId, sectorName, systemId, systemName, galaxy, isCoreBlackHole, genHab, genSeed, systemGalaxyLoc,
-			starLight, scanEx, asteroids);
+			starLight, scanEx, asteroids, starSeed);
 
 	QVBoxLayout* lay = new QVBoxLayout;
 	lay->addWidget(scan);
@@ -389,7 +389,7 @@ void AuSystemScan::SaveGeometry()
 
 void AuSystemScan::SetSystem(const AuId& sectorId, const QString& sectorName, const AuId& systemId, const QString& systemName,
 		GALAXY galaxy, bool isCoreBlackHole, HABITABILITY genHab, quint32 genSeed, const AuPoint& systemGalaxyLoc, float starLight,
-		int scanEx, const DaAtomList& asteroids)
+		int scanEx, const DaAtomList& asteroids, quint32 starSeed)
 {
 	// Show planets in current system even if not "explored".
 	if(!scanEx && m_ShowCurrentSystem)
@@ -407,7 +407,7 @@ void AuSystemScan::SetSystem(const AuId& sectorId, const QString& sectorName, co
 	if(m_System)
 	{
 		if(m_System->Is(systemId) && m_ScanEx == scanEx && m_SectorName == sectorName && m_System->Name() == sysname &&
-				m_AsteroidIds == aids)
+				m_System->GenSeed() == genSeed && m_System->RawStarSeed() == starSeed && m_AsteroidIds == aids)
 			return;
 		m_Ether.DeleteEther();
 	}
@@ -426,7 +426,7 @@ void AuSystemScan::SetSystem(const AuId& sectorId, const QString& sectorName, co
 	m_System = new DaSolarSystem;
 	m_System->SetId(systemId);		// Needed for the ether.
 	m_Ether.AddAtom(m_System);
-	m_System->PrepareForResourceScan(catname, sysname, galaxy, genHab, genSeed, isCoreBlackHole, systemT, starLight);
+	m_System->PrepareForResourceScan(catname, sysname, galaxy, genHab, genSeed, isCoreBlackHole, systemT, starLight, starSeed);
 	m_SystemPic->SetSystem(m_System, m_ScanEx);
 	if(scanEx)
 		m_Worms = ReportWormholes(sectorId, systemId);
@@ -490,7 +490,7 @@ void AuSystemScan::SetSystem(const DaSolarSystem* system, quint32 empireId, AuSe
 	AuPoint systemGalaxyLoc;
 	system->GetLocationRelativeToParent(systemGalaxyLoc, pg);
 	SetSystem(sector->Id(), sector->SectorName(), system->Id(), system->Name(), pg->Galaxy(), system->IsCoreBlackHole(),
-			system->GenHab(), system->GenSeed(), systemGalaxyLoc, system->StarLight(), scanEx, asteroids);
+			system->GenHab(), system->GenSeed(), systemGalaxyLoc, system->StarLight(), scanEx, asteroids, system->RawStarSeed());
 }
 
 void AuSystemScan::ListAtomRecursive(QTreeWidgetItem* atomItem, const DaAtom* atom)

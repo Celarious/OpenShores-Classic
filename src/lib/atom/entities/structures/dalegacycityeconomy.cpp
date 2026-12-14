@@ -777,7 +777,7 @@ void DaLegacyCity::TockEconomy(qint64 previous, qint64 now)
 		{
 			system->ExploredBy(before.controllingEmpire);
 			if(!system->IsScannedBy(before.controllingEmpire))
-				system->ScannedBy(before.controllingEmpire, system->GenHab(), system->GenSeed());
+				system->ScannedBy(before.controllingEmpire, system->GenHab(), system->GenSeed(), system->RawStarSeed());
 		}
 	}
 	const bool breathable = world->HasBreathableAtmosphere();

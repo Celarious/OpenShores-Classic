@@ -419,7 +419,8 @@ CREATE TABLE a_SolarSystem
  wormholes                             bytea,
  genHab                                smallint,                -- HABITIBILITY value used when CreatePlanets was called
                                                                 -- Will be 1=System or 2=Homeworld. All other values taken as System
- genSeed                               bigint default 0,        -- Random seed value used to generate the system contents.
+ genSeed                               bigint default 0,        -- Random seed value used to generate the system planets/resources.
+ starSeed                              bigint default 0,        -- Independent observatory seed used to generate stars only.
  lastVisit                             timestamp,               -- Last time a player was on-line in this solar system.
  lastActiveLand                        timestamp,               -- Last time pinged by an avatar in an active account.
  lastOfficerVisit                      timestamp,               -- Last time an AI officer in command of a ship was in this system

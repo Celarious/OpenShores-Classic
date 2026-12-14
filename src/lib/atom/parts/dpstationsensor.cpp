@@ -1600,7 +1600,7 @@ void DpStationSensor::SetShowScan(bool showScan, DaPerson& person, quint32 empir
 	if(system->IsScannedBy(empireId))
 		return;
 
-	system->ScannedBy(empireId, system->GenHab(), system->GenSeed());
+	system->ScannedBy(empireId, system->GenHab(), system->GenSeed(), system->RawStarSeed());
 	person.IncreaseSkill(AuSkill::Sensor, 1);
 
 	QString text = QObject::tr("Survey scan of %1 complete.").arg(system->Name());

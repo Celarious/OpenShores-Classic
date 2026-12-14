@@ -254,6 +254,7 @@ public:
 		OpenError,		// Database did not open ok.
 		DriverError,	// Database driver did not init ok.
 		GenerationError,	// Persisted generation or packaged catalogue is incompatible.
+		UniverseSecretError,	// Server-only universe secret table or key failed to initialize.
 	};
 
 public:
@@ -359,6 +360,7 @@ protected:
 
 private:
 	bool InitGameGeneration(QSqlDatabase& db);
+	bool InitUniverseSecret(QSqlDatabase& db);
 	void InitEmpireCities(DgData& gd, QSqlDatabase& db);
 	void InitNextIds(QSqlDatabase& db);
 	void LoadAssignedAtoms();

@@ -92,10 +92,10 @@ public:
 		return m_Galaxy;
 	}
 
-	// Returns a seed value for generating this galaxy and all of its contents. This value will change with each nu restart of the
-	// database, even if this galaxy gets the same identical atom id.
-	// This seed value is always the same when playing solo, so all solo players have the same solo universe.
-	quint32 GenSeed() const;
+	// Returns a public cosmetic seed for client-side nebula and skybox visuals / cache identity.
+	// Completely decoupled from the server-only universe secret used for star and resource generation.
+	// This value is always the same when playing solo, so all solo players see the same solo visuals.
+	quint32 VisualSeed() const;
 
 	void InitPos(const AuId& universeId);
 

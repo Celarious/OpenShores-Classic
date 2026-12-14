@@ -3739,18 +3739,19 @@ void AuDesignerFrame::ReportSystemResources(AuId systemId, QString systemName, q
 {
 	if(genHab == HABITABLE_EmptySystem)
 		return;
-	if(!genSeed)
-		return;
 
 	const AuStarMapData& starMap = g_AuClient.LockStarMapForRead();
 	AuId sectorId = starMap.SectorOfSystem(systemId);
 	QString sectorName = starMap.SectorNameOfSystem(systemId);
+	quint32 starSeed = starMap.StarSeedOfSystem(systemId);
 	g_AuClient.UnlockStarMap();
+	if(!genSeed && !starSeed)
+		return;
 	if(sectorId.IsNull())
 		return;
 
 	AuSystemScanDialog* dlg = new AuSystemScanDialog(sectorId, sectorName, systemId, systemName, (GALAXY)galaxy, isCoreBlackHole,
-			(HABITABILITY)genHab, genSeed, systemLoc, starLight, scanEx, this);
+			(HABITABILITY)genHab, genSeed, systemLoc, starLight, scanEx, this, starSeed);
 	dlg->show();
 }
 

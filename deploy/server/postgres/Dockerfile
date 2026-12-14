@@ -7,6 +7,8 @@ COPY deploy/server/postgres/schema/inituniverse.sql /opt/openshores/sql/inituniv
 COPY deploy/server/postgres/schema/initstatic.sql /opt/openshores/sql/initstatic.sql
 COPY deploy/server/postgres/schema/legacyspacecraft.sql /opt/openshores/sql/legacyspacecraft.sql
 COPY deploy/server/postgres/schema/gamegeneration.sql /opt/openshores/sql/gamegeneration.sql
+COPY deploy/server/postgres/schema/universesecret.sql /opt/openshores/sql/universesecret.sql
+COPY deploy/server/postgres/schema/starseed.sql /opt/openshores/sql/starseed.sql
 COPY deploy/server/postgres/schema/legacycities.sql /opt/openshores/sql/legacycities.sql
 COPY deploy/server/postgres/schema/initlegacystatic.sql /opt/openshores/sql/initlegacystatic.sql
 

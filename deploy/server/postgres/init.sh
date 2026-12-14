@@ -33,6 +33,10 @@ psql --username aumaster --dbname auUniverse --set=ON_ERROR_STOP=1 \
 psql --username aumaster --dbname auUniverse --set=ON_ERROR_STOP=1 \
     --file /opt/openshores/sql/gamegeneration.sql
 psql --username aumaster --dbname auUniverse --set=ON_ERROR_STOP=1 \
+    --file /opt/openshores/sql/universesecret.sql
+psql --username aumaster --dbname auUniverse --set=ON_ERROR_STOP=1 \
+    --file /opt/openshores/sql/starseed.sql
+psql --username aumaster --dbname auUniverse --set=ON_ERROR_STOP=1 \
     --file /opt/openshores/sql/legacycities.sql
 psql --username aumaster --dbname auUniverse --set=ON_ERROR_STOP=1 \
     --file /opt/openshores/sql/initlegacystatic.sql

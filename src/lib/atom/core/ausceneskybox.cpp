@@ -317,7 +317,7 @@ bool AuSceneSkyBoxCache::Prepare(AuGLEffects& re, const DaGalaxy& galaxy, const 
 	out.setVersion(QDataStream::Qt_4_1);
 	out << CacheVersion;
 	AuWriteGameGenerationIdentity(out, g_Au.GenerationIdentity());
-	out << quint32(galaxy.Galaxy()) << galaxy.Id() << galaxy.GenSeed();
+	out << quint32(galaxy.Galaxy()) << galaxy.Id() << galaxy.VisualSeed();
 	const QByteArray galaxyDigest = QCryptographicHash::hash(signature, QCryptographicHash::Sha256);
 	Description d;
 	d.galaxy = galaxy.Galaxy();

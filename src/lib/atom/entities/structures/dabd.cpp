@@ -11255,7 +11255,7 @@ void DaBd::CityCycle()
 	// A city with an observatory and radar will survey its own system.
 	DaSolarSystem* system = dynamic_cast<DaSolarSystem*>(FindEnvironmentAtom());
 	if(system && report.BuildingLevels(IID_Observatory) && report.HasRadar() && !system->IsScannedBy(empireId))
-		system->ScannedBy(empireId, system->GenHab(), system->GenSeed());	// Mark the system as scanned by my empire.
+		system->ScannedBy(empireId, system->GenHab(), system->GenSeed(), system->RawStarSeed());	// Mark the system as scanned by my empire.
 
 	// Post job offers.
 	m_JobsLock.lockForRead();

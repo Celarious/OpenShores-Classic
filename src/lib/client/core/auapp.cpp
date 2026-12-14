@@ -14570,12 +14570,13 @@ void AuApp::SolarSystemReadyToDecay(AuId systemId)
 	g_Au.UnlockEtheriumDelete();
 }
 
-void AuApp::SolarSystemScanned(const AuId systemId, quint32 empireId, quint8 genHab, quint32 genSeed)
+void AuApp::SolarSystemScanned(const AuId systemId, quint32 empireId, quint8 genHab, quint32 genSeed, quint32 starSeed)
 {
 	AuEther& ether = g_Au.LockEtheriumDelete();
     DaSolarSystem* system = dynamic_cast<DaSolarSystem*>(ether.FindNormalAtom(systemId));
-    if(system && (!system->IsScannedBy(empireId) || system->GenHab() != genHab || system->GenSeed() != genSeed))
-        system->ScannedBy(empireId, (HABITABILITY)genHab, genSeed);
+    if(system && (!system->IsScannedBy(empireId) || system->GenHab() != genHab || system->GenSeed() != genSeed
+            || system->RawStarSeed() != starSeed))
+        system->ScannedBy(empireId, (HABITABILITY)genHab, genSeed, starSeed);
     g_Au.UnlockEtheriumDelete();
 }
 

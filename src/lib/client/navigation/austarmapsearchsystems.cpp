@@ -884,7 +884,7 @@ void AuStarMapSearchSystems::SearchNow()
 					// Verify the system matches our star map system.
 					if(!system->IsSystem((*sysI).second.m_Name, (*sectI).second.Galaxy(),
                             (HABITABILITY)(*sysI).second.m_GenHab, (*sysI).second.m_GenSeed, (*sysI).second.IsCoreBlackHole(),
-                            systemGalaxyLoc, -1.f))
+                            systemGalaxyLoc, -1.f, (*sysI).second.m_StarSeed))
 					{
 						qDebug() << "AuStarMapSearchSystems::SearchNow regen system" << *system;
 						m_Ether.TrashAtom((*sysI).first);
@@ -901,7 +901,7 @@ void AuStarMapSearchSystems::SearchNow()
 					systemT.Translate((*sysI).second.m_Loc);
 					system->PrepareForResourceScan(catname, (*sysI).second.m_Name, (*sectI).second.Galaxy(),
 							(HABITABILITY)(*sysI).second.m_GenHab, (*sysI).second.m_GenSeed, (*sysI).second.IsCoreBlackHole(),
-							systemT, -1.f);
+							systemT, -1.f, (*sysI).second.m_StarSeed);
 					m_ScanSaved = false;
 				}
 				if(!system->StarMapSearch(m_Search))
@@ -920,6 +920,8 @@ void AuStarMapSearchSystems::SearchNow()
 			item->setData(Qt::UserRole+9, systemGalaxyLoc.z);
 			item->setData(Qt::UserRole+10, (*sysI).second.IsScanned());
 			item->setData(Qt::UserRole+11, (*sectI).second.m_Name);
+			item->setData(Qt::UserRole+12, (*sysI).second.m_StarSeed);
+			item->setData(Qt::UserRole+13, (*sysI).second.IsExplored());
 			systemsFound++;
 			if(systemsFound == 1)
 				prog->setLabelText(tr("Searching %L1 solar systems; found one match so far...")
@@ -965,12 +967,15 @@ void AuStarMapSearchSystems::SearchResultClicked(QListWidgetItem* item)
 	int scanEx;
 	if(item->data(Qt::UserRole+10).toBool())
 		scanEx = 2;
-	else
+	else if(item->data(Qt::UserRole+13).toBool())
 		scanEx = 1;
+	else
+		scanEx = 0;
 	DaAtomList asteroids;
 	QString sectorName = item->data(Qt::UserRole+11).toString();
+	quint32 starSeed = item->data(Qt::UserRole+12).toUInt();
 	m_Scan->SetSystem(sectorId, sectorName, systemId, systemName, galaxy, isCoreBlackHole, genHab, genSeed, systemGalaxyLoc,
-			starLight, scanEx, asteroids);
+			starLight, scanEx, asteroids, starSeed);
 	emit SystemClicked(systemId);
 }
 

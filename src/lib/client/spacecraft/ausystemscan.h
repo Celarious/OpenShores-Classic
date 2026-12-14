@@ -65,7 +65,7 @@ public:
 
 	void SetSystem(const AuId& sectorId, const QString& sectorName, const AuId& systemId, const QString& systemName, GALAXY galaxy,
 			bool isCoreBlackHole, HABITABILITY genHab, quint32 genSeed, const AuPoint& systemGalaxyLoc, float starLight,
-			int scanEx, const DaAtomList& asteroids);
+			int scanEx, const DaAtomList& asteroids, quint32 starSeed = 0);
 
 	void SetSystem(const DaSolarSystem* system, quint32 empireId, AuSensorBlip::TYPE viewerBlip, POLITICAL_STANCE viewerStance,
 			const AuPoint& viewerLoc);
@@ -101,7 +101,7 @@ public:
 	// 'scanEx' 2=scanned, 1=explored, 0=observed
 	AuSystemScanDialog(const AuId& sectorId, const QString& sectorName, const AuId& systemId, const QString& systemName,
 			GALAXY galaxy, bool isCoreBlackHole, HABITABILITY genHab, quint32 genSeed, const AuPoint& systemGalaxyLoc,
-			float starLight, int scanEx, QWidget* parent=0);
+			float starLight, int scanEx, QWidget* parent=0, quint32 starSeed = 0);
 	virtual ~AuSystemScanDialog();
 
 public slots:

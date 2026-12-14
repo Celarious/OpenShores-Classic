@@ -667,8 +667,8 @@ void AuSceneServerApp::StartThreads()
 				Qt::QueuedConnection);
 		connect(m_tClientChannel, SIGNAL(SystemExplored(AuId, quint32)), SLOT(SolarSystemExploredDown(AuId, quint32)),
 				Qt::QueuedConnection);
-		connect(m_tClientChannel, SIGNAL(SystemScanned(AuId, quint32, quint8, quint32)),
-				SLOT(SolarSystemScannedDown(AuId, quint32, quint8, quint32)),
+		connect(m_tClientChannel, SIGNAL(SystemScanned(AuId, quint32, quint8, quint32, quint32)),
+				SLOT(SolarSystemScannedDown(AuId, quint32, quint8, quint32, quint32)),
 				Qt::QueuedConnection);
 		connect(m_tClientChannel, SIGNAL(SystemNameChanged(AuId, QString, AuId, QString)),
 				SLOT(SystemNameChangedDown(AuId, QString, AuId, QString)),
@@ -992,6 +992,10 @@ void AuSceneServerApp::DbFinishedInit()
 		break;
 	case DtDb::GenerationError:
 		qCritical() << "Game generation initialization failed. Server startup stopped.";
+		exit(1);
+		break;
+	case DtDb::UniverseSecretError:
+		qCritical() << "Universe secret initialization failed. Server startup stopped.";
 		exit(1);
 		break;
 	case DtDb::DriverError:			// Database driver did not init ok.
@@ -3311,11 +3315,18 @@ void AuSceneServerApp::SolarSystemExploredDown(const AuId systemId, quint32 empi
 {
 	// Set the explored status in my local data.
 	// This does not update any database records. That was done by the worker in charge of the solar system.
+	AuId parId;
 	AuEther& ether = g_Au.LockEtheriumDelete();
 	DaSolarSystem* system = dynamic_cast<DaSolarSystem*>(ether.FindNormalAtom(systemId));
 	if(system)
+	{
 		system->ExploredBy(empireId);
+		parId = system->ParentId();
+	}
 	g_Au.UnlockEtheriumDelete();
+
+	if(!parId.IsNull())
+		emit SolarSystemChanged(systemId, parId);
 
 	// Propagate the message down to my subordinate servers so they can update their local data and notify their subs the same way.
 	if(!g_Au.IsSceneWorker())
@@ -3337,13 +3348,13 @@ void AuSceneServerApp::SolarSystemExploredDown(const AuId systemId, quint32 empi
 
 // Called on the scene worker when a solar system has been explored for the first time by an empire.
 // Propagates a notification to the entire server farm so everybody can update their starfield data.
-void AuSceneServerApp::SolarSystemScanned(const AuId systemId, quint32 empireId, quint8 genHab, quint32 genSeed)
+void AuSceneServerApp::SolarSystemScanned(const AuId systemId, quint32 empireId, quint8 genHab, quint32 genSeed, quint32 starSeed)
 {
 	//qDebug("AuSceneServerApp::SolarSystemScanned %d empire %d", systemId.GetID(), empireId);
 	if(g_Au.IsSceneMaster())
 	{
 		// Scene master needs to propagate a notification down to the entire farm.
-		SolarSystemScannedDown(systemId, empireId, genHab, genSeed);
+		SolarSystemScannedDown(systemId, empireId, genHab, genSeed, starSeed);
 	}
 	else if(m_tClientChannel)
 	{
@@ -3357,24 +3368,33 @@ void AuSceneServerApp::SolarSystemScanned(const AuId systemId, quint32 empireId,
 		out << empireId;
 		out << genHab;
 		out << genSeed;
+		out << starSeed;
 		m_tClientChannel->SendPacket(ba);
 	}
 }
 
 // On the way down the server chain.
-void AuSceneServerApp::SolarSystemScannedDown(const AuId systemId, quint32 empireId, quint8 genHab, quint32 genSeed)
+void AuSceneServerApp::SolarSystemScannedDown(const AuId systemId, quint32 empireId, quint8 genHab, quint32 genSeed, quint32 starSeed)
 {
 	// Set the explored status in my local data.
 	// This does not update any database records. That was done by the worker in charge of the solar system.
+	AuId parId;
 	AuEther& ether = g_Au.LockEtheriumDelete();
 	DaSolarSystem* system = dynamic_cast<DaSolarSystem*>(ether.FindNormalAtom(systemId));
-	if(system && (!system->IsScannedBy(empireId) || system->GenHab() != genHab || system->GenSeed() != genSeed))
+	if(system && (!system->IsScannedBy(empireId) || system->GenHab() != genHab || system->GenSeed() != genSeed
+			|| system->RawStarSeed() != starSeed))
 	{
-		system->ScannedBy(empireId, (HABITABILITY)genHab, genSeed);
+		system->ScannedBy(empireId, (HABITABILITY)genHab, genSeed, starSeed);
+		parId = system->ParentId();
 		//qDebug() << "AuSceneServerApp::SolarSystemScannedDown" << systemId << system->Name() << "empire" << empireId
-			//<< "genHab" << genHab << "genSeed" << genSeed;
+			//<< "genHab" << genHab << "genSeed" << genSeed << "starSeed" << starSeed;
 	}
+	else if(system)
+		parId = system->ParentId();
 	g_Au.UnlockEtheriumDelete();
+
+	if(!parId.IsNull())
+		emit SolarSystemChanged(systemId, parId);
 
 	// Propagate the message down to my subordinate servers so they can update their local data and notify their subs the same way.
 	if(!g_Au.IsSceneWorker())
@@ -3388,6 +3408,7 @@ void AuSceneServerApp::SolarSystemScannedDown(const AuId systemId, quint32 empir
 		out << empireId;
 		out << genHab;
 		out << genSeed;
+		out << starSeed;
 		const unordered_map<unsigned int, DtServerChannel*>& servers = m_ServerChannel.LockServerList(__FILE__, __LINE__);
 		for(unordered_map<unsigned int, DtServerChannel*>::const_iterator it = servers.cbegin(); it != servers.cend(); it++)
 			if((*it).second->isRunning())
@@ -3410,16 +3431,43 @@ void AuSceneServerApp::SolarSystemFinal(AuId systemId)
 	}
 	else if(m_tClientChannel)
 	{
-		// Scene manager notifies scene master.
-		//qDebug("AuSceneServerApp::SolarSystemFinal - %d", system.GetID());
+		// Scene manager notifies scene master, including finalized seeds in case CreateHomeWorld() retried.
+		quint32 genSeed = 0;
+		quint32 starSeed = 0;
+		AuEther& ether = g_Au.LockEtheriumDelete();
+		DaSolarSystem* system = dynamic_cast<DaSolarSystem*>(ether.FindNormalAtom(systemId));
+		if(system)
+		{
+			genSeed = system->GenSeed();
+			starSeed = system->RawStarSeed();
+		}
+		g_Au.UnlockEtheriumDelete();
+
 		// Queue a message for my boss server, it could be a manager or a master.
 		QByteArray ba;
 		QDataStream out(&ba, QIODevice::WriteOnly);
 		out.setVersion(QDataStream::Qt_4_1);
 		out << (quint8)DtServerChannel::P_SystemFinal;
 		out << systemId;
+		out << genSeed;
+		out << starSeed;
 		m_tClientChannel->SendPacket(ba);
 	}
+}
+
+void AuSceneServerApp::SolarSystemFinalFromManager(AuId systemId, quint32 genSeed, quint32 starSeed)
+{
+	if(!g_Au.IsSceneMaster())
+		return;
+	AuEther& ether = g_Au.LockEtheriumDelete();
+	DaSolarSystem* system = dynamic_cast<DaSolarSystem*>(ether.FindNormalAtom(systemId));
+	if(system)
+	{
+		if(genSeed || starSeed)
+			system->SetFinalSeeds(genSeed, starSeed);
+		system->SetFinal(true);
+	}
+	g_Au.UnlockEtheriumDelete();
 }
 
 // Called on the scene worker when a solar system thinks it is ready for the last stage of decay, removing its planets and stars.

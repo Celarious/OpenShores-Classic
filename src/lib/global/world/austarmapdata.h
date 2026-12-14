@@ -676,7 +676,8 @@ public:
 public:
 	unordered_map<AuId, AuStarMapCity, AuIdHash>	m_Cities;
 	quint8								m_GenHab;				// HABITABILITY enum
-	quint32								m_GenSeed;				// System genseed
+	quint32								m_GenSeed;				// System genseed (planets/resources; 0 if unexplored)
+	quint32								m_StarSeed;				// Independent observatory star seed (0 = legacy fallback)
 	quint8								m_InfoBits;				// INFOBITS bitmask
 	AuPoint								m_Loc;
 	QString								m_Name;
@@ -689,6 +690,7 @@ public:
 		m_InfoBits = 0;
 		m_GenHab =0;
 		m_GenSeed = 0;
+		m_StarSeed = 0;
 	}
 
 	inline AuStarMapSystem(const AuStarMapSystem& c)
@@ -697,6 +699,7 @@ public:
 		m_InfoBits = c.m_InfoBits;
 		m_GenHab = c.m_GenHab;
 		m_GenSeed = c.m_GenSeed;
+		m_StarSeed = c.m_StarSeed;
 		m_Loc = c.m_Loc;
 		m_Name = c.m_Name;
 		m_Spacecraft = c.m_Spacecraft;
@@ -710,6 +713,7 @@ public:
 		m_InfoBits = c.m_InfoBits;
 		m_GenHab = c.m_GenHab;
 		m_GenSeed = c.m_GenSeed;
+		m_StarSeed = c.m_StarSeed;
 		m_Loc = c.m_Loc;
 		m_Name = c.m_Name;
 		m_Spacecraft = c.m_Spacecraft;
@@ -888,6 +892,8 @@ public:
 	QString SectorNameOfSystem(const AuId& systemId) const;
 
 	AuId SectorOfSystem(const AuId& systemId) const;
+
+	quint32 StarSeedOfSystem(const AuId& systemId) const;
 
 	// 'wormDestLoc' is a galaxy-relative coordinate in parsecs(pc).
 	// Returns true if the destination system is found.

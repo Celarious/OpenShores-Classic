@@ -1846,7 +1846,7 @@ void DaGalaxy::ListSupersector(const AuId& centerSector, DaAtomList& supersector
 	}
 }
 
-quint32 DaGalaxy::GenSeed() const
+quint32 DaGalaxy::VisualSeed() const
 {
 	if(g_Au.IsSceneSolo())
 		return 42 + m_Galaxy;	// Deantwo suggested 42 be the seed value of the universe, in solo play. Here it is.

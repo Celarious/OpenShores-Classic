@@ -20,6 +20,7 @@
 #include "auscreport.h"
 #include "auscdesignexchange.h"
 #include "ausceneserverapp.h"
+#include "auuniverseprf.h"
 #include "daanimal.h"
 #include "daarena.h"
 #include "daasteroid.h"
@@ -120,6 +121,12 @@ void DtDb::run()
 				if(!InitGameGeneration(db))
 				{
 					m_eDbStatus = GenerationError;
+					db.close();
+					return;
+				}
+				if(!InitUniverseSecret(db))
+				{
+					m_eDbStatus = UniverseSecretError;
 					db.close();
 					return;
 				}
@@ -1014,6 +1021,59 @@ bool DtDb::InitGameGeneration(QSqlDatabase& db)
 	}
 	qInfo().noquote() << "Universe game generation:" << AuGameGenerationLabel(identity.generation)
 		<< identity.catalogueVersion;
+	return true;
+}
+
+bool DtDb::InitUniverseSecret(QSqlDatabase& db)
+{
+	const auto fail = [](const QString& error) {
+		qCritical().noquote() << "Universe secret startup rejected:" << error;
+		return false;
+	};
+	QSqlQuery query(db);
+	if(!query.exec("SELECT secret FROM g_UniverseSecret WHERE singleton=1"))
+		return fail(QStringLiteral("Install the universesecret.sql universe migration before starting this server. %1")
+			.arg(query.lastError().text()));
+
+	QByteArray secret;
+	if(query.next())
+	{
+		secret = query.value(0).toByteArray();
+		if(secret.size() != AuUniversePrf::SecretSize)
+			return fail(QStringLiteral("Persisted universe secret has invalid length (%1 bytes; expected %2).")
+				.arg(secret.size()).arg(AuUniversePrf::SecretSize));
+	}
+	else
+	{
+		if(!g_Au.IsSceneMaster())
+			return fail(QStringLiteral("The scene master must initialize the universe secret before subordinate servers start."));
+
+		const QByteArray generated = AuUniversePrf::GenerateSecret();
+		if(generated.size() != AuUniversePrf::SecretSize)
+			return fail(QStringLiteral("Failed to generate a 256-bit universe secret."));
+
+		query.prepare("INSERT INTO g_UniverseSecret (singleton, secret) VALUES (1, ?) ON CONFLICT (singleton) DO NOTHING");
+		query.addBindValue(generated);
+		if(!query.exec())
+			return fail(QStringLiteral("Could not persist universe secret: %1").arg(query.lastError().text()));
+
+		if(!query.exec("SELECT secret FROM g_UniverseSecret WHERE singleton=1") || !query.next())
+			return fail(QStringLiteral("Could not verify the persisted universe secret."));
+
+		secret = query.value(0).toByteArray();
+		if(secret.size() != AuUniversePrf::SecretSize)
+			return fail(QStringLiteral("Persisted universe secret has invalid length (%1 bytes; expected %2).")
+				.arg(secret.size()).arg(AuUniversePrf::SecretSize));
+		if(secret != generated)
+			return fail(QStringLiteral("Another master initialized a different universe secret."));
+	}
+
+	if(!query.exec("SELECT starSeed FROM a_SolarSystem LIMIT 0"))
+		return fail(QStringLiteral("Install the starseed.sql universe migration before starting this server. %1")
+			.arg(query.lastError().text()));
+
+	g_Au.SetUniverseSecret(secret);
+	qInfo().noquote() << "Universe secret initialized (256-bit server-only HMAC key loaded).";
 	return true;
 }
 

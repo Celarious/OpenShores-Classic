@@ -23,6 +23,7 @@
 #include "ausettings.h"
 #include "austarmapdata.h"
 #include "autime.h"
+#include "auuniverseprf.h"
 #include "dbcommodity.h"
 
 using namespace std;
@@ -430,6 +431,8 @@ private:
 	std::atomic<bool> m_LegacyBuildingLODTest { false };
 	mutable QReadWriteLock m_GenerationIdentityLock;
 	AuGameGenerationIdentity m_GenerationIdentity;
+	mutable QReadWriteLock m_UniverseSecretLock;
+	QByteArray m_UniverseSecret;
 
 public:
 	AuGameGeneration Generation() const { return m_GameGeneration.load(); }
@@ -452,6 +455,30 @@ public:
 		m_GenerationIdentity = identity;
 		SetGeneration(identity.generation);
 		m_GenerationIdentityLock.unlock();
+	}
+	// Server-only 256-bit HMAC key for universe generation. Never transmitted to clients.
+	// Solo / offline designer mode falls back to a fixed deterministic secret.
+	QByteArray UniverseSecret() const
+	{
+		m_UniverseSecretLock.lockForRead();
+		QByteArray secret = m_UniverseSecret;
+		m_UniverseSecretLock.unlock();
+		if(secret.isEmpty() && IsSceneSolo())
+			return AuUniversePrf::SoloSecret();
+		return secret;
+	}
+	bool HasUniverseSecret() const
+	{
+		m_UniverseSecretLock.lockForRead();
+		const bool hasSecret = m_UniverseSecret.size() == AuUniversePrf::SecretSize;
+		m_UniverseSecretLock.unlock();
+		return hasSecret || IsSceneSolo();
+	}
+	void SetUniverseSecret(const QByteArray& secret)
+	{
+		m_UniverseSecretLock.lockForWrite();
+		m_UniverseSecret = secret;
+		m_UniverseSecretLock.unlock();
 	}
 
 	enum MODE

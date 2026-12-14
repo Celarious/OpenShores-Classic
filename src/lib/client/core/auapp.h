@@ -1583,7 +1583,7 @@ public slots:
 	void SolarSystemReadyToDecay(AuId systemId);
 
 	// 'genHab' is a HABITABILITY enum
-	void SolarSystemScanned(const AuId systemId, quint32 empireId, quint8 genHab, quint32 genSeed);		// up the server chain
+	void SolarSystemScanned(const AuId systemId, quint32 empireId, quint8 genHab, quint32 genSeed, quint32 starSeed);		// up the server chain
 
 	void SoundGainChanged(int sound);
 

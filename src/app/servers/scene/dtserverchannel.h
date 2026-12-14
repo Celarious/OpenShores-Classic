@@ -617,7 +617,7 @@ signals:
 	// 'fromGalaxy' is a GALAXY value.
 	void SendFunds(AuId fromId, QString fromName, AuId toId, double amount, quint8 fromGalaxy, quint8 reason, quint32 designId);
 
-	void SolarSystemFinal(AuId systemId);
+	void SolarSystemFinal(AuId systemId, quint32 genSeed, quint32 starSeed);
 	void SolarSystemReadyToDecay(AuId systemId);
 	//void SpawnPersonElsewhere(AuId person, quint32 empire, AuId spawnCity, AuId spawnShip, QByteArray atomData);
 	//void SpawnShipElsewhere(AuId ship, quint32 empire, AuId spawnCity, QByteArray atomData);
@@ -637,7 +637,7 @@ signals:
 
 	void SystemExplored(AuId systemId, quint32 empireId);
 
-	void SystemScanned(AuId systemId, quint32 empireId, quint8 genHab, quint32 genSeed);
+	void SystemScanned(AuId systemId, quint32 empireId, quint8 genHab, quint32 genSeed, quint32 starSeed);
 
 	void SystemNameChanged(AuId systemId, QString systemName, AuId sectorId, QString sectorName);
 

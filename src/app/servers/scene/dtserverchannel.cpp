@@ -1226,10 +1226,16 @@ void DtServerChannel::ReadPacket(const QByteArray& ba, QTcpSocket& /*tcpSocket*/
 		if(g_Au.IsSceneMaster())
 		{
 			AuId systemId;
+			quint32 genSeed = 0;
+			quint32 starSeed = 0;
 
 			block >> systemId;
+			if(!block.atEnd())
+				block >> genSeed;
+			if(!block.atEnd())
+				block >> starSeed;
 
-			emit SolarSystemFinal(systemId);
+			emit SolarSystemFinal(systemId, genSeed, starSeed);
 		}
 		else
 		{
@@ -1892,15 +1898,18 @@ void DtServerChannel::ReadPacket(const QByteArray& ba, QTcpSocket& /*tcpSocket*/
 			quint32 empireId;
 			quint8 genHab;
 			quint32 genSeed;
+			quint32 starSeed = 0;
 
 			block >> systemId;
 			block >> empireId;
 			block >> genHab;
 			block >> genSeed;
+			if(!block.atEnd())
+				block >> starSeed;
 
 			// This is a manager or master server receiving the SystemScanned message.
 			//qDebug("DtServerChannel::ReadPacket SystemScanned %d empire %d", systemId.GetID(), empireId);
-			emit SystemScanned(systemId, empireId, genHab, genSeed);
+			emit SystemScanned(systemId, empireId, genHab, genSeed, starSeed);
 		}
 		break;
 

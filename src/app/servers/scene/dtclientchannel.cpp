@@ -1278,13 +1278,16 @@ bool DtClientChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			quint32 empireId;
 			quint8 genHab;
 			quint32 genSeed;
+			quint32 starSeed = 0;
 
 			block >> systemId;
 			block >> empireId;
 			block >> genHab;
 			block >> genSeed;
+			if(!block.atEnd())
+				block >> starSeed;
 
-			emit SystemScanned(systemId, empireId, genHab, genSeed);
+			emit SystemScanned(systemId, empireId, genHab, genSeed, starSeed);
 		}
 		break;
 

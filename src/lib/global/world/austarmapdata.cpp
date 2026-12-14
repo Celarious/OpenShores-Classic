@@ -450,6 +450,7 @@ void AuStarMapSystem::operator>>(QDataStream& out) const
 	out << m_Name;
 	out << m_GenHab;
 	out << m_GenSeed;
+	out << m_StarSeed;
 
 	out << (quint16)m_Spacecraft.size();
 	for(unordered_map<AuId, AuStarMapSpacecraft, AuIdHash>::const_iterator si = m_Spacecraft.begin();
@@ -487,6 +488,7 @@ void AuStarMapSystem::operator<<(QDataStream& in)
 	in >> m_Name;
 	in >> m_GenHab;
 	in >> m_GenSeed;
+	in >> m_StarSeed;
 
 	m_Spacecraft.clear();
 	quint16 scCount;
@@ -544,6 +546,17 @@ AuId AuStarMapData::SectorOfSystem(const AuId& systemId) const
 		if((*si).second.m_Systems.find(systemId) != (*si).second.m_Systems.end())
 			return (*si).first;
 	return AuId();
+}
+
+quint32 AuStarMapData::StarSeedOfSystem(const AuId& systemId) const
+{
+	for(unordered_map<AuId, AuStarMapSector, AuIdHash>::const_iterator si = m_Sectors.begin(); si != m_Sectors.end(); si++)
+	{
+		unordered_map<AuId, AuStarMapSystem, AuIdHash>::const_iterator sysI = (*si).second.m_Systems.find(systemId);
+		if(sysI != (*si).second.m_Systems.end())
+			return (*sysI).second.m_StarSeed;
+	}
+	return 0;
 }
 
 bool AuStarMapData::WormholeDest(GALAXY destGalaxy, const AuPoint& wormDestLoc, QString& destSector, QString& destSystem) const

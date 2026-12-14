@@ -13,6 +13,7 @@
 #include "auglobal.h"
 #include "auNebula.h"
 #include "aunoise.h"
+#include "auuniverseprf.h"
 #include "daatomlist.h"
 #include "dagalaxy.h"
 #include "daperson.h"
@@ -149,32 +150,50 @@ int DaSector::SolarSystemsInSector() const
 	return stars;
 }
 
-// Create a seed value for generating this sector that is based on my position in the galaxy. That way this sector will regen
-// the same if it is removed and recreated due to decay or any other reason.
-quint32 DaSector::GenSeed() const
+// Public cosmetic seed for client-side nebula and skybox visuals based on this sector's position in the galaxy.
+// Completely decoupled from the server-only universe secret used for star layout and solar system seed generation.
+quint32 DaSector::VisualSeed() const
 {
-	// Select a seed value for this sector that is based on the seed value of my parent galaxy.
+	// Select a public visual seed for this sector based on the visual seed of my parent galaxy.
 	const DaGalaxy* galaxy = FindParentGalaxy();
 	Q_ASSERT(galaxy);
-	quint32 genSeed = galaxy->GenSeed();
-	int randFunc = genSeed % 12;		// The random noise function is based on the galaxy's genSeed.
+	if(!galaxy)
+		return 1;
+	quint32 visualSeed = galaxy->VisualSeed();
+	int randFunc = visualSeed % 12;		// The random noise function is based on the galaxy's visual seed.
 
-	// Use noise to calculate a gen seed for this sector based on its location in the galaxy.
+	// Use noise to calculate a visual seed for this sector based on its location in the galaxy.
 	AuPoint gloc(Location());
 	double grad = galaxy->Radius();		// In pc.
 	gloc += AuPoint(grad, grad, grad);	// Move the center outside the galaxy, to avoid repeats near the core.
 	gloc *= 10;
 
-	// Again we incorporate the galaxy's genSeed, otherwise randFunc would only produce 12 different galaxies.
+	// Again we incorporate the galaxy's visualSeed, otherwise randFunc would only produce 12 different galaxies.
 	double noiseXY = AuNoise::IntegerNoise(randFunc, round(gloc.x), round(gloc.y));	// Range is -1 to 1
-	double noiseZG = AuNoise::IntegerNoise(randFunc, round(gloc.z), genSeed);		// Range is -1 to 1
-	genSeed += (quint32)(noiseXY * 0xffffffff) + (quint32)(noiseZG * 0xffffffff);
-	if(genSeed)
-		return genSeed;
+	double noiseZG = AuNoise::IntegerNoise(randFunc, round(gloc.z), visualSeed);		// Range is -1 to 1
+	visualSeed += (quint32)(noiseXY * 0xffffffff) + (quint32)(noiseZG * 0xffffffff);
+	if(visualSeed)
+		return visualSeed;
 
-	qWarning() << "warning: DaSector::GenSeed" << Id() << Name() << "GenSeed ZERO! Returning 1 instead." << noiseXY << noiseZG
-		<< galaxy->GenSeed();
+	qWarning() << "warning: DaSector::VisualSeed" << Id() << Name() << "VisualSeed ZERO! Returning 1 instead." << noiseXY << noiseZG
+		<< galaxy->VisualSeed();
 	return 1;
+}
+
+// Derives a 256-bit HMAC-SHA256 key for this sector from the server-only universe secret and canonical sector coordinates.
+// Deterministic so a decayed unexplored sector regenerates identically on the server, while completely unrecoverable by clients.
+QByteArray DaSector::SectorKey() const
+{
+	const DaGalaxy* galaxy = FindParentGalaxy();
+	Q_ASSERT(galaxy);
+	const QByteArray secret = g_Au.UniverseSecret();
+	if(secret.size() != AuUniversePrf::SecretSize)
+		qFatal("DaSector::SectorKey called without a valid 256-bit universe secret");
+
+	const AuPoint loc = Location();
+	const quint32 galaxyId = galaxy ? static_cast<quint32>(galaxy->Galaxy()) : static_cast<quint32>(GALAXY_Count);
+	return AuUniversePrf::DeriveSectorKey(secret, galaxyId,
+			qRound64(loc.x * 10.0), qRound64(loc.y * 10.0), qRound64(loc.z * 10.0));
 }
 
 bool DaSector::IsCore() const
@@ -190,26 +209,19 @@ void DaSector::Init()
 	// Notify the universe that a nu atom was added.
 	g_Au.AtomAdded(Id());
 
-	// Seed a dice object for consistent regen of this sector's solar system positions.
-	quint32 genSeed = GenSeed();		// This seed value will be incremented/used for each of my solar systems too.
-	AuDice dice(genSeed);
-	int randFunc = genSeed % 12;		// The random noise function is based on my initial genSeed.
+	// Derive a server-only 256-bit key for deterministic, unpredictable regen of this sector's layout and system seeds.
+	const QByteArray sectorKey = SectorKey();
 	int stars = SolarSystemsInSector();
 	if(!stars)
 	{
 		// Create a special place-holder solar system that has no stars, so people can transition through the area.
-		// Use noise to select a genSeed value for the solar system.
-		do
-		{
-			double noise = AuNoise::IntegerNoise(randFunc, genSeed);
-			genSeed += (quint32)(noise * 0xffffffff);
-		}
-		while(!genSeed);
+		const quint32 sysGenSeed = AuUniversePrf::DeriveSystemSeed(sectorKey, 0);
+		const quint32 starSeed = AuUniversePrf::DeriveStarSeed(sectorKey, 0);
 
 		// Create a nu solar system.
 		DaSolarSystem* pSys = new DaSolarSystem;
 		pSys->ConnectSignals();
-		pSys->Create(HABITABLE_EmptySystem, genSeed);					// After Create, the system doesn't contain any atom.
+		pSys->Create(HABITABLE_EmptySystem, sysGenSeed, starSeed);			// After Create, the system doesn't contain any atom.
 		pSys->SetPosAndOrient(AuAtomPos(Id(), AuMatrix4x4()));
 		ether->AddAtom(pSys);
 
@@ -221,11 +233,13 @@ void DaSector::Init()
 		return;
 	}
 
-	bool coreBlackHole = IsCore();			// The core sector contains a black hole system.
-	int homeSystems = HomeWorldSystems();	// Number of systems that are to be created as HABITABLE_HomeWorld systems.
+	AuUniversePrfStream layoutRng(sectorKey, "star-layout");
+	bool coreBlackHole = IsCore();						// The core sector contains a black hole system.
+	int homeSystems = HomeWorldSystems(sectorKey);		// Number of systems that are to be created as HABITABLE_HomeWorld systems.
 
 	// Create solar systems in this sector.
 	AuPointArray aParsecs;
+	quint32 systemIndex = 0;
 	while(stars--)
 	{
 		HABITABILITY genHab;
@@ -255,9 +269,9 @@ void DaSector::Init()
 			AuPoint fParsecLoc;
 			do
 			{
-				double rX = dice.Roll(1,10) - 1.0;	// [0..9]
-				double rY = dice.Roll(1,10) - 1.0;	// [0..9]
-				double rZ = dice.Roll(1,10) - 1.0;	// [0..9]
+				double rX = layoutRng.Roll(1,10) - 1.0;	// [0..9]
+				double rY = layoutRng.Roll(1,10) - 1.0;	// [0..9]
+				double rZ = layoutRng.Roll(1,10) - 1.0;	// [0..9]
 				fParsecLoc = AuPoint(rX, rY, rZ) - AuPoint(4.5, 4.5, 4.5);
 			}
 			while(aParsecs.DoesContain(fParsecLoc));
@@ -266,31 +280,28 @@ void DaSector::Init()
 			aParsecs.append(fParsecLoc);
 
 			// Purturb the star location so things don't look so neatly aligned.
-			double rxp = dice.Roll(1,9,-5)/10.0;	// Range is [-.4 to .4]
-			double ryp = dice.Roll(1,9,-5)/10.0;	// Range is [-.4 to .4]
-			double rzp = dice.Roll(1,9,-5)/10.0;	// Range is [-.4 to .4]
+			double rxp = layoutRng.Roll(1,9,-5)/10.0;	// Range is [-.4 to .4]
+			double ryp = layoutRng.Roll(1,9,-5)/10.0;	// Range is [-.4 to .4]
+			double rzp = layoutRng.Roll(1,9,-5)/10.0;	// Range is [-.4 to .4]
 			AuPoint starLoc = fParsecLoc + AuPoint(rxp, ryp, rzp);
 			tSys.Translate(starLoc);
 
 			// Init to random rotation.
-			double rx = dice.Roll(1,360,-1) * DEG2RAD;
-			double ry = dice.Roll(1,360,-1) * DEG2RAD;
-			double rz = dice.Roll(1,360,-1) * DEG2RAD;
+			double rx = layoutRng.Roll(1,360,-1) * DEG2RAD;
+			double ry = layoutRng.Roll(1,360,-1) * DEG2RAD;
+			double rz = layoutRng.Roll(1,360,-1) * DEG2RAD;
 			tSys.Rotate(AuPoint(rx,ry,rz));
 		}
 
-		// Use noise to select a genSeed value for the solar system.
-		do
-		{
-			double noise = AuNoise::IntegerNoise(randFunc, genSeed);
-			genSeed += (quint32)(noise * 0xffffffff);
-		}
-		while(!genSeed);
+		// Derive independent genSeed (planets/resources) and starSeed (observatory stars) from the sector key.
+		const quint32 sysGenSeed = AuUniversePrf::DeriveSystemSeed(sectorKey, systemIndex);
+		const quint32 starSeed = AuUniversePrf::DeriveStarSeed(sectorKey, systemIndex);
+		++systemIndex;
 
 		// Create a nu solar system.
 		DaSolarSystem* pSys = new DaSolarSystem;
 		pSys->ConnectSignals();
-		pSys->Create(genHab, genSeed);						// After Create, the system doesn't contain any atoms yet.
+		pSys->Create(genHab, sysGenSeed, starSeed);			// After Create, the system doesn't contain any atoms yet.
 		pSys->SetPosAndOrient(AuAtomPos(Id(), tSys));
 		ether->AddAtom(pSys);
 
@@ -307,8 +318,8 @@ void DaSector::Init()
 			DaSolarSystem* tempSys = new DaSolarSystem;
 			tempSys->SetId(pSys->Id());
 			tempEther.AddAtom(tempSys);
-			tempSys->PrepareForResourceScan(pSys->CatalogName(), pSys->Name(), Galaxy(), HABITABLE_System, genSeed, coreBlackHole,
-					tSys, -1);
+			tempSys->PrepareForResourceScan(pSys->CatalogName(), pSys->Name(), Galaxy(), HABITABLE_System, sysGenSeed, coreBlackHole,
+					tSys, -1, starSeed);
 			if(tempSys->HasRingworld())
 			{
 				pSys->FinalizeContents();	// The system contains a ringworld. It must be finalized now. Ugh. Do it again.
@@ -656,7 +667,7 @@ void DaSector::RenderEnvironment(const AuMatrix4x4& projection, const AuMatrix4x
 								((int)secLoc.y)%3 == 0 &&
 								((int)secLoc.z)%3 == 0)
 						{
-							seed = pn->GenSeed();
+							seed = pn->VisualSeed();
 							dice.Seed(seed);
 							if(dice.Roll(1,2) == 2)
 							{
@@ -1554,6 +1565,16 @@ const DaSector* DaSector::FindParentSector() const
 
 int DaSector::HomeWorldSystems() const
 {
+	if(!FindParentGalaxy())
+	{
+		qWarning() << "error: DaSector::HomeWorldSystems called with no parent galaxy" << Id() << Name();
+		return 0;
+	}
+	return HomeWorldSystems(SectorKey());
+}
+
+int DaSector::HomeWorldSystems(const QByteArray& sectorKey) const
+{
 	const DaGalaxy* galaxy = FindParentGalaxy();
 	if(!galaxy)
 	{
@@ -1570,8 +1591,8 @@ int DaSector::HomeWorldSystems() const
 
 	// Fiddle with the number of home world systems to insure habitable systems will be found in the void regions of space, such as
 	// the space outside the galaxy.
-	AuDice dice(GenSeed());
-	quint32 result = dice.Roll(1,16);
+	AuUniversePrfStream stream(sectorKey, "homeworld-count");
+	quint32 result = static_cast<quint32>(stream.Roll(1, 16));
 	if(result == 1)
 	{
 		// Add an extra home world system to 1 of 16 sectors, for sectors with few systems.

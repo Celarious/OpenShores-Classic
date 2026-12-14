@@ -4991,7 +4991,7 @@ void AuMissionOrderWidget::OrderSelected()
 
 							float starLight = -1.f;
 							m_ScannedSystem->PrepareForResourceScan(system->CatalogName(), system->Name(), refUnit->Galaxy(), system->GenHab(),
-									system->GenSeed(), system->IsCoreBlackHole(), system->Transform(), starLight);
+									system->GenSeed(), system->IsCoreBlackHole(), system->Transform(), starLight, system->RawStarSeed());
 						}
 
 						AuPoint personSysLoc;	// Default 0,0,0 will produce distances from system center.
@@ -5257,7 +5257,7 @@ void AuMissionOrderWidget::OrderSelected()
 
 							float starLight = -1.f;
 							m_ScannedSystem->PrepareForResourceScan(system->CatalogName(), system->Name(), refUnit->Galaxy(), system->GenHab(),
-									system->GenSeed(), system->IsCoreBlackHole(), system->Transform(), starLight);
+									system->GenSeed(), system->IsCoreBlackHole(), system->Transform(), starLight, system->RawStarSeed());
 						}
 
 						AuPoint personSysLoc;	// Default 0,0,0 will produce distances from system center.
@@ -5970,7 +5970,7 @@ void AuMissionOrderWidget::OrderSelected()
 
 							float starLight = -1.f;
 							m_ScannedSystem->PrepareForResourceScan(system->CatalogName(), system->Name(), refUnit->Galaxy(), system->GenHab(),
-									system->GenSeed(), system->IsCoreBlackHole(), system->Transform(), starLight);
+									system->GenSeed(), system->IsCoreBlackHole(), system->Transform(), starLight, system->RawStarSeed());
 						}
 
 						AuPoint personSysLoc;	// Default 0,0,0 will produce distances from system center.
@@ -6184,7 +6184,7 @@ void AuMissionOrderWidget::OrderSelected()
 
 						float starLight = -1.f;
 						m_ScannedSystem->PrepareForResourceScan(system->CatalogName(), system->Name(), refUnit->Galaxy(), system->GenHab(),
-								system->GenSeed(), system->IsCoreBlackHole(), system->Transform(), starLight);
+								system->GenSeed(), system->IsCoreBlackHole(), system->Transform(), starLight, system->RawStarSeed());
 					}
 
 					AuPoint personSysLoc;	// Default 0,0,0 will produce distances from system center.
@@ -6323,7 +6323,7 @@ void AuMissionOrderWidget::OrderSelected()
 
 						float starLight = -1.f;
 						m_ScannedSystem->PrepareForResourceScan(system->CatalogName(), system->Name(), refUnit->Galaxy(), system->GenHab(),
-								system->GenSeed(), system->IsCoreBlackHole(), system->Transform(), starLight);
+								system->GenSeed(), system->IsCoreBlackHole(), system->Transform(), starLight, system->RawStarSeed());
 					}
 
 					AuPoint personSysLoc;	// Default 0,0,0 will produce distances from system center.
@@ -6461,7 +6461,7 @@ void AuMissionOrderWidget::OrderSelected()
 
 						float starLight = -1.f;
 						m_ScannedSystem->PrepareForResourceScan(system->CatalogName(), system->Name(), refUnit->Galaxy(), system->GenHab(),
-								system->GenSeed(), system->IsCoreBlackHole(), system->Transform(), starLight);
+								system->GenSeed(), system->IsCoreBlackHole(), system->Transform(), starLight, system->RawStarSeed());
 					}
 
 					AuPoint personSysLoc;	// Default 0,0,0 will produce distances from system center.
@@ -6620,7 +6620,7 @@ void AuMissionOrderWidget::OrderSelected()
 
 						float starLight = -1.f;
 						m_ScannedSystem->PrepareForResourceScan(system->CatalogName(), system->Name(), refUnit->Galaxy(), system->GenHab(),
-								system->GenSeed(), system->IsCoreBlackHole(), system->Transform(), starLight);
+								system->GenSeed(), system->IsCoreBlackHole(), system->Transform(), starLight, system->RawStarSeed());
 					}
 
 					AuPoint personSysLoc;	// Default 0,0,0 will produce distances from system center.

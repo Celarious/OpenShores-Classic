@@ -219,7 +219,7 @@ signals:
 	void SystemAssigned(AuId idSector, AuId idSystem, quint8 galaxy);
 
 	void SystemExplored(AuId systemId, quint32);
-	void SystemScanned(AuId systemId, quint32, quint8 genHab, quint32 genSeed);
+	void SystemScanned(AuId systemId, quint32, quint8 genHab, quint32 genSeed, quint32 starSeed);
 	void SystemNameChanged(AuId systemId, QString systemName, AuId sectorId, QString sectorName);
 
 	void SystemRevoked(AuId idSystem);
