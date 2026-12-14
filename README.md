@@ -1,10 +1,11 @@
-# OpenShores
+# OpenShores Classic
 
 Pick any star in the night sky and fly to it. Build cities, design your own starships deck by deck, and walk aboard.
 
-OpenShores is a community volunteer project continuing development of **Shores of Hazeron**, with the goal of keeping the game alive and free to play.
+OpenShores Classic is a community volunteer project continuing development of **Shores of Hazeron**, with the goal of keeping the game alive and free to play. This repository is dedicated to recreating a classic experience of the game, defined as 2016 and previously, with improvements to remove bugs that existed during that period.
 
 The original game was created by **David Hoeft (“Haxus”)**. David’s passion for the project over more than two decades shaped a remarkably ambitious game, bringing together interstellar exploration, city building, and starships you can design and walk aboard. We’re grateful for the work he put into it and for sharing the source code so its development can continue.
+
 
 Support David by purchasing [Hazeron Starship on Steam](https://store.steampowered.com/app/2239520/Hazeron_Starship/), the official single-player version of the game.
 
@@ -16,7 +17,8 @@ Original project notes: [README-legacy.md](README-legacy.md).
 
 ## Requirements
 
-- Docker with Linux container support
+- Docker Engine
+- Optional: Docker Desktop's WSL2 engine
 - GNU Make
 - Bash
 
@@ -30,9 +32,9 @@ Open PowerShell as Administrator and install WSL:
 wsl --install -d Ubuntu
 ```
 
-Restart Windows, open Ubuntu, and finish its user setup. Then install Docker Desktop, enable its WSL 2 engine, and enable integration for Ubuntu under **Settings > Resources > WSL Integration**.
+Restart Windows, open Ubuntu, and finish its user setup. 
 
-Alternatively, skip Docker Desktop and install Docker Engine directly inside Ubuntu using Docker's [Ubuntu installation guide](https://docs.docker.com/engine/install/ubuntu/).
+Install Docker Engine directly inside Ubuntu using Docker's [Ubuntu installation guide](https://docs.docker.com/engine/install/ubuntu/).
 
 Inside Ubuntu, install the remaining tools and verify Docker:
 
@@ -42,7 +44,9 @@ sudo apt install git make
 docker run --rm hello-world
 ```
 
-For Linux development, keep the repository under `~/src/OpenShores` in WSL for better filesystem performance. For native Windows F5 debugging, open a Windows checkout such as `C:\src\OpenShores` in Windows VS Code.
+If you want to run Docker Desktop on Windows, install Docker Desktop, enable its WSL 2 engine, and enable integration for Ubuntu under **Settings > Resources > WSL Integration**.
+
+For Linux development, keep the repository under WSL for better filesystem performance. For native Windows F5 debugging, open a Windows checkout such as `C:\src\OpenShores` in Windows VS Code, as running the client through the WSL network mount introduces slowdown.
 
 ## Build
 
@@ -125,7 +129,7 @@ Open the repository in VS Code, select a Linux launch option, and press `F5`. Ot
 
 ## Local and production servers
 
-**WSL 2:** If Docker Engine runs inside WSL in NAT mode and you’re connecting from Windows, follow the [WSL networking setup](deploy/server/README.md#windows-clients-with-docker-engine-inside-wsl-2) before starting the server. `localhost` forwarding does not carry the game’s UDP controls.
+**WSL 2:** If Docker Engine runs inside WSL in NAT mode and you’re connecting from Windows, follow the [WSL networking setup](deploy/server/README.md#windows-clients-with-docker-engine-inside-wsl-2) before starting the server. `localhost` forwarding does not carry the game’s UDP controls, which means the majority of gameplay won't work.
 
 ```bash
 make server-up       # Start the local Debug stack
