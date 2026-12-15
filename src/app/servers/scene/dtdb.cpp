@@ -2239,10 +2239,10 @@ void DtDb::StoreAtoms(QSqlDatabase& db, AuIdList& sectorsAdded, QList<AuTravelAt
 			qtp.addBindValue((*tpi).m_DestSystem.GetID());
 			qtp.addBindValue(0);
 			qtp.addBindValue(0);
-			qtp.addBindValue(0);
-			qtp.addBindValue(0);
-			qtp.addBindValue(0);
 			qtp.addBindValue(FeetPerSolarSystem()/2);	// Put me above the solar system at a safe distance from the largest star.
+			qtp.addBindValue(0);
+			qtp.addBindValue(0);
+			qtp.addBindValue(0);
 			if(!qtp.exec())
 				qWarning() << "DtDb::StoreAtoms - UPDATE galaxyLoc traveler atom FAILED" << stp;
 		}

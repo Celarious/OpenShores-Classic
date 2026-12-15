@@ -313,18 +313,25 @@ AuLoginServerApp::AuLoginServerApp(int& argc, char** argv) : QCoreApplication(ar
 
 AuLoginServerApp::~AuLoginServerApp()
 {
-	if(gp_AuGlobal)
-	{
-		delete gp_AuGlobal;
-		gp_AuGlobal = 0;
-	}
+	m_TcpServer.close();
+	const QList<DtLoginServer*> servers = m_TcpServer.findChildren<DtLoginServer*>();
+	for(QList<DtLoginServer*>::const_iterator it = servers.constBegin(); it != servers.constEnd(); ++it)
+		(*it)->requestInterruption();
+	for(QList<DtLoginServer*>::const_iterator it = servers.constBegin(); it != servers.constEnd(); ++it)
+		(*it)->wait();
 
 	if(m_tLoginDb)
 	{
 		m_tLoginDb->Kill();
 		m_tLoginDb->wait();	// Wait indefinitely for db thread to finish.
-		m_tLoginDb->deleteLater();
+		delete m_tLoginDb;
 		m_tLoginDb = 0;
+	}
+
+	if(gp_AuGlobal)
+	{
+		delete gp_AuGlobal;
+		gp_AuGlobal = 0;
 	}
 }
 

@@ -6236,12 +6236,12 @@ void AuSceneServerApp::LeaveEmpire(AuId personId, QString personName, quint32 id
 		out.setVersion(QDataStream::Qt_4_1);
 		out << (quint8)DtServerChannel::P_OfficeAssigned;
 		out << personId;
-		out << 0;
+		out << (quint32)0;
 		out << office;
 		out << AuId(0);
-		out << "";
+		out << QString();
 		out << AuId(0);
-		out << "";
+		out << QString();
 		const unordered_map<unsigned int, DtServerChannel*>& servers = m_ServerChannel.LockServerList(__FILE__, __LINE__);
 		for(unordered_map<unsigned int, DtServerChannel*>::const_iterator it = servers.cbegin(); it != servers.cend(); it++)
 			if((*it).second->isRunning())
@@ -10284,7 +10284,7 @@ void AuSceneServerApp::SpawnPersonOnPlanet3(const AuId& person, const AuId& sect
 			out << (quint8)DtServerChannel::P_SpawnPersonOnPlanet;
 			out << person;
 			out << sectorOrSystemId;
-			out << galaxy;
+			out << (quint8)galaxy;
 			SendPacketTo(ba, toServer.m_Id);
 		}
 	}
@@ -10301,7 +10301,7 @@ void AuSceneServerApp::SpawnPersonOnPlanet3(const AuId& person, const AuId& sect
 			out << (quint8)DtServerChannel::P_SpawnPersonOnPlanet;
 			out << person;
 			out << sectorOrSystemId;
-			out << galaxy;
+			out << (quint8)galaxy;
 			SendPacketTo(ba, toServer.m_Id);
 		}
 	}

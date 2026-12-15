@@ -73,7 +73,7 @@ void DtLoginServer::run()
 	bool done = false;
 	bool packetRead = false;
 	QDateTime tmNow = g_Au.CurrentUTC();
-	while(!done && tmNow.secsTo(g_Au.CurrentUTC()) < 30)
+	while(!done && !isInterruptionRequested() && tmNow.secsTo(g_Au.CurrentUTC()) < 30)
 	{
 		while(tcpSocket.bytesAvailable())
 		{

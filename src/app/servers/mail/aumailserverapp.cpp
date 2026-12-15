@@ -109,6 +109,14 @@ AuMailServerApp::AuMailServerApp(int& argc, char** argv) :
 
 AuMailServerApp::~AuMailServerApp()
 {
+	m_TcpServer.close();
+	for(QVector<DtMailServer*>::const_iterator it = m_TcpServer.m_Servers.constBegin();
+			it != m_TcpServer.m_Servers.constEnd(); ++it)
+		(*it)->requestInterruption();
+	for(QVector<DtMailServer*>::const_iterator it = m_TcpServer.m_Servers.constBegin();
+			it != m_TcpServer.m_Servers.constEnd(); ++it)
+		(*it)->wait();
+
 	// This must be done after the QSqlDatabase object has gone out of scope.
 	// Refer to QSqlDatabase::removeDatabase documentation.
 	QSqlDatabase::removeDatabase("AuMail");

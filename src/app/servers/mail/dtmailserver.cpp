@@ -49,8 +49,9 @@ void DtMailServer::run()
 	g_Au.Log(logmsg);
 
 	tcpSocket.waitForReadyRead(10000);
-	while(tcpSocket.state() == QAbstractSocket::ConnectedState ||
-			tcpSocket.bytesAvailable())
+	while(!isInterruptionRequested() &&
+			(tcpSocket.state() == QAbstractSocket::ConnectedState ||
+			tcpSocket.bytesAvailable()))
 	{
 		// Pull in any data that is waiting for us.
 		// Note: If we wait for the signal, it appears to come from the gui
