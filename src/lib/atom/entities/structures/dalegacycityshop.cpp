@@ -168,18 +168,25 @@ void DaLegacyCity::AcceptGoodsSale(DaPerson& person, const AuCommAccept& message
 		if(development.id == developmentId)
 			wanted = IndustryBuysCommodity(*catalogue, development, commodity->id, species.EcoRole());
 	if(!wanted) { lock.unlock(); reply(tr("This industry no longer accepts those items.")); return; }
-	AuItemHash inventory; AccountingState accounting; QString error;
-	if(!ReadCityInventory(m_City.inventory, *catalogue, inventory, error)
-		|| !DecodeAccounting(m_City.accounting, accounting, error)) return;
+	State state = m_City;
+	AuItemHash inventory; ProductionState production; AccountingState accounting; QString error;
+	const bool technology = commodity->IsTechnology();
+	if(!ReadCityInventory(state.inventory, *catalogue, inventory, error)
+		|| (technology && !DecodeProductionState(*catalogue, state.manufacturing, production, error))
+		|| !DecodeAccounting(state.accounting, accounting, error)) return;
 	if(message.Price() && message.Price() > accounting.accounts.citizens)
 	{ lock.unlock(); reply(tr("The citizens can no longer afford this bid. Request a new bid.")); return; }
-	if(!AddCityCommodity(*catalogue, inventory, *sold, CityStorage(*catalogue, m_City.developments, quint8(world->OrbitZone())),
+	if(!AddCityCommodity(*catalogue, inventory, *sold, CityStorage(*catalogue, state.developments, quint8(world->OrbitZone())),
 		world->HasBreathableAtmosphere(), quint8(species.EcoRole())))
 	{ lock.unlock(); reply(tr("The city can no longer store these items. Request a new bid.")); return; }
+	if(technology) UpgradeBuildingsFromInventory(*catalogue, state, inventory, production, developmentId);
 	accounting.accounts.Debit(CitizenExpense::Purchases, message.Price());
-	QByteArray inventoryBytes, accountingBytes;
-	if(!WriteCityInventory(inventory, inventoryBytes, error) || !EncodeAccounting(accounting, accountingBytes, error)) return;
-	m_City.inventory = inventoryBytes; m_City.accounting = accountingBytes; ++m_CityRevision;
+	QByteArray checked;
+	if(!WriteCityInventory(inventory, state.inventory, error)
+		|| (technology && !EncodeProductionState(*catalogue, production, state.manufacturing, error))
+		|| !EncodeAccounting(accounting, state.accounting, error)
+		|| (technology && !EncodeState(state, checked, error))) return;
+	m_City = state; ++m_CityRevision;
 	*gearLock.gear = consumed;
 	g_Au.BidRevoked(Id(), message.ChannelName());
 	lock.unlock();

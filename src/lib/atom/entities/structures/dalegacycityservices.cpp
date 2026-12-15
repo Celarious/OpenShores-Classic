@@ -292,6 +292,8 @@ int DaLegacyCity::TransferSpacecraftCargo(DaVessel& ship, COMMODITYID commodity,
 		if(quantity != exact->Count() || (maximumPrice && availableMoney < maximumPrice)) return 0;
 		price = maximumPrice;
 	}
+	const bool upgradedTechnology = !buy && descriptor->IsTechnology();
+	State state = m_City;
 	if(buy)
 	{
 		if(!inventory.TakeItem(*cargo, quantity)) return 0;
@@ -299,15 +301,19 @@ int DaLegacyCity::TransferSpacecraftCargo(DaVessel& ship, COMMODITYID commodity,
 	}
 	else
 	{
-		const StorageCapacities capacity = CityStorage(*catalogue, m_City.developments, quint8(world->OrbitZone()));
-		const AuSpecies species(m_City.citizenSpecies);
+		const StorageCapacities capacity = CityStorage(*catalogue, state.developments, quint8(world->OrbitZone()));
+		const AuSpecies species(state.citizenSpecies);
 		if(!AddCityCommodity(*catalogue, inventory, *cargo, capacity, world->HasBreathableAtmosphere(), quint8(species.EcoRole()))) return 0;
+		if(upgradedTechnology) UpgradeBuildingsFromInventory(*catalogue, state, inventory, production);
 		accounting.accounts.Debit(CitizenExpense::Purchases, price);
 	}
-	QByteArray inventoryBytes, accountingBytes;
-	if(!WriteCityInventory(inventory, inventoryBytes, error) || !EncodeAccounting(accounting, accountingBytes, error)) return 0;
+	QByteArray checked;
+	if(!WriteCityInventory(inventory, state.inventory, error)
+		|| (upgradedTechnology && !EncodeProductionState(*catalogue, production, state.manufacturing, error))
+		|| !EncodeAccounting(accounting, state.accounting, error)
+		|| (upgradedTechnology && !EncodeState(state, checked, error))) return 0;
 	if(!buy && !ship.RemoveCargo(*cargo, quantity)) return 0;
-	m_City.inventory = inventoryBytes; m_City.accounting = accountingBytes; ++m_CityRevision;
+	m_City = state; ++m_CityRevision;
 	lock.unlock();
 	if(buy) { ship.DebitAccount(price); ship.AddCargo(*cargo); }
 	else ship.CreditAccountSales(price);
