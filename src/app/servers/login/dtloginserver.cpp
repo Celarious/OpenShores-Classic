@@ -14,6 +14,21 @@
 #include "hashpack.h"
 #include <QHostAddress>
 
+namespace
+{
+	template<typename T>
+	void EraseQueuedForServer(QVector<T>& queue, unsigned int serverId)
+	{
+		for(typename QVector<T>::iterator it = queue.begin(); it != queue.end();)
+		{
+			if((*it).m_ServerId == serverId)
+				it = queue.erase(it);
+			else
+				++it;
+		}
+	}
+}
+
 DtLoginServer::DtLoginServer(unsigned int id, int socketDesc, QObject* parent) : QThread(parent)
 {
 	m_Id = id;
@@ -715,51 +730,19 @@ void DtLoginServer::run()
 		// We only remove the ones that require a response. Others can be
 		// processed after this thread is gone.
 		auLoginServerApp->m_LoginMutex.lock();
-		for(QVector<AuLoginQuery>::iterator it = auLoginServerApp->m_LoginQueries.begin();
-				it != auLoginServerApp->m_LoginQueries.end();)
-		{
-			if((*it).m_ServerId == m_Id)
-				it = auLoginServerApp->m_LoginQueries.erase(it);
-			else
-				it++;
-		}
-		for(QVector<AuNewPlayer>::iterator it = auLoginServerApp->m_NewPlayers.begin();
-				it != auLoginServerApp->m_NewPlayers.end();)
-		{
-			if((*it).m_ServerId == m_Id)
-				it = auLoginServerApp->m_NewPlayers.erase(it);
-			else
-				it++;
-		}
-		for(QVector<AuLoginAttempt>::iterator it = auLoginServerApp->m_LoginAttempts.begin();
-				it != auLoginServerApp->m_LoginAttempts.end();)
-		{
-			if((*it).m_ServerId == m_Id)
-				it = auLoginServerApp->m_LoginAttempts.erase(it);
-			else
-				it++;
-		}
+		EraseQueuedForServer(auLoginServerApp->m_LoginQueries, m_Id);
+		EraseQueuedForServer(auLoginServerApp->m_UnitQueries, m_Id);
+		EraseQueuedForServer(auLoginServerApp->m_QueryAvatars, m_Id);
+		EraseQueuedForServer(auLoginServerApp->m_QueryAccountAvatars, m_Id);
+		EraseQueuedForServer(auLoginServerApp->m_NewPlayers, m_Id);
+		EraseQueuedForServer(auLoginServerApp->m_LoginAttempts, m_Id);
 #if defined(AUSTEAM)
-		for(QVector<AuLoginSteamAttempt>::iterator it = auLoginServerApp->m_LoginSteamAttempts.begin();
-				it != auLoginServerApp->m_LoginSteamAttempts.end();)
-		{
-			if((*it).m_ServerId == m_Id)
-				it = auLoginServerApp->m_LoginSteamAttempts.erase(it);
-			else
-				it++;
-		}
+		EraseQueuedForServer(auLoginServerApp->m_LoginSteamAttempts, m_Id);
 #endif	// AUSTEAM
 		auLoginServerApp->m_LoginMutex.unlock();
 
 		auLoginServerApp->m_LoginContactsMutex.lock();
-		for(QVector<AuLoginContacts>::iterator it = auLoginServerApp->m_ContactsQueries.begin();
-				it != auLoginServerApp->m_ContactsQueries.end();)
-		{
-			if((*it).m_ServerId == m_Id)
-				it = auLoginServerApp->m_ContactsQueries.erase(it);
-			else
-				it++;
-		}
+		EraseQueuedForServer(auLoginServerApp->m_ContactsQueries, m_Id);
 		auLoginServerApp->m_LoginContactsMutex.unlock();
 	}
 
