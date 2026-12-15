@@ -4641,7 +4641,12 @@ void DaSentient::OperateTurret(DaVessel* ship)
 	if(tm.isValid())
 	{
 		// Impose personal rate-of-fire limit based on rank, regardless of weapon capability.
-		if(tm.elapsed() < (int)TurretFireMs())
+		// 2016 DaSentient::OperateTurret (AuAtom13.dll 0x398a60): 2250 - Rank() * 500 ms.
+		const DaSc* sc = dynamic_cast<const DaSc*>(ship);
+		const int fireMs = (sc && sc->IsLegacyDebug())
+			? (2250 - int(Rank()) * 500)
+			: int(TurretFireMs());
+		if(tm.elapsed() < fireMs)
 			return;
 	}
 
