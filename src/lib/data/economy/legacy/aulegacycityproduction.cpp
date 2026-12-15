@@ -195,9 +195,17 @@ bool Valid(const AuLegacyCityCatalogue& catalogue, const ProductionState& state,
 		}
 		if(process.completeAt)
 		{
+			const bool research = !process.spacecraftDesign && IsProductionTechnology(recipe->commodity.value);
 			for(const auto& component : process.components)
-				if(component.effect == 5 && !component.IsSatisfied())
+			{
+				// ApplyBuildingTechnologyChange updates R&D Cronodollar cost
+				// without resetting running research (2016 DaCity::TechLevelChanged).
+				const bool satisfied = research && component.commodityId == 157
+					? component.applied >= 1000U
+					: component.IsSatisfied();
+				if(component.effect == 5 && !satisfied)
 				{ error = QStringLiteral("Running legacy process has incomplete materials."); return false; }
+			}
 		}
 	}
 	for(const auto& pair : state.tools)
@@ -573,7 +581,7 @@ bool FetchMaterials(const AuLegacyCityCatalogue& catalogue, ProductionProcess& p
 	quint32& moneyTaken, bool ringworld, quint8 electricityForSunlight, quint8 bottledWater, ProcurementContext context)
 {
 	moneyTaken = 0;
-	if(process.spacecraftRetryAt) return false;
+	if(process.completeAt || process.spacecraftRetryAt) return false;
 	bool changed = false;
 	bool ringworldSupplied = false;
 	for(auto& component : process.components)
