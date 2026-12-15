@@ -4950,14 +4950,18 @@ bool DaSc::LegacyDoorsLocked(bool hullDoors) const
 	return locked;
 }
 
-void DaSc::ToggleLegacyDoorLocks(bool hullDoors)
+bool DaSc::CanLockLegacyDoors() const
+{
+	return IsLegacyDebug() && !IsNew() && !RepairSecondsRemaining() && HasOfficers();
+}
+
+void DaSc::SetLegacyDoorLocks(bool hullDoors, bool locked)
 {
 	if(!IsLegacyDebug()) return;
-	const bool locked = !LegacyDoorsLocked(hullDoors);
 	// DpConsolePilot:18060e130 and CanLockCrewDoors/CanLockHullDoors:
 	// 1800c5810 require initialization, completed repairs and an officer to
 	// lock either class. Unlocking is allowed regardless of those conditions.
-	if(locked && (IsNew() || RepairSecondsRemaining() || !HasOfficers())) return;
+	if(locked && !CanLockLegacyDoors()) return;
 
 	bool changed = false;
 	m_DesignLock.lockForWrite();
@@ -4979,6 +4983,12 @@ void DaSc::ToggleLegacyDoorLocks(bool hullDoors)
 		SetModified();
 	}
 	m_DesignLock.unlock();
+}
+
+void DaSc::ToggleLegacyDoorLocks(bool hullDoors)
+{
+	if(!IsLegacyDebug()) return;
+	SetLegacyDoorLocks(hullDoors, !LegacyDoorsLocked(hullDoors));
 }
 
 bool DaSc::CanOpenDoor(const DaSentient& who, unsigned int doorIndex) const
@@ -12018,6 +12028,8 @@ void DaSc::SetupLegacyPirate(quint32 empireId, int targetTL)
 	Unmoor();
 
 	SetEmpireId(empireId);
+	if(IsNew())
+		SetNotNew();
 	if(Name().isEmpty())
 		SetName(g_Au.Dice().RandomShipName());
 
@@ -12235,6 +12247,9 @@ void DaSc::SetupLegacyPirate(quint32 empireId, int targetTL)
 	}
 
 	LoadPirateCrew(empireId);
+	// 2016 pirates lock crew and hull doors so boarders must breach or force surrender.
+	SetLegacyDoorLocks(false, true);
+	SetLegacyDoorLocks(true, true);
 }
 
 void DaSc::SetupLostAtlantis(quint32 empireId, quint8 quality, const AuSpecies& crewSpecies)

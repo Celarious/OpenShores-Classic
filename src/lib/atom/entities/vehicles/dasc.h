@@ -523,7 +523,9 @@ public:	// Methods
 
 	// Legacy locks apply to all crew doors or all hull doors. Their states
 	// use the existing saved and replicated door hash, including manual locks.
+	bool CanLockLegacyDoors() const;
 	bool LegacyDoorsLocked(bool hullDoors) const;
+	void SetLegacyDoorLocks(bool hullDoors, bool locked);
 	void ToggleLegacyDoorLocks(bool hullDoors);
 
 	virtual bool CanOpenDoor(const DaSentient& who, unsigned int doorIndex) const;

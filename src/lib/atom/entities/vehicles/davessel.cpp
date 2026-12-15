@@ -14179,9 +14179,13 @@ void DaVessel::FindClosestShipTurretTargetRecursive(const AuId& shipId, int gunn
 
 	//DHH Check for obstructions between the gun and me?
 
+	const double myDist = myTargLoc.Distance(gunSysLoc);
+	if(targetAtom && myDist >= targetRange)
+		return;
+
 	// I am the closest target.
 	targetAtom = this;
-	targetRange = myTargLoc.Distance(gunSysLoc);
+	targetRange = myDist;
 	targetSysLoc = myTargLoc;
 }
 

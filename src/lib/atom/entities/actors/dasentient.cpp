@@ -16683,6 +16683,17 @@ void DaSentient::OperatePilotConsole(DaVessel* ship)
 	}
 
 	AuMissionOrder::TYPE t = ship->MissionOrderType();
+	if(t == AuMissionOrder::StandDown)
+	{
+		if(DaSc* sc = dynamic_cast<DaSc*>(ship))
+		{
+			if(sc->IsLegacyDebug())
+			{
+				if(sc->LegacyDoorsLocked(false)) sc->SetLegacyDoorLocks(false, false);
+				if(sc->LegacyDoorsLocked(true)) sc->SetLegacyDoorLocks(true, false);
+			}
+		}
+	}
 	if(t == AuMissionOrder::LightState)
 	{
 		// Configure the lights.
@@ -19910,6 +19921,24 @@ void DaSentient::CommandShip(DaVessel* ship)
 	if(IsCommandStationPose())
 	{
 		// Sitting in captain's chair.
+		if(DaSc* sc = dynamic_cast<DaSc*>(ship))
+		{
+			if(sc->IsLegacyDebug())
+			{
+				// 2016 DaSentient::CommandShip (AuAtom13.dll 0x372890):
+				// Captains lock crew and hull doors by default; StandDown unlocks both,
+				// and stationary PassengersLoad unlocks hull doors.
+				const bool canLock = sc->CanLockLegacyDoors();
+				const bool wantCrewLocked = canLock && destOrder != AuMissionOrder::StandDown;
+				const bool wantHullLocked = canLock
+					&& destOrder != AuMissionOrder::StandDown
+					&& !(destOrder == AuMissionOrder::PassengersLoad && !ship->IsMoving() && !ship->HasWaypoint());
+				if(sc->LegacyDoorsLocked(false) != wantCrewLocked)
+					sc->SetLegacyDoorLocks(false, wantCrewLocked);
+				if(sc->LegacyDoorsLocked(true) != wantHullLocked)
+					sc->SetLegacyDoorLocks(true, wantHullLocked);
+			}
+		}
 		// Close hull doors when inside air pressure is about to become unbreathable.
 		float shipOutsideAir = ship->AtmosphereDensity();
 		if(shipOutsideAir < .15f)
