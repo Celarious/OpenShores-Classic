@@ -2,10 +2,9 @@
 
 Pick any star in the night sky and fly to it. Build cities, design your own starships deck by deck, and walk aboard.
 
-OpenShores Classic is a community volunteer project continuing development of **Shores of Hazeron**, with the goal of keeping the game alive and free to play. This repository is dedicated to recreating a classic experience of the game, defined as 2016 and previously, with improvements to remove bugs that existed during that period.
+OpenShores Classic is a nostalgic fork of a community volunteer project continuing development of **Shores of Hazeron**, with the goal of keeping the game alive and free to play. This repository is dedicated to recreating a classic experience of the game, defined as 2016 and previously, with improvements to remove bugs that existed during that period.
 
 The original game was created by **David Hoeft (“Haxus”)**. David’s passion for the project over more than two decades shaped a remarkably ambitious game, bringing together interstellar exploration, city building, and starships you can design and walk aboard. We’re grateful for the work he put into it and for sharing the source code so its development can continue.
-
 
 Support David by purchasing [Hazeron Starship on Steam](https://store.steampowered.com/app/2239520/Hazeron_Starship/), the official single-player version of the game.
 
