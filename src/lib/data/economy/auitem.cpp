@@ -6265,6 +6265,35 @@ void AuItemHash::operator<<(QDataStream& in)
 	}
 }
 
+namespace
+{
+bool ExportRestrictedByCommerce(POLITICAL_STANCE exporterStance, const QVector<quint8>& commerce, COMMODITYID cid)
+{
+	switch(exporterStance)
+	{
+	case POL_Empire:
+	case POL_Vassal:
+		return false;			// Always export to members of the same empire.
+	case POL_Friend:
+		if(commerce.isEmpty())
+			return false;
+		return ((int(cid) >= 0 && int(cid) < commerce.size()) ? commerce[int(cid)] : quint8(EXPOL_ToFriend)) == EXPOL_ToNobody;
+	case POL_Neutral:
+		if(commerce.isEmpty())
+			return false;		// Empty commerce allows export of everything to neutrals.
+		{
+			const quint8 policy = (int(cid) >= 0 && int(cid) < commerce.size()) ? commerce[int(cid)] : quint8(EXPOL_ToFriend);
+			return policy == EXPOL_ToNobody || policy == EXPOL_ToFriend;
+		}
+	case POL_Enemy:
+		if(commerce.isEmpty())
+			return true;
+		return ((int(cid) >= 0 && int(cid) < commerce.size()) ? commerce[int(cid)] : quint8(EXPOL_ToFriend)) != EXPOL_ToEnemy;
+	}
+	return false;
+}
+}
+
 // Export commodities.
 // Returns true if any exported.
 // 'storageLimit' is total space available in receiving inventory 'a' PER COMMODITY
@@ -6281,33 +6310,10 @@ bool AuItemHash::ExportBrokerItemsTo(qint32 exporterPopulation, AuItemHash& a, i
 	while(it != end())
 	{
 		// Check commerce restrictions.
-		switch(exporterStance)
+		if(ExportRestrictedByCommerce(exporterStance, commerce, (*it).second->CommodityId()))
 		{
-		case POL_Empire:
-		case POL_Vassal:
-			break;			// Always export to members of the same empire.
-		case POL_Friend:
-			if(!commerce.empty() && commerce[(*it).second->CommodityId()] == EXPOL_ToNobody)
-			{
-				it++;
-				continue;	// Skip commodity that cannot be exported to anybody.
-			}
-			break;
-		case POL_Neutral:
-			if(!commerce.empty() && (commerce[(*it).second->CommodityId()] == EXPOL_ToNobody ||
-					commerce[(*it).second->CommodityId()] == EXPOL_ToFriend))
-			{
-				it++;
-				continue;	// Skip commodity that cannot be exported to neutrals.
-			}
-			break;
-		case POL_Enemy:
-			if(commerce.empty() || commerce[(*it).second->CommodityId()] != EXPOL_ToEnemy)
-			{
-				it++;
-				continue;	// Skip commodity that cannot be exported to enemies.
-			}
-			break;
+			it++;
+			continue;
 		}
 
 		// Broker sells pretty much everything.
@@ -6404,33 +6410,10 @@ bool AuItemHash::ExportGroceryItemsTo(qint32 exporterPopulation, AuItemHash& a, 
 	while(it != end())
 	{
 		// Check commerce restrictions.
-		switch(exporterStance)
+		if(ExportRestrictedByCommerce(exporterStance, commerce, (*it).second->CommodityId()))
 		{
-		case POL_Empire:
-		case POL_Vassal:
-			break;			// Always export to members of the same empire.
-		case POL_Friend:
-			if(commerce[(*it).second->CommodityId()] == EXPOL_ToNobody)
-			{
-				it++;
-				continue;	// Skip commodity that cannot be exported to anybody.
-			}
-			break;
-		case POL_Neutral:
-			if(commerce[(*it).second->CommodityId()] == EXPOL_ToNobody ||
-					commerce[(*it).second->CommodityId()] == EXPOL_ToFriend)
-			{
-				it++;
-				continue;	// Skip commodity that cannot be exported to neutrals.
-			}
-			break;
-		case POL_Enemy:
-			if(commerce[(*it).second->CommodityId()] != EXPOL_ToEnemy)
-			{
-				it++;
-				continue;	// Skip commodity that cannot be exported to enemies.
-			}
-			break;
+			it++;
+			continue;
 		}
 
 		// Grocery store sells anything that can be eaten, but no liquor.
@@ -6527,33 +6510,10 @@ bool AuItemHash::ExportRetailItemsTo(qint32 exporterPopulation, AuItemHash& a, i
 	while(it != end())
 	{
 		// Check commerce restrictions.
-		switch(exporterStance)
+		if(ExportRestrictedByCommerce(exporterStance, commerce, (*it).second->CommodityId()))
 		{
-		case POL_Empire:
-		case POL_Vassal:
-			break;			// Always export to members of the same empire.
-		case POL_Friend:
-			if(commerce[(*it).second->CommodityId()] == EXPOL_ToNobody)
-			{
-				it++;
-				continue;	// Skip commodity that cannot be exported to anybody.
-			}
-			break;
-		case POL_Neutral:
-			if(commerce[(*it).second->CommodityId()] == EXPOL_ToNobody ||
-					commerce[(*it).second->CommodityId()] == EXPOL_ToFriend)
-			{
-				it++;
-				continue;	// Skip commodity that cannot be exported to neutrals.
-			}
-			break;
-		case POL_Enemy:
-			if(commerce[(*it).second->CommodityId()] != EXPOL_ToEnemy)
-			{
-				it++;
-				continue;	// Skip commodity that cannot be exported to enemies.
-			}
-			break;
+			it++;
+			continue;
 		}
 
 		// Retail store sells end-user stuff.
@@ -6650,33 +6610,10 @@ bool AuItemHash::ExportCantinaItemsTo(qint32 exporterPopulation, AuItemHash& a, 
 	while(it != end())
 	{
 		// Check commerce restrictions.
-		switch(exporterStance)
+		if(ExportRestrictedByCommerce(exporterStance, commerce, (*it).second->CommodityId()))
 		{
-		case POL_Empire:
-		case POL_Vassal:
-			break;			// Always export to members of the same empire.
-		case POL_Friend:
-			if(commerce[(*it).second->CommodityId()] == EXPOL_ToNobody)
-			{
-				it++;
-				continue;	// Skip commodity that cannot be exported to anybody.
-			}
-			break;
-		case POL_Neutral:
-			if(commerce[(*it).second->CommodityId()] == EXPOL_ToNobody ||
-					commerce[(*it).second->CommodityId()] == EXPOL_ToFriend)
-			{
-				it++;
-				continue;	// Skip commodity that cannot be exported to neutrals.
-			}
-			break;
-		case POL_Enemy:
-			if(commerce[(*it).second->CommodityId()] != EXPOL_ToEnemy)
-			{
-				it++;
-				continue;	// Skip commodity that cannot be exported to enemies.
-			}
-			break;
+			it++;
+			continue;
 		}
 
 		// Cantinas sell food and liquor.

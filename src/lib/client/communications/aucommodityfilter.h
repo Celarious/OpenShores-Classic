@@ -34,6 +34,7 @@ public slots:
 	void MiscPressed();
 	void NaturalResourcesPressed();
 	void PatentsPressed();
+	void TechnologyPressed();
 	void RestoreFilter(const QString& keyName);
 	void SaveFilter(const QString& keyName);
 	void SetFilter(COMMODITYFILTER filter);

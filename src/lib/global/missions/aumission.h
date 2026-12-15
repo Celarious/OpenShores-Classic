@@ -1425,22 +1425,7 @@ public:
 		}
 	}
 
-	virtual bool IsValid() const
-	{
-		if(m_AmountType == 0)
-		{
-			if(m_Amount == 0 || m_Amount > 100)
-				return false;
-		}
-		else
-		{
-			if(m_Amount == 0)
-				return false;
-		}
-		if(m_CommodityId <= CID_Invalid || m_CommodityId >= CID_Count)
-			return false;
-		return AuMissionOrder::IsValid();
-	}
+	virtual bool IsValid() const;
 
 	// Returns a description of the mission order.
 	virtual QString ListDescription() const;
@@ -1737,22 +1722,7 @@ public:
 		}
 	}
 
-	virtual bool IsValid() const
-	{
-		if(m_AmountType == 0)
-		{
-			if(m_Amount == 0 || m_Amount > 100)
-				return false;
-		}
-		else
-		{
-			if(m_Amount == 0)
-				return false;
-		}
-		if(m_CommodityId <= CID_Invalid || m_CommodityId >= CID_Count)
-			return false;
-		return AuMissionOrder::IsValid();
-	}
+	virtual bool IsValid() const;
 
 	// Returns a description of the mission order.
 	virtual QString ListDescription() const;

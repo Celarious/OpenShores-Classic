@@ -7735,6 +7735,11 @@ void DaNpc::RxChatMessage(const AuCommPacket* msg, quint32& countSupplied, bool 
 					SolicitSales(FILTER_Patents, CID_Invalid, msg);
 					break;
 
+				case AuCommPacket::SolicitTechSales:
+					if(g_Au.IsLegacyGeneration())
+						SolicitSales(FILTER_Technology, CID_Invalid, msg);
+					break;
+
 				case AuCommPacket::SolicitConstructionMaterialSales:
 					SolicitSales(FILTER_ConstructionMaterials, CID_Invalid, msg);
 					break;

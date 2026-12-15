@@ -2675,7 +2675,7 @@ bool AuJobDeliverCargoManufacture::Compare(const AuJob* c)
 
 QString AuJobDeliverCargoManufacture::IconName() const
 {
-	if(m_CIDStopped > CID_Invalid && m_CIDStopped < CID_Count)
+	if(m_CIDStopped > CID_Invalid && g_Au.IsCommodityAvailable(m_CIDStopped))
 		return g_Au.CommodityBitmapName(m_CIDStopped);
 	return QString(":data/HammerAndSickle.png");
 }

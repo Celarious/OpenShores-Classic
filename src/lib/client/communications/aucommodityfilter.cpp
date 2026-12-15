@@ -86,6 +86,13 @@ AuCommodityFilter::AuCommodityFilter(bool horizontal, QWidget* parent) : QWidget
 	if(g_Au.IsLegacyGeneration()) pbpatents->hide();
 	connect(pbpatents, SIGNAL(clicked()), SLOT(PatentsPressed()));
 
+	AuIconButton* pbtech = new AuIconButton(CommodityFilterIcon(FILTER_Technology));
+	pbtech->setCheckable(true);
+	pbtech->setObjectName(CommodityFilterName(FILTER_Technology));
+	pbtech->setToolTip(tr(CommodityFilterName(FILTER_Technology)));
+	if(!g_Au.IsLegacyGeneration()) pbtech->hide();
+	connect(pbtech, SIGNAL(clicked()), SLOT(TechnologyPressed()));
+
 	AuIconButton* pbtools = new AuIconButton(CommodityFilterIcon(FILTER_Tools));
 	pbtools->setCheckable(true);
 	pbtools->setObjectName(CommodityFilterName(FILTER_Tools));
@@ -124,6 +131,7 @@ AuCommodityFilter::AuCommodityFilter(bool horizontal, QWidget* parent) : QWidget
 	lay->addWidget(pbspace);
 	lay->addWidget(pbbuild);
 	lay->addWidget(pbpatents);
+	lay->addWidget(pbtech);
 	lay->addWidget(pbnat);
 	lay->addWidget(pbmisc);
 	lay->addStretch(1);
@@ -136,15 +144,26 @@ AuCommodityFilter::~AuCommodityFilter()
 
 void AuCommodityFilter::showEvent(QShowEvent* event)
 {
+	const bool legacy = g_Au.IsLegacyGeneration();
+	bool resetToAll = false;
 	QList<AuIconButton*> buttons = findChildren<AuIconButton*>();
 	for(QList<AuIconButton*>::iterator bi = buttons.begin(); bi != buttons.end(); bi++)
+	{
 		if((*bi)->objectName() == CommodityFilterName(FILTER_Patents))
 		{
-			(*bi)->setVisible(!g_Au.IsLegacyGeneration());
-			if(g_Au.IsLegacyGeneration() && (*bi)->isChecked())
-				SelectFilter(CommodityFilterName(FILTER_All));
-			break;
+			(*bi)->setVisible(!legacy);
+			if(legacy && (*bi)->isChecked())
+				resetToAll = true;
 		}
+		else if((*bi)->objectName() == CommodityFilterName(FILTER_Technology))
+		{
+			(*bi)->setVisible(legacy);
+			if(!legacy && (*bi)->isChecked())
+				resetToAll = true;
+		}
+	}
+	if(resetToAll)
+		SelectFilter(CommodityFilterName(FILTER_All));
 	QWidget::showEvent(event);
 }
 
@@ -208,6 +227,11 @@ void AuCommodityFilter::PatentsPressed()
 	SelectFilter(CommodityFilterName(FILTER_Patents));
 }
 
+void AuCommodityFilter::TechnologyPressed()
+{
+	SelectFilter(CommodityFilterName(FILTER_Technology));
+}
+
 void AuCommodityFilter::ToolsPressed()
 {
 	SelectFilter(CommodityFilterName(FILTER_Tools));
@@ -226,7 +250,9 @@ void AuCommodityFilter::WeaponsPressed()
 // 'name' is the name of the filter, as returned by CommodityFilterName().
 void AuCommodityFilter::SelectFilter(const QString& name)
 {
-	if(g_Au.IsLegacyGeneration() && name == CommodityFilterName(FILTER_Patents))
+	const bool legacy = g_Au.IsLegacyGeneration();
+	if((legacy && name == CommodityFilterName(FILTER_Patents)) ||
+			(!legacy && name == CommodityFilterName(FILTER_Technology)))
 	{
 		SelectFilter(CommodityFilterName(FILTER_All));
 		return;
@@ -259,6 +285,8 @@ void AuCommodityFilter::SelectFilter(const QString& name)
 		emit FilterChanged(FILTER_NaturalResources);
 	else if(name == CommodityFilterName(FILTER_Patents))
 		emit FilterChanged(FILTER_Patents);
+	else if(name == CommodityFilterName(FILTER_Technology))
+		emit FilterChanged(FILTER_Technology);
 	else if(name == CommodityFilterName(FILTER_SpacecraftDesigns))
 		emit FilterChanged(FILTER_SpacecraftDesigns);
 	else if(name == CommodityFilterName(FILTER_SpareParts))

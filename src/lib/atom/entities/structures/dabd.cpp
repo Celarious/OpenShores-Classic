@@ -26627,6 +26627,11 @@ void DaBd::RxChatMessage(const AuCommPacket* msg, quint32& countSupplied, bool /
 		SolicitSales(person, ship, FILTER_Patents, CID_Invalid, *msg, sector->Id(), stanceToSender);
 		break;
 
+	case AuCommPacket::SolicitTechSales:
+		if(g_Au.IsLegacyGeneration())
+			SolicitSales(person, ship, FILTER_Technology, CID_Invalid, *msg, sector->Id(), stanceToSender);
+		break;
+
 	case AuCommPacket::SolicitConstructionMaterialSales:
 		SolicitSales(person, ship, FILTER_ConstructionMaterials, CID_Invalid, *msg, sector->Id(), stanceToSender);
 		break;

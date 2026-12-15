@@ -2272,6 +2272,7 @@ void AuCommChannel::Accept()
 	case AuCommPacket::SolicitNaturalResourceSales:
 	case AuCommPacket::SolicitPartsSales:
 	case AuCommPacket::SolicitPatentSales:
+	case AuCommPacket::SolicitTechSales:
 	case AuCommPacket::SolicitShipments:
 	case AuCommPacket::SolicitToolSales:
 	case AuCommPacket::SolicitWeaponSales:
@@ -2802,6 +2803,13 @@ void AuCommChannel::SolicitSales()
 				SendChat(msg);
 			}
 			break;
+		case AuCommSolicitItem::Technology:
+			{
+				AuCommSolicitTechSales msg(objectName(), view->SceneAtomId(), view->SceneAtomName(), view->SceneSector(),
+						view->SceneGalaxy(), m_RangeSetting, m_Scope);
+				SendChat(msg);
+			}
+			break;
 		case AuCommSolicitItem::Tools:
 			{
 				AuCommSolicitToolSales msg(objectName(), view->SceneAtomId(), view->SceneAtomName(), view->SceneSector(),
@@ -3110,6 +3118,7 @@ void AuCommChannel::MessageActivated(const QModelIndex& index)
 	case AuCommPacket::SolicitNaturalResourceSales:
 	case AuCommPacket::SolicitPartsSales:
 	case AuCommPacket::SolicitPatentSales:
+	case AuCommPacket::SolicitTechSales:
 	case AuCommPacket::SolicitShipments:
 	case AuCommPacket::SolicitToolSales:
 	case AuCommPacket::SolicitWeaponSales:
@@ -3572,6 +3581,7 @@ void AuCommChannel::MessageClicked()
 	case AuCommPacket::SolicitNaturalResourceSales:
 	case AuCommPacket::SolicitPartsSales:
 	case AuCommPacket::SolicitPatentSales:
+	case AuCommPacket::SolicitTechSales:
 	case AuCommPacket::SolicitShipments:
 	case AuCommPacket::SolicitToolSales:
 	case AuCommPacket::SolicitWeaponSales:

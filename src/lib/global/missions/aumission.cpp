@@ -902,10 +902,37 @@ void AuMissionOrderCargoBuyCommodity::operator>>(QDataStream& out) const
 	out << m_Margin;
 }
 
+namespace
+{
+bool IsValidTradeMissionOrder(quint8 amountType, quint32 amount, quint16 commodityId)
+{
+	if(amountType == 0)
+	{
+		if(amount == 0 || amount > 100)
+			return false;
+	}
+	else if(amount == 0)
+		return false;
+
+	if(commodityId <= CID_Invalid)
+		return false;
+	if(gp_AuGlobal && g_Au.IsLegacyGeneration())
+		return g_Au.IsCommodityAvailable((COMMODITYID)commodityId);
+	return commodityId < CID_Count;
+}
+}
+
 // Returns a duplicate of this mission order, allocated on the heap.
 AuMissionOrder* AuMissionOrderCargoBuyCommodity::Clone() const
 {
 	return new AuMissionOrderCargoBuyCommodity(*this);
+}
+
+bool AuMissionOrderCargoBuyCommodity::IsValid() const
+{
+	if(!IsValidTradeMissionOrder(m_AmountType, m_Amount, m_CommodityId))
+		return false;
+	return AuMissionOrder::IsValid();
 }
 
 // Returns a description of the mission order.
@@ -1249,6 +1276,13 @@ void AuMissionOrderCargoSellCommodity::operator>>(QDataStream& out) const
 AuMissionOrder* AuMissionOrderCargoSellCommodity::Clone() const
 {
 	return new AuMissionOrderCargoSellCommodity(*this);
+}
+
+bool AuMissionOrderCargoSellCommodity::IsValid() const
+{
+	if(!IsValidTradeMissionOrder(m_AmountType, m_Amount, m_CommodityId))
+		return false;
+	return AuMissionOrder::IsValid();
 }
 
 // Returns a description of the mission order.

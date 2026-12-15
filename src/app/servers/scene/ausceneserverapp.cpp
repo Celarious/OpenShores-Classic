@@ -5135,6 +5135,7 @@ void AuSceneServerApp::Chat(const AuCommPacket& msg, bool propagateUp)
 		case AuCommPacket::SolicitNaturalResourceSales:
 		case AuCommPacket::SolicitPartsSales:
 		case AuCommPacket::SolicitPatentSales:
+		case AuCommPacket::SolicitTechSales:
 		case AuCommPacket::SolicitShipments:
 		case AuCommPacket::SolicitToolSales:
 		case AuCommPacket::SolicitWeaponSales:

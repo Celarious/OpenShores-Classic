@@ -171,6 +171,7 @@ public:
 		OfferTEU,						// AuCommOfferTEU
 		ContactShip,					// AuCommContactShip
 		ContactReply,					// AuCommContactReply
+		SolicitTechSales,				// AuCommSolicitTechSales (Legacy mode)
 		CommTypes						// LAST ENTRY EXPECTED NOT TO EXCEED A BYTE. ADD NEW TYPES BEFORE THIS ENTRY.
 	};
 
@@ -7715,6 +7716,52 @@ public:
 	virtual QString TypeName() const
 	{
 		return QObject::tr("Ask For Patent Sales");
+	}
+};
+
+//-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
+
+class AUDATA_DLL AuCommSolicitTechSales : public AuCommPacket
+{
+public:
+	AuCommSolicitTechSales(const QString& channelName, const AuId& fromId, const QString& fromName, const AuId& fromSector,
+			GALAXY fromGalaxy, AuCommStdChannel::RANGE range, AuCommStdChannel::SCOPE scope);
+	AuCommSolicitTechSales();
+	AuCommSolicitTechSales(const AuCommSolicitTechSales& c);
+
+	virtual AuCommPacket* Clone() const;
+
+	inline static QString CommPacketIcon()
+	{
+		return QString(":data/MsgSolicitSales.png");
+	}
+
+	// Returns the unique number assigned to this comm packet derived class. Every derived class must return a unique number.
+	inline static TYPE CommPacketType()
+	{
+		return AuCommPacket::SolicitTechSales;
+	}
+
+	virtual QString Icon() const;
+
+	virtual QString Icon2() const
+	{
+		return QString(CommodityFilterIcon(FILTER_Technology));
+	}
+
+	virtual void operator<<(QDataStream& in);
+
+	virtual void operator>>(QDataStream& out) const;
+
+	// Returns the text of the comm message.
+	virtual QString Text() const;
+
+	// Returns a number unique to each derived comm packet class. Identifies each type of comm packet in a data stream.
+	virtual TYPE Type() const;
+
+	virtual QString TypeName() const
+	{
+		return QObject::tr("Ask For Technology Sales");
 	}
 };
 

@@ -1068,87 +1068,84 @@ float DbCommodityArray::CommodityQualityCost(COMMODITYID idCommodity, unsigned i
 	return qcost;
 }
 
+namespace
+{
+bool MatchesCommodityFilter(const DbCommodity& commodity, COMMODITYFILTER filter)
+{
+	switch(filter)
+	{
+	case FILTER_All:
+	case FILTER_Count:
+		return true;
+	case FILTER_Ammo:
+		return commodity.IsAmmo();
+	case FILTER_ArmorAndClothes:
+		return commodity.IsArmorHelmetClothingOrHat();
+	case FILTER_BuildingDesigns:
+		return commodity.IsBdDesign();
+	case FILTER_ConstructionMaterials:
+		return commodity.IsConstructionMaterial();
+	case FILTER_Food:
+		return commodity.CanBeEaten();
+	case FILTER_Fuel:
+		return commodity.IsFuel();
+	case FILTER_MedicalSupplies:
+		return commodity.IsMedical();
+	case FILTER_NaturalResources:
+		return commodity.IsNaturalResource();
+	case FILTER_Patents:
+		return commodity.IsPatent();
+	case FILTER_Technology:
+		return commodity.IsLegacyTechnology();
+	case FILTER_SpacecraftDesigns:
+		return commodity.IsScDesign();
+	case FILTER_SpareParts:
+		return commodity.IsSparePart();
+	case FILTER_Tools:
+		return commodity.IsTool();
+	case FILTER_Weapons:
+		return commodity.IsWeaponByDesign();
+	case FILTER_Misc:
+		return !(commodity.IsAmmo() ||											// FILTER_Ammo
+				commodity.IsArmorHelmetClothingOrHat() ||						// FILTER_ArmorAndClothes
+				commodity.IsBdDesign() ||										// FILTER_BuildingDesigns
+				commodity.IsConstructionMaterial() ||							// FILTER_ConstructionMaterials
+				commodity.CanBeEaten() ||										// FILTER_Food
+				commodity.IsFuel() ||											// FILTER_Fuel
+				commodity.IsMedical() ||										// FILTER_MedicalSupplies
+				commodity.IsNaturalResource() ||								// FILTER_NaturalResources
+				commodity.IsPatent() ||											// FILTER_Patent
+				commodity.IsLegacyTechnology() ||								// FILTER_Technology
+				commodity.IsScDesign() ||										// FILTER_SpacecraftDesigns
+				commodity.IsSparePart() ||										// FILTER_SpareParts
+				commodity.IsTool() ||											// FILTER_Tools
+				commodity.IsWeaponByDesign() ||									// FILTER_Weapons
+				commodity.IsObsolete());										// Obsolete commodities are not misc.
+	}
+	return false;
+}
+}
+
 void DbCommodityArray::ListFilterCommodities(QList<COMMODITYID>& commodities, COMMODITYFILTER filter)
 {
+	if(gp_AuGlobal && g_Au.IsLegacyGeneration() && this == &g_Au.m_CommodityArray)
+	{
+		for(const COMMODITYID cid : g_Au.ActiveCommodityIds())
+		{
+			if(cid == CID_Invalid)
+				continue;
+			if(MatchesCommodityFilter(g_Au.Commodity(cid), filter) && !commodities.contains(cid))
+				commodities.append(cid);
+		}
+		return;
+	}
+
 	for(const_iterator cit = constBegin(); cit != constEnd(); cit++)
 	{
 		if((*cit).m_id == CID_Invalid)
 			continue;											// Skip the invalid commodity.
-		switch(filter)
-		{
-		case FILTER_All:
-		case FILTER_Count:
-			break;
-		case FILTER_Ammo:
-			if(!(*cit).IsAmmo())
-				continue;
-			break;
-		case FILTER_ArmorAndClothes:
-			if(!(*cit).IsArmorHelmetClothingOrHat())
-				continue;
-			break;
-		case FILTER_BuildingDesigns:
-			if(!(*cit).IsBdDesign())
-				continue;
-			break;
-		case FILTER_ConstructionMaterials:
-			if(!(*cit).IsConstructionMaterial())
-				continue;
-			break;
-		case FILTER_Food:
-			if(!(*cit).CanBeEaten())
-				continue;
-			break;
-		case FILTER_Fuel:
-			if(!(*cit).IsFuel())
-				continue;
-			break;
-		case FILTER_MedicalSupplies:
-			if(!(*cit).IsMedical())
-				continue;
-			break;
-		case FILTER_NaturalResources:
-			if(!(*cit).IsNaturalResource())
-				continue;
-			break;
-		case FILTER_Patents:
-			if(!(*cit).IsPatent())
-				continue;
-			break;
-		case FILTER_SpacecraftDesigns:
-			if(!(*cit).IsScDesign())
-				continue;
-			break;
-		case FILTER_SpareParts:
-			if(!(*cit).IsSparePart())
-				continue;
-			break;
-		case FILTER_Tools:
-			if(!(*cit).IsTool())
-				continue;
-			break;
-		case FILTER_Weapons:
-			if(!(*cit).IsWeaponByDesign())
-				continue;
-			break;
-		case FILTER_Misc:
-			if((*cit).IsAmmo() ||												// FILTER_Ammo
-					(*cit).IsArmorHelmetClothingOrHat() ||						// FILTER_ArmorAndClothes
-					(*cit).IsBdDesign() ||										// FILTER_BuildingDesigns
-					(*cit).IsConstructionMaterial() ||							// FILTER_ConstructionMaterials
-					(*cit).CanBeEaten() ||										// FILTER_Food
-					(*cit).IsFuel() ||											// FILTER_Fuel
-					(*cit).IsMedical() ||										// FILTER_MedicalSupplies
-					(*cit).IsNaturalResource() ||								// FILTER_NaturalResources
-					(*cit).IsPatent() ||										// FILTER_Patent
-					(*cit).IsScDesign() ||										// FILTER_SpacecraftDesigns
-					(*cit).IsSparePart() ||										// FILTER_SpareParts
-					(*cit).IsTool() ||											// FILTER_Tools
-					(*cit).IsWeaponByDesign() ||								// FILTER_Weapons
-					(*cit).IsObsolete())										// Obsolete commodities are not misc.
-				continue;
-			break;
-		}
+		if(!MatchesCommodityFilter(*cit, filter))
+			continue;
 
 		// Made it through the filter so add the commodity id to the array.
 		if(!commodities.contains((COMMODITYID)(*cit).m_id))
@@ -1323,6 +1320,26 @@ bool DbCommodity::IsInvalid(COMMODITYID cid)
 	if(gp_AuGlobal && g_Au.IsLegacyGeneration())
 		return cid == CID_Invalid || !g_Au.HasLegacyCommodity(cid);
 	return cid == CID_Invalid;
+}
+
+//static
+bool DbCommodity::IsFilterValid(COMMODITYFILTER filter)
+{
+	if(filter < FILTER_All || filter >= FILTER_Count)
+		return false;
+	const bool legacy = gp_AuGlobal && g_Au.IsLegacyGeneration();
+	if(filter == FILTER_Technology)
+		return legacy;
+	if(filter == FILTER_Patents)
+		return !legacy;
+	return true;
+}
+
+bool DbCommodity::IsLegacyTechnology() const
+{
+	return gp_AuGlobal && g_Au.IsLegacyGeneration()
+		&& (m_iconPath == QLatin1String(":data/c_TechLevel.png")
+			|| m_iconPath == QLatin1String(":/data/c_TechLevel.png"));
 }
 
 //static

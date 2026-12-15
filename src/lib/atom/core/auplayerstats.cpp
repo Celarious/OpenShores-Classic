@@ -6,6 +6,7 @@
 
 #include "auplayerstats.h"
 //
+#include "auglobal.h"
 #include "auspecies.h"
 #include "daanimal.h"
 #include "danpc.h"
@@ -218,6 +219,26 @@ bool AuPlayerStatsItems::Had(COMMODITYID cid) const
 	if(it != end())
 		return (*it).second.m_HadInventory;
 	return false;
+}
+
+void AuPlayerStatsItems::operator<<(QDataStream& in)
+{
+	quint16 qty;
+	in >> qty;
+
+	qint16 key;
+	AuPlayerStatsItem val;
+	for(; qty; qty--)
+	{
+		in >> key;
+		val << in;
+		const bool validKey = key != CID_Invalid && key > CID_FIRST &&
+				(gp_AuGlobal ? g_Au.IsCommodityAvailable((COMMODITYID)key) : key < CID_Count);
+		if(validKey)
+			insert(pair<COMMODITYID, AuPlayerStatsItem>((COMMODITYID)key, val));
+		//else
+			//qWarning() << "AuPlayerStatsItems read invalid COMMODITYID" << key;
+	}
 }
 
 //-+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|

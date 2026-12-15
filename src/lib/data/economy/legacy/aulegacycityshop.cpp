@@ -69,6 +69,7 @@ bool SalesFilter(AuCommPacket::TYPE type, COMMODITYFILTER& filter)
 	case AuCommPacket::SolicitNaturalResourceSales: filter = FILTER_NaturalResources; break;
 	case AuCommPacket::SolicitPartsSales: filter = FILTER_SpareParts; break;
 	case AuCommPacket::SolicitPatentSales: filter = FILTER_Patents; break;
+	case AuCommPacket::SolicitTechSales: filter = FILTER_Technology; break;
 	case AuCommPacket::SolicitToolSales: filter = FILTER_Tools; break;
 	case AuCommPacket::SolicitWeaponSales: filter = FILTER_Weapons; break;
 	default: return false;

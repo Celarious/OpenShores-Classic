@@ -20,6 +20,28 @@
 #include <QPushButton>
 #include <QTreeView>
 
+namespace
+{
+QList<COMMODITYID> CommercePolicyCommodityIds()
+{
+	QList<COMMODITYID> ids;
+	ids.append(CID_Invalid);	// Used for export controls on citizens.
+	ids.append(g_Au.ActiveCommodityIds());
+	return ids;
+}
+
+bool IsCommercePolicyCommodity(COMMODITYID cid)
+{
+	if(cid == CID_Invalid ||
+			cid == CID_Sunlight ||					// spacecraft repairs
+			cid == CID_SupercooledLiquid ||			// spacecraft sales i.e. private
+			cid == CID_InfernoAtmosphere)			// spacecraft requisition i.e. subsidized
+		return true;
+	const DbCommodity& descriptor = g_Au.Commodity(cid);
+	return !descriptor.IsObsolete() && !descriptor.IsEnvironmentalFactor();
+}
+}
+
 void AuGovCommerceDock::UpdateTitleShortcut()
 {
 	AuFrame* frame = auApp->Frame();
@@ -108,21 +130,18 @@ void AuGovCommerce::ApplyChanges()
 	// Get current commerce values for all commodities.
 	QList<quint8> commerce;
 	const DgData& gd = g_Au.LockDataForRead();
-	for(DbCommodityArray::const_iterator it = g_Au.m_CommodityArray.constBegin(); it != g_Au.m_CommodityArray.constEnd(); it++)
+	const QList<COMMODITYID> activeIds = CommercePolicyCommodityIds();
+	for(QList<COMMODITYID>::const_iterator it = activeIds.constBegin(); it != activeIds.constEnd(); ++it)
 	{
-		if((*it).IsObsolete())
-			continue;	// Skip obsolete commodities.
-		if((*it).m_id != CID_Sunlight &&						// spacecraft repairs
-				(*it).m_id != CID_SupercooledLiquid &&			// spacecraft sales i.e. private
-				(*it).m_id != CID_InfernoAtmosphere &&			// spacecraft requisition i.e. subsidized
-				(*it).IsEnvironmentalFactor())
-			continue;	// skip environmental factors
-		EXPORT_POLICY com = gd.EmpireCommerce(empire, (*it).m_id);
+		const COMMODITYID cid = *it;
+		if(!IsCommercePolicyCommodity(cid))
+			continue;
+		EXPORT_POLICY com = gd.EmpireCommerce(empire, cid);
 
 		// Be sure our array is big enough by filling up to the cid index with default values.
-		while(commerce.count() <= (*it).m_id)
+		while(commerce.count() <= cid)
 			commerce.append(EXPOL_ToFriend);
-		commerce[(*it).m_id] = com;
+		commerce[cid] = com;
 	}
 	g_Au.UnlockData();
 
@@ -135,7 +154,8 @@ void AuGovCommerce::ApplyChanges()
 		COMMODITYID cid = (COMMODITYID)m_Model.data(itemIdx0, Qt::UserRole).toInt();
 		QModelIndex itemIdx1 = m_Model.index(row,1,rootIdx);
 		EXPORT_POLICY com = (EXPORT_POLICY)m_Model.data(itemIdx1, Qt::UserRole).toInt();
-		Q_ASSERT(commerce.count() > cid);
+		while(commerce.count() <= cid)
+			commerce.append(EXPOL_ToFriend);
 		commerce[cid] = com;
 	}
 
@@ -194,54 +214,48 @@ void AuGovCommerce::ListCommerce()
 
 	// List all commodities and their commerce values.
 	const DgData& gd = g_Au.LockDataForRead();
-	for(DbCommodityArray::const_iterator it = g_Au.m_CommodityArray.constBegin(); it != g_Au.m_CommodityArray.constEnd(); it++)
+	const QList<COMMODITYID> activeIds = CommercePolicyCommodityIds();
+	for(QList<COMMODITYID>::const_iterator it = activeIds.constBegin(); it != activeIds.constEnd(); ++it)
 	{
-		if((*it).IsObsolete())
-			continue;	// Skip obsolete commodities.
-		if((*it).m_id != CID_Sunlight &&						// spacecraft repairs
-				(*it).m_id != CID_SupercooledLiquid &&			// spacecraft sales i.e. private
-				(*it).m_id != CID_InfernoAtmosphere &&			// spacecraft requisition i.e. subsidized
-				(*it).IsEnvironmentalFactor())
-			continue;	// skip environmental factors
-		if(DbCommodity::IsPatent((*it).m_id))
+		const COMMODITYID cid = *it;
+		if(!IsCommercePolicyCommodity(cid))
+			continue;
+		if(DbCommodity::IsPatent(cid))
 			continue;	// skip patents because they aren't manufactured in quantities.
 
 		// Apply category filter to list.
-		if(!cidFilter.contains((*it).m_id))
+		if(!cidFilter.contains(cid))
 			continue;	// Skip item that is not included in the current filter.
+
+		const DbCommodity& descriptor = g_Au.Commodity(cid);
 
 		// Create a row in the model.
 		QString notes;
 		m_Model.insertRow(0, rootIdx);
 		itemIdx = m_Model.index(0,0,rootIdx);
 		QIcon icon;
-		if((*it).m_id == CID_Invalid)
+		if(cid == CID_Invalid)
 		{
-			// The FIRST CID_Invalid entry is used to control passengers.
-			if(it == g_Au.m_CommodityArray.constBegin())
-			{
-				m_Model.setData(itemIdx, tr("Citizens"));
-				icon = QIcon(":data/CommCrew.png");
-				notes = tr("Restricts boarding of crew and passengers.");
-			}
-			else
-				continue;	// Subsequent CID_Invalid entries must be ignored.
+			// CID_Invalid is used to control passengers.
+			m_Model.setData(itemIdx, tr("Citizens"));
+			icon = QIcon(":data/CommCrew.png");
+			notes = tr("Restricts boarding of crew and passengers.");
 		}
-		else if((*it).m_id == CID_Sunlight)
+		else if(cid == CID_Sunlight)
 		{
 			// The CID_Sunlight entry is used to control repairs.
 			m_Model.setData(itemIdx, tr("Spacecraft Repairs"));
 			icon = QIcon(":data/MsgDamageReport.png");
 			notes = tr("Restricts spacecraft repair services.");
 		}
-		else if((*it).m_id == CID_SupercooledLiquid)
+		else if(cid == CID_SupercooledLiquid)
 		{
 			// The CID_SupercooledLiquid entry is used to control private spacecraft.
 			m_Model.setData(itemIdx, tr("Spacecraft Sales"));
 			icon = QIcon(":data/c_Spacecraft.png");
 			notes = tr("Restricts sales of company spacecraft.");
 		}
-		else if((*it).m_id == CID_InfernoAtmosphere)
+		else if(cid == CID_InfernoAtmosphere)
 		{
 			// The CID_InfernoAtmosphere entry is used to control subsidized spacecraft.
 			m_Model.setData(itemIdx, tr("Spacecraft Requisition"));
@@ -250,14 +264,14 @@ void AuGovCommerce::ListCommerce()
 		}
 		else
 		{
-			m_Model.setData(itemIdx, (*it).m_name);
-			icon = QIcon(g_Au.CommodityBitmapName((*it).m_id));
+			m_Model.setData(itemIdx, descriptor.m_name);
+			icon = QIcon(g_Au.CommodityBitmapName(cid));
 		}
 		m_Model.setData(itemIdx, icon, Qt::DecorationRole);
-		m_Model.setData(itemIdx, (*it).m_id, Qt::UserRole);
+		m_Model.setData(itemIdx, cid, Qt::UserRole);
 
 		itemIdx = m_Model.index(0,1,rootIdx);
-		EXPORT_POLICY com = gd.EmpireCommerce(empire, (*it).m_id);
+		EXPORT_POLICY com = gd.EmpireCommerce(empire, cid);
 		m_Model.setData(itemIdx, com, Qt::UserRole);
 		switch(com)
 		{

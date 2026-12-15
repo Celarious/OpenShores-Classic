@@ -160,6 +160,7 @@ enum COMMODITYFILTER
 	FILTER_BuildingDesigns,
 	FILTER_NaturalResources,
 	FILTER_Patents,
+	FILTER_Technology,
 	FILTER_Count							// LAST ITEM
 };
 
@@ -183,6 +184,7 @@ inline const char* CommodityFilterIcon(COMMODITYFILTER filter)
 		":data/c_BuildingDesignDisk.png",
 		":data/c_Ore.png",
 		":data/c_Patent.png",
+		":data/c_TechLevel.png",
 	};
 	return commodityFilterIcon[filter];
 }
@@ -207,6 +209,7 @@ inline const char* CommodityFilterName(COMMODITYFILTER filter)
 		"Building Blueprints",
 		"Natural Resources",
 		"Patents",
+		"Technology",
 	};
 	return commodityFilterName[filter];
 };
@@ -1921,11 +1924,7 @@ public:	// Methods
 								IPOSBIT(IP_ClothingUpperTorso)));
 	}
 
-	static inline bool IsFilterValid(COMMODITYFILTER filter)
-	{
-		return filter >= FILTER_All &&
-			filter < FILTER_Count;
-	}
+	static bool IsFilterValid(COMMODITYFILTER filter);
 
 	inline bool IsGroceryItem() const
 	{
@@ -2713,6 +2712,8 @@ public:	// Methods
 		}
 		return false;
 	}
+
+	bool IsLegacyTechnology() const;
 
 	inline bool IsPatent() const
 	{

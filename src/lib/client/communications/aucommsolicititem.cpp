@@ -82,11 +82,22 @@ AuCommSolicitItem::AuCommSolicitItem(COMMODITYID defCommodityId, QWidget* parent
 	pbparts->setToolTip(tr("Ask for sales of spare parts."));
 	connect(pbparts, SIGNAL(clicked()), SLOT(SparePartsPressed()));
 
-	QPushButton* pbpatents = new QPushButton(tr("Patents"));
-	pbpatents->setIcon(QIcon(CommodityFilterIcon(FILTER_Patents)));
-	pbpatents->setToolTip(tr("Ask for sales of patents."));
-	if(g_Au.IsLegacyGeneration()) pbpatents->hide();
-	connect(pbpatents, SIGNAL(clicked()), SLOT(PatentsPressed()));
+	QPushButton* pbpatents = 0;
+	QPushButton* pbtech = 0;
+	if(g_Au.IsLegacyGeneration())
+	{
+		pbtech = new QPushButton(tr("Technology"));
+		pbtech->setIcon(QIcon(CommodityFilterIcon(FILTER_Technology)));
+		pbtech->setToolTip(tr("Ask for sales of technology."));
+		connect(pbtech, SIGNAL(clicked()), SLOT(TechnologyPressed()));
+	}
+	else
+	{
+		pbpatents = new QPushButton(tr("Patents"));
+		pbpatents->setIcon(QIcon(CommodityFilterIcon(FILTER_Patents)));
+		pbpatents->setToolTip(tr("Ask for sales of patents."));
+		connect(pbpatents, SIGNAL(clicked()), SLOT(PatentsPressed()));
+	}
 
 	QPushButton* pbtools = new QPushButton(tr("Tools"));
 	pbtools->setIcon(QIcon(CommodityFilterIcon(FILTER_Tools)));
@@ -108,18 +119,23 @@ AuCommSolicitItem::AuCommSolicitItem(COMMODITYID defCommodityId, QWidget* parent
 	pbmisc->setToolTip(tr("Ask for sales of miscellaneous items."));
 	connect(pbmisc, SIGNAL(clicked()), SLOT(MiscPressed()));
 
-	QPushButton* pbshipments = new QPushButton(tr("Shipments"));
-	pbshipments->setIcon(QIcon(":data/c_Container.png"));
-	pbshipments->setToolTip(tr("<b>Ask for Shipments</b><br>"
-				"Asks for shipments that are ready for pickup. "
-				"You must be aboard a spacecraft. "
-				"You must be an officer of the ship."));
-	connect(pbshipments, SIGNAL(clicked(bool)), SLOT(ShipmentsPressed()));
+	QPushButton* pbshipments = 0;
+	if(!g_Au.IsLegacyGeneration())
+	{
+		pbshipments = new QPushButton(tr("Shipments"));
+		pbshipments->setIcon(QIcon(":data/c_Container.png"));
+		pbshipments->setToolTip(tr("<b>Ask for Shipments</b><br>"
+					"Asks for shipments that are ready for pickup. "
+					"You must be aboard a spacecraft. "
+					"You must be an officer of the ship."));
+		connect(pbshipments, SIGNAL(clicked(bool)), SLOT(ShipmentsPressed()));
+	}
 
 	QGridLayout* lay = new QGridLayout();
 	int row = 0;	// Using this makes inserting and rearranging rows easier.
 	lay->addWidget(pball, row++,0);
 	lay->setRowStretch(row, 1);
+	lay->setRowMinimumHeight(row, 12);
 	row++;	// stretchy row
 	lay->addWidget(pbfood, row++,0);
 	lay->addWidget(pbfuel, row++,0);
@@ -130,10 +146,14 @@ AuCommSolicitItem::AuCommSolicitItem(COMMODITYID defCommodityId, QWidget* parent
 	lay->addWidget(pbarmor, row++,0);
 	lay->addWidget(pbweapons, row++,0);
 	lay->addWidget(pbammo, row++,0);
-	lay->addWidget(pbpatents, row++,0);
+	if(pbtech)
+		lay->addWidget(pbtech, row++,0);
+	else if(pbpatents)
+		lay->addWidget(pbpatents, row++,0);
 	lay->addWidget(pbnat, row++,0);
 	lay->addWidget(pbmisc, row++,0);
-	lay->addWidget(pbshipments, row++,0);
+	if(pbshipments)
+		lay->addWidget(pbshipments, row++,0);
 	lay->addWidget(cfilt, 0,1);
 	lay->addWidget(lw, 1,1, row-2,1);
 	lay->addWidget(pbok, row-1,1);
@@ -211,6 +231,13 @@ void AuCommSolicitItem::PatentsPressed()
 {
 	if(g_Au.IsLegacyGeneration()) return;
 	m_SolicitType = Patents;
+	accept();
+}
+
+void AuCommSolicitItem::TechnologyPressed()
+{
+	if(!g_Au.IsLegacyGeneration()) return;
+	m_SolicitType = Technology;
 	accept();
 }
 
@@ -356,6 +383,7 @@ void AuCommSolicitItem::setVisible(bool visible)
 
 void AuCommSolicitItem::ShipmentsPressed()
 {
+	if(g_Au.IsLegacyGeneration()) return;
 	m_SolicitType = Shipments;
 	accept();
 }

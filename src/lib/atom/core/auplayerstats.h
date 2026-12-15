@@ -64,23 +64,7 @@ public:
 	// Returns true if the item was ever in inventory.
 	bool Had(COMMODITYID cid) const;
 
-	void operator<<(QDataStream& in)
-	{
-		quint16 qty;
-		in >> qty;
-
-		qint16 key;
-		AuPlayerStatsItem val;
-		for(; qty; qty--)
-		{
-			in >> key;
-			val << in;
-			if(key != CID_Invalid && key > CID_FIRST && key < CID_Count)
-				insert(pair<COMMODITYID, AuPlayerStatsItem>((COMMODITYID)key, val));
-			//else
-				//qWarning() << "AuPlayerStatsItems read invalid COMMODITYID" << key;
-		}
-	}
+	void operator<<(QDataStream& in);
 
 	void operator>>(QDataStream& out) const
 	{

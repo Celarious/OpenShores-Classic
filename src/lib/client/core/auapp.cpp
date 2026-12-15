@@ -16247,6 +16247,7 @@ void AuApp::SoloChat(const AuCommPacket& msg)
 		case AuCommPacket::SolicitNaturalResourceSales:
 		case AuCommPacket::SolicitPartsSales:
 		case AuCommPacket::SolicitPatentSales:
+		case AuCommPacket::SolicitTechSales:
 		case AuCommPacket::SolicitShipments:
 		case AuCommPacket::SolicitToolSales:
 		case AuCommPacket::SolicitWeaponSales:

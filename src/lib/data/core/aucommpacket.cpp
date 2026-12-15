@@ -422,6 +422,8 @@ AuCommPacket* AuCommPacket::CreateCommPacket(TYPE commType)
 		return new AuCommSolicitPartsSales;
 	case SolicitPatentSales:
 		return new AuCommSolicitPatentSales;
+	case SolicitTechSales:
+		return new AuCommSolicitTechSales;
 	case SolicitShipments:
 		return new AuCommSolicitShipments;
 	case SolicitToolSales:
@@ -682,7 +684,7 @@ quint32 AuCommPacket::Price() const
 QString AuCommPacket::Icon2() const
 {
 	COMMODITYID cid = CommodityId();
-	if(cid > CID_Invalid && cid < CID_Count)
+	if(cid > CID_Invalid && g_Au.IsCommodityAvailable(cid))
 		return QString(g_Au.CommodityBitmapName(cid));
 	return QString();
 }
@@ -10197,6 +10199,54 @@ QString AuCommSolicitPatentSales::Text() const
 
 // Returns a number unique to each derived comm packet class. Identifies each type of comm packet in a data stream.
 AuCommPacket::TYPE AuCommSolicitPatentSales::Type() const
+{
+	return CommPacketType();
+}
+
+//-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
+
+AuCommSolicitTechSales::AuCommSolicitTechSales(const QString& channelName, const AuId& fromId, const QString& fromName,
+		const AuId& fromSector, GALAXY fromGalaxy, AuCommStdChannel::RANGE range, AuCommStdChannel::SCOPE scope) :
+	AuCommPacket(channelName, fromId, fromName, fromSector, fromGalaxy, range, scope)
+{
+}
+
+AuCommSolicitTechSales::AuCommSolicitTechSales()
+{
+}
+
+AuCommSolicitTechSales::AuCommSolicitTechSales(const AuCommSolicitTechSales& c) : AuCommPacket(c)
+{
+}
+
+AuCommPacket* AuCommSolicitTechSales::Clone() const
+{
+	return new AuCommSolicitTechSales(*this);
+}
+
+QString AuCommSolicitTechSales::Icon() const
+{
+	return CommPacketIcon();
+}
+
+void AuCommSolicitTechSales::operator<<(QDataStream& in)
+{
+	AuCommPacket::operator<<(in);
+}
+
+void AuCommSolicitTechSales::operator>>(QDataStream& out) const
+{
+	AuCommPacket::operator>>(out);
+}
+
+// Returns the text of the comm message.
+QString AuCommSolicitTechSales::Text() const
+{
+	return QObject::tr("Does anyone have any technology for sale?");
+}
+
+// Returns a number unique to each derived comm packet class. Identifies each type of comm packet in a data stream.
+AuCommPacket::TYPE AuCommSolicitTechSales::Type() const
 {
 	return CommPacketType();
 }

@@ -30,6 +30,7 @@ public:
 		Armor,
 		NaturalResources,
 		Patents,
+		Technology,
 		Misc,
 		Shipments,
 	};
@@ -64,6 +65,7 @@ protected slots:
 	void NaturalResourcesPressed();
 	void OkPressed();
 	void PatentsPressed();
+	void TechnologyPressed();
 	void ShipmentsPressed();
 	void SparePartsPressed();
 	void ToolsPressed();

@@ -399,17 +399,20 @@ AuMissionOrderWidget::AuMissionOrderWidget(const AuId& authorization, const AuId
 
 	// Make a map of the commodities so they are sorted alphabetically.
 	QMap<QString, CommodityEntry> cids;
-	for(DbCommodityArray::const_iterator it = g_Au.m_CommodityArray.cbegin(); it != g_Au.m_CommodityArray.cend(); it++)
+	const QList<COMMODITYID> activeIds = g_Au.ActiveCommodityIds();
+	for(QList<COMMODITYID>::const_iterator it = activeIds.constBegin(); it != activeIds.constEnd(); ++it)
 	{
-		if((*it).m_id != CID_Electricity && !(*it).CanBeCargo())
+		const COMMODITYID cid = *it;
+		const DbCommodity& descriptor = g_Au.Commodity(cid);
+		if(cid != CID_Electricity && !descriptor.CanBeCargo())
 			continue;	// Don't list things that can't be carried, except electricity.
-		if((*it).IsObsolete())
+		if(descriptor.IsObsolete())
 			continue;	// Skip obsolete commodities.
 
 		CommodityEntry cident;
-		cident.m_IconName = (*it).BitmapName();
-		cident.m_CID = (COMMODITYID)(*it).m_id;
-		cids.insert((*it).m_name, cident);
+		cident.m_IconName = descriptor.BitmapName();
+		cident.m_CID = cid;
+		cids.insert(descriptor.m_name, cident);
 	}
 
 	m_Stack = new QStackedWidget(this);

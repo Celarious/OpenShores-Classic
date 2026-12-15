@@ -652,7 +652,7 @@ AuAgentMakeItem::AuAgentMakeItem(QWidget* parent) : AuDialog(parent)
 	m_MakeWhat = Nothing;
 
 	COMMODITYID lastCID = (COMMODITYID)g_Au.Settings().readNumEntry("Widget/AdminMakeItem/CID", CID_Invalid);
-	if(lastCID <= CID_Invalid || lastCID >= CID_Count)
+	if(lastCID <= CID_Invalid || !g_Au.IsCommodityAvailable(lastCID))
 		lastCID = CID_Flag;
 	quint8 lastQ = g_Au.Settings().readNumEntry("Widget/AdminMakeItem/Quality", 1);
 	if(lastQ < 1)
@@ -671,9 +671,14 @@ AuAgentMakeItem::AuAgentMakeItem(QWidget* parent) : AuDialog(parent)
 
 	// Combo box lists all possible commodities, including vehicles.
 	QMap<QString, COMMODITYID> sortedCIDs;	// commodities sorted alphabetically
-	for(DbCommodityArray::const_iterator cit = g_Au.m_CommodityArray.constBegin(); cit != g_Au.m_CommodityArray.constEnd(); cit++)
-		if((*cit).m_id != CID_Invalid && (*cit).m_id != CID_Money && !(*cit).IsObsolete())
-			sortedCIDs.insert((*cit).m_name, (*cit).m_id);
+	const QList<COMMODITYID> activeIds = g_Au.ActiveCommodityIds();
+	for(QList<COMMODITYID>::const_iterator cit = activeIds.constBegin(); cit != activeIds.constEnd(); ++cit)
+	{
+		const COMMODITYID cid = *cit;
+		const DbCommodity& descriptor = g_Au.Commodity(cid);
+		if(cid != CID_Invalid && cid != CID_Money && !descriptor.IsObsolete())
+			sortedCIDs.insert(descriptor.m_name, cid);
+	}
 
 	m_Commodity = new QComboBox(this);
 	for(QMap<QString, COMMODITYID>::const_iterator sci = sortedCIDs.constBegin(); sci != sortedCIDs.constEnd(); sci++)
