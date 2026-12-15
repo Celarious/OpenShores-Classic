@@ -12248,6 +12248,7 @@ void DaSc::SetupLegacyPirate(quint32 empireId, int targetTL)
 	}
 
 	LoadPirateCrew(empireId);
+	SetCrewPosture(POSTURE_Offensive);
 	// 2016 pirates lock crew and hull doors so boarders must breach or force surrender.
 	SetLegacyDoorLocks(false, true);
 	SetLegacyDoorLocks(true, true);
