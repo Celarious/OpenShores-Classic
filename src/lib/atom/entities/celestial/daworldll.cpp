@@ -72,10 +72,10 @@ class AuFloraInstances
 
 public:
 	void Add(AuGLVAO* mesh, GLuint texture, const AuGlobeFlora& plant, float alpha = 1.f, bool cityLight = false,
-			float lodFade = 0.f, bool distant = false)
+			float lodFade = 0.f, bool distant = false, bool ditherAlpha = false)
 	{
 		Group* group;
-		if(alpha >= 1.f)
+		if(alpha >= 1.f || ditherAlpha)
 			group = &m_Opaque[qMakePair(texture, mesh->VAO())];
 		else
 		{
@@ -411,7 +411,7 @@ void DaWorldLL::RenderPlantInstances(AuGLEffects& re, AuGLModelMaker& mm, AuGLSL
 			if(!mesh->VAO()) return;
 		}
 		if(cull && !mesh->IntersectsFrustum(frustum, model * plant.Transform(), 2 * mesh->VertexMovement())) return;
-		instances.Add(mesh, zone.Texture(), plant, alpha, type != DeFlora::GroundCover, fade, distant);
+		instances.Add(mesh, zone.Texture(), plant, alpha, type != DeFlora::GroundCover, fade, distant, !aquatic);
 	};
 
 	const double grassRange = g_Au.GrassViewRangeFt();

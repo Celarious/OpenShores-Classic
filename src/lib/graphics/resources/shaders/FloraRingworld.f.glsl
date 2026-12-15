@@ -365,20 +365,27 @@ void main()
 			discard;
 	}
 #ifdef PER_PIXEL_LIGHTING
+	float plantAlpha = vertLitScale.a;
+	if(plantAlpha < 1. && ditherThreshold() >= plantAlpha)
+		discard;
 	fragColor = texture(tex, vertTexCoordFog.xy);
-	if(fragColor.a * vertLitScale.a < .15)
+	if(fragColor.a < .15)
 		discard;
 
-	vec4 vertColor = vec4(computeLighting(light, vertLitP, normalize(vertLitN), vertCityLight), 1) * vertLitScale;
+	vec4 vertColor = vec4(computeLighting(light, vertLitP, normalize(vertLitN), vertCityLight), 1.) * vec4(vertLitScale.rgb, 1.);
 	vertColor.rgb = min(vertColor.rgb+vertGlow, vec3(1.5, 1.5, 1.5));
 	fragColor *= vertColor;
 #else
-	fragColor = texture(tex, vertTexCoordFog.xy) * vertColor;
+	if(vertColor.a < 1. && ditherThreshold() >= vertColor.a)
+		discard;
+	fragColor = texture(tex, vertTexCoordFog.xy);
 	if(fragColor.a < .15)
 		discard;
+	fragColor.rgb *= vertColor.rgb;
 #endif
 
 	// Calculate fog effect on fragment color but do not modify the alpha using fog.
 	// Fog density value is 1 for full fog, 0 for no fog.
 	fragColor.rgb = mix(fragColor.rgb, fogColor, vertTexCoordFog.z);
+	fragColor.a = 1.;
 }
