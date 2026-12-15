@@ -3204,16 +3204,23 @@ void DtDb::LoadAssignedAtoms()
 									satoms.TickTock();
 								}
 								else
+								{
 									qDebug() << "DtDb::LoadAssignedAtoms no Galaxy" << (*it).Galaxy()
 										<< "after loading sector" << sector->Id() << sector->Name();
+									sector = 0;
+								}
 							}
 							else
+							{
 								qDebug() << "DtDb::LoadAssignedAtoms no Universe after loading sector"
 									<< sector->Id() << sector->Name();
+								sector = 0;
+							}
 						}
 					}
 
-					mySectors[(*it).Galaxy()].insert(sector->Id(), sector->Location());
+					if(sector)
+						mySectors[(*it).Galaxy()].insert(sector->Id(), sector->Location());
 
 					// Check to see if the assigned system is already loaded fully.
 					DaSolarSystem* exSystem = dynamic_cast<DaSolarSystem*>(ether.FindNormalAtom(it.key()));
@@ -3289,17 +3296,23 @@ void DtDb::LoadAssignedAtoms()
 										satoms.TickTock();
 									}
 									else
+									{
 										qDebug() << "DtDb::LoadAssignedAtoms no Galaxy" << galaxyIdx
 											<< "after loading star field sector" << sector->Id() << sector->Name();
+										sector = 0;
+									}
 								}
 								else
+								{
 									qDebug() << "DtDb::LoadAssignedAtoms no Universe after loading star field sector"
 										<< sector->Id() << sector->Name();
+									sector = 0;
+								}
 							}
 							//else
 								//qDebug("DtDb::LoadAssignedAtoms - Sector at %g,%g,%g already loaded", (*it).x, (*it).y, (*it).z);
 
-							if(!mySectors[galaxyIdx].contains(sector->Id()))
+							if(sector && !mySectors[galaxyIdx].contains(sector->Id()))
 								sectorsStarField.AddIfUnique(sector->Id());		// Not an assigned sector so it must be starfield.
 						}
 					}
@@ -3437,7 +3450,8 @@ void DtDb::LoadAssignedAtoms()
 						{
 							// Traveler is already here and not dead.
 							// What if their solar system is loaded for starfield only?
-							DaSolarSystem* travSystem = trav->Parent()->FindParentSolarSystem();
+							DaAtom* travParent = trav->Parent();
+							DaSolarSystem* travSystem = travParent ? travParent->FindParentSolarSystem() : 0;
 							if(travSystem && travSystem->IsOnlyStarFieldLoaded())
 							{
 								// The traveler that is already here is in a starfield only solar system. It's probabably not
@@ -3451,17 +3465,19 @@ void DtDb::LoadAssignedAtoms()
 										.arg(system->Id().GetID()).arg(system->Name());
 									g_Au.Log(logmsg);
 								}
-								trav->Parent()->TrashSubatom(trav->Id());
+								travParent->TrashSubatom(trav->Id());
 								trav = 0;
 							}
 							else
 							{
 								if(g_Au.m_LogMessages & LOG_Travel)
 								{
+									const DaSolarSystem* parentSys = trav->FindParentSolarSystem();
 									QString logmsg = QString("Atom arrived but its already here: %1 %2 in system %3 %4, "
 											"arrived in system %5 %6. Ignoring arrival notification.")
 										.arg(trav->Id().GetID()).arg(trav->Name())
-										.arg(trav->FindParentSolarSystem()->Id().GetID()).arg(trav->FindParentSolarSystem()->Name())
+										.arg(parentSys ? parentSys->Id().GetID() : 0)
+										.arg(parentSys ? parentSys->Name() : QString("<none>"))
 										.arg(system->Id().GetID()).arg(system->Name());
 									g_Au.Log(logmsg);
 								}
@@ -3617,7 +3633,8 @@ void DtDb::LoadAssignedAtoms()
 					{
 						// Traveler is already here and not dead.
 						// What if their solar system is loaded for starfield only?
-						DaSolarSystem* travSystem = trav->Parent()->FindParentSolarSystem();
+						DaAtom* travParent = trav->Parent();
+						DaSolarSystem* travSystem = travParent ? travParent->FindParentSolarSystem() : 0;
 						if(travSystem && travSystem->IsOnlyStarFieldLoaded())
 						{
 							// The traveler that is already here is in a starfield only solar system. It's probabably not
@@ -3632,17 +3649,19 @@ void DtDb::LoadAssignedAtoms()
 									.arg(system->Id().GetID()).arg(system->Name());
 								g_Au.Log(logmsg);
 							}
-							trav->Parent()->TrashSubatom(trav->Id());
+							travParent->TrashSubatom(trav->Id());
 							trav = 0;
 						}
 						else
 						{
 							if(g_Au.m_LogMessages & LOG_Travel)
 							{
+								const DaSolarSystem* parentSys = trav->FindParentSolarSystem();
 								QString logmsg = QString("Atom arrived by henge teleport but its already here: "
 										"%1 %2 in system %3 %4, arrived in system %5 %6. Ignoring arrival notification.")
 									.arg(trav->Id().GetID()).arg(trav->Name())
-									.arg(trav->FindParentSolarSystem()->Id().GetID()).arg(trav->FindParentSolarSystem()->Name())
+									.arg(parentSys ? parentSys->Id().GetID() : 0)
+									.arg(parentSys ? parentSys->Name() : QString("<none>"))
 									.arg(system->Id().GetID()).arg(system->Name());
 								g_Au.Log(logmsg);
 							}

@@ -211,9 +211,16 @@ public:
 		return m_idUnit;
 	}
 
-	inline const QString& UnitName() const
+	inline QString UnitName() const
 	{
+		QMutexLocker lock(&m_muUnitName);
 		return m_UnitName;
+	}
+
+	inline bool IsDisconnecting() const
+	{
+		QMutexLocker lock(&m_muDisconnect);
+		return m_tmDisconnect.isValid();
 	}
 
 signals:
@@ -379,6 +386,7 @@ private:
 	int				m_PacketSizeBytesLeft;	// Number of packet size bytes we are expecting.
 	int				m_socketDescriptor;	// Provided in the constructor.
 	AuTime			m_tmConnect;		// Time connection is established.
+	mutable QMutex	m_muDisconnect;		// Guards m_tmDisconnect.
 	AuElapsedTimer	m_tmDisconnect;		// Null until time to disconnect.
 	AuElapsedTimer	m_tmLoginCheck;		// Time since successful login or the last periodic validation.
 

@@ -523,10 +523,20 @@ void DtSceneServer::run()
 		}
 
 		// When a disconnect time is established, we have to eventually disconnect.
-		if(m_tmDisconnect.isValid())
+		bool disconnecting = false;
+		bool disconnectReady = false;
+		{
+			QMutexLocker lock(&m_muDisconnect);
+			if(m_tmDisconnect.isValid())
+			{
+				disconnecting = true;
+				disconnectReady = (m_tmDisconnect.elapsed()/d_MSecPerSec > 1);
+			}
+		}
+		if(disconnecting)
 		{
 			// We allow a brief time so the client can get the reason packet before we disconnect the socket.
-			if(m_tmDisconnect.elapsed()/d_MSecPerSec > 1)
+			if(disconnectReady)
 			{
 				if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 					tcpSocket.disconnectFromHost();
@@ -631,7 +641,7 @@ void DtSceneServer::UdpPacketReceived(quint32 playerId, QByteArray packet)
 
 void DtSceneServer::ReadUdpPacket(const QByteArray& ba)
 {
-	if(m_tmDisconnect.isValid())
+	if(IsDisconnecting())
 		return;							// Ignore packets when preparing to disconnect.
 
 	m_BytesRx += ba.count();
@@ -680,7 +690,7 @@ void DtSceneServer::ReadUdpPacket(const QByteArray& ba)
 			g_Au.LogConnect(auSceneServerApp->LoginName(),
 					QString("SCENE:%99 ERROR! Player %1 unit %2 %3: UDP packet type %4 sequence mismatch "
 						"packet=%5 server=%6")
-				.arg(m_idPlayer).arg(m_idUnit.GetID()).arg(m_UnitName)
+				.arg(m_idPlayer).arg(m_idUnit.GetID()).arg(UnitName())
 				.arg(type).arg(seq).arg(m_UdpSequence).arg(m_Id));
 			m_BadPackets++;
 		}
@@ -718,7 +728,7 @@ void DtSceneServer::ReadUdpPacket(const QByteArray& ba)
 	default:
 		g_Au.LogConnect(auSceneServerApp->LoginName(),
 				QString("SCENE:%99 ERROR! Player %1 unit %2 %3: Unknown UDP packet type %4 size %5. Hacker?")
-				.arg(m_idPlayer).arg(m_idUnit.GetID()).arg(m_UnitName).arg(type).arg(ba.count()).arg(m_Id));
+				.arg(m_idPlayer).arg(m_idUnit.GetID()).arg(UnitName()).arg(type).arg(ba.count()).arg(m_Id));
 		m_BadPackets++;
 		break;
 	}
@@ -726,7 +736,7 @@ void DtSceneServer::ReadUdpPacket(const QByteArray& ba)
 
 void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 {
-	if(m_tmDisconnect.isValid())
+	if(IsDisconnecting())
 		return;							// Ignore packets when preparing to disconnect.
 	QDataStream block(ba);
 	block.setVersion(QDataStream::Qt_4_1);
@@ -2920,6 +2930,7 @@ void DtSceneServer::Disconnect()
 {
 	//qDebug("DtSceneServer::Disconnect");
 	// Signal the run loop to disconnect.
+	QMutexLocker lock(&m_muDisconnect);
 	m_tmDisconnect.start();
 }
 
@@ -2952,7 +2963,7 @@ void DtSceneServer::DisconnectPlayer(quint32 playerId, unsigned long exceptThrea
 	if(m_idPlayer == playerId && exceptThreadId != (unsigned long)m_ThreadId)
 	{
 		g_Au.LogConnect(auSceneServerApp->LoginName(), tr("SCENE:%99 Disconnect. DisconnectPlayer player %1 unit %2 %3")
-				.arg(m_idPlayer).arg(m_idUnit.GetID()).arg(m_UnitName).arg(m_Id));
+				.arg(m_idPlayer).arg(m_idUnit.GetID()).arg(UnitName()).arg(m_Id));
 		Disconnect();
 	}
 }
@@ -2962,7 +2973,7 @@ void DtSceneServer::DisconnectUnit(AuId unitId)
 	if(m_idUnit == unitId)
 	{
 		g_Au.LogConnect(auSceneServerApp->LoginName(), tr("SCENE:%99 Disconnect. DisconnectUnit player %1 unit %2 %3")
-				.arg(m_idPlayer).arg(m_idUnit.GetID()).arg(m_UnitName).arg(m_Id));
+				.arg(m_idPlayer).arg(m_idUnit.GetID()).arg(UnitName()).arg(m_Id));
 		Disconnect();
 	}
 }
@@ -2980,7 +2991,7 @@ void DtSceneServer::DisconnectUnitTransferred(AuId unitId)
 		SendPacket(ba);
 
 		g_Au.LogConnect(auSceneServerApp->LoginName(), tr("SCENE:%99 Disconnect. DisconnectUnitTransferred player %1 unit %2 %3")
-				.arg(m_idPlayer).arg(m_idUnit.GetID()).arg(m_UnitName).arg(m_Id));
+				.arg(m_idPlayer).arg(m_idUnit.GetID()).arg(UnitName()).arg(m_Id));
 		Disconnect();
 	}
 }

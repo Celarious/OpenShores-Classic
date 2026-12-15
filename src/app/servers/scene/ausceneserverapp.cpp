@@ -2325,7 +2325,7 @@ void AuSceneServerApp::QueryAtomServer(AuId idAtom, quint32 empire, AuId atomToS
 					case 2:
 						result = 0;		// Bd deleted and almost gone or on the way elsewhere.
 						if(g_Au.m_LogMessages & (LOG_AtomQuery|LOG_Spawn))
-							qDebug() << "AuSceneServerApp::QueryAtomServer found bd" << *bd << "bad state" << ship->AtomState();
+							qDebug() << "AuSceneServerApp::QueryAtomServer found bd" << *bd << "bad state" << bd->AtomState();
 						break;
 					}
 				}
@@ -8041,7 +8041,7 @@ void AuSceneServerApp::HandoffAtomDown(AuId personOrShip, AuId dest, quint8 ride
 				in.setVersion(QDataStream::Qt_4_1);
 				in >> list;
 
-				DaAtom* handoffA = list.first();
+				DaAtom* handoffA = list.isEmpty() ? 0 : list.first();
 				if(handoffA)
 				{
 					if(g_Au.m_LogMessages & LOG_Travel)
@@ -8450,8 +8450,14 @@ void AuSceneServerApp::AtomTraveledUp(AuId traveler, AuId destSystem, AuId destS
 void AuSceneServerApp::AtomTraveledUp2(const AuId& id, const AuId& destSystem, const AuId& destSector, DaAtom* managedAtom)
 {
 	if(g_Au.m_LogMessages & LOG_Travel)
-		qDebug() << "AuSceneServerApp::AtomTraveledUp2 id" << id << "destSystem" << destSystem << "destSector" << destSector
-			<< "managedAtom" << *managedAtom;
+	{
+		if(managedAtom)
+			qDebug() << "AuSceneServerApp::AtomTraveledUp2 id" << id << "destSystem" << destSystem << "destSector" << destSector
+				<< "managedAtom" << *managedAtom;
+		else
+			qDebug() << "AuSceneServerApp::AtomTraveledUp2 id" << id << "destSystem" << destSystem << "destSector" << destSector
+				<< "managedAtom <null>";
+	}
 	if(g_Au.IsSceneMaster())
 	{
 		// I only get this message when an atom has departed a worker server and its manager is not assigned the destination sector.
@@ -8783,8 +8789,14 @@ void AuSceneServerApp::AtomTraveledStargateUp2(const AuId& id, const AuId& destG
 		DaAtom* managedAtom)
 {
 	if(g_Au.m_LogMessages & LOG_Travel)
-		qDebug() << "AuSceneServerApp::AtomTraveledStargateUp2 id" << id << "destGalaxy" << destGalaxy
-			<< "destGalaxyLoc" << destGalaxyLoc << "managedAtom" << *managedAtom;
+	{
+		if(managedAtom)
+			qDebug() << "AuSceneServerApp::AtomTraveledStargateUp2 id" << id << "destGalaxy" << destGalaxy
+				<< "destGalaxyLoc" << destGalaxyLoc << "managedAtom" << *managedAtom;
+		else
+			qDebug() << "AuSceneServerApp::AtomTraveledStargateUp2 id" << id << "destGalaxy" << destGalaxy
+				<< "destGalaxyLoc" << destGalaxyLoc << "managedAtom <null>";
+	}
 	if(g_Au.IsSceneMaster())
 	{
 		// I only get this message when an atom has departed a worker server and its manager is not assigned the destination sector.
@@ -8793,7 +8805,7 @@ void AuSceneServerApp::AtomTraveledStargateUp2(const AuId& id, const AuId& destG
 		// In the case of intergalactic wormhole travel, the destSector is actually a dest galaxy.
 
 		// Find the destination sector.
-		DaGalaxy* galaxy = dynamic_cast<DaGalaxy*>(managedAtom->FindSubatomId(destGalaxy));
+		DaGalaxy* galaxy = managedAtom ? dynamic_cast<DaGalaxy*>(managedAtom->FindSubatomId(destGalaxy)) : 0;
 		if(galaxy)
 		{
 			AuPoint sectorLoc(destGalaxyLoc);
@@ -12661,7 +12673,7 @@ void AuSceneServerApp::SpacecraftPositionReport(AuId shipId, AuId systemId, AuSt
 		scpos.insert(systemId, AuStarMapScPos(shipId, pos));	// Add a new one.
 		g_Au.UnlockScPositionReports();
 	}
-	else
+	else if(m_tClientChannel)
 	{
 		// Subordinate non-master servers propagate the notification up to the master.
 		QByteArray ba;
@@ -12825,7 +12837,7 @@ void AuSceneServerApp::BlueprintRatedBdUp(AuExchangeRatingRec rating)
 {
 	if(g_Au.IsSceneMaster())
 		BlueprintRatedBdDown(rating);
-	else
+	else if(m_tClientChannel)
 	{
 		// Queue a message for my boss manager server.
 		QByteArray ba;
@@ -12841,7 +12853,7 @@ void AuSceneServerApp::BlueprintRatedScUp(AuExchangeRatingRec rating)
 {
 	if(g_Au.IsSceneMaster())
 		BlueprintRatedScDown(rating);
-	else
+	else if(m_tClientChannel)
 	{
 		// Queue a message for my boss manager server.
 		QByteArray ba;
@@ -12983,7 +12995,7 @@ void AuSceneServerApp::ClaimTitleUp(AuId propertyId, QString propertyName, AuId 
 	{
 		ClaimTitleDown(propertyId, propertyName, ownerId, ownerName, ownerEmpire);
 	}
-	else
+	else if(m_tClientChannel)
 	{
 		// Queue a message for my boss server, it could be a manager or a master.
 		QByteArray ba;
@@ -13184,8 +13196,14 @@ void AuSceneServerApp::AtomTraveledGalaxyLocUp2(const AuId& id, const AuId& dest
 		DaAtom* managedAtom)
 {
 	if(g_Au.m_LogMessages & LOG_Travel)
-		qDebug() << "AuSceneServerApp::AtomTraveledGalaxyLocUp2 id" << id << "destGalaxy" << destGalaxy << "destGalaxyLoc"
-			<< destGalaxyLoc << "managedAtom" << *managedAtom;
+	{
+		if(managedAtom)
+			qDebug() << "AuSceneServerApp::AtomTraveledGalaxyLocUp2 id" << id << "destGalaxy" << destGalaxy << "destGalaxyLoc"
+				<< destGalaxyLoc << "managedAtom" << *managedAtom;
+		else
+			qDebug() << "AuSceneServerApp::AtomTraveledGalaxyLocUp2 id" << id << "destGalaxy" << destGalaxy << "destGalaxyLoc"
+				<< destGalaxyLoc << "managedAtom <null>";
+	}
 	if(g_Au.IsSceneMaster())
 	{
 		// I only get this message when an atom has departed a worker server and its manager is not assigned the destination sector.
@@ -13194,7 +13212,7 @@ void AuSceneServerApp::AtomTraveledGalaxyLocUp2(const AuId& id, const AuId& dest
 		// In the case of intergalactic wormhole travel, the destSector is actually a dest galaxy.
 
 		// Find the destination sector.
-		DaGalaxy* galaxy = dynamic_cast<DaGalaxy*>(managedAtom->FindSubatomId(destGalaxy));
+		DaGalaxy* galaxy = managedAtom ? dynamic_cast<DaGalaxy*>(managedAtom->FindSubatomId(destGalaxy)) : 0;
 		if(galaxy)
 		{
 			AuPoint sectorLoc(destGalaxyLoc);
@@ -13259,7 +13277,7 @@ void AuSceneServerApp::AvatarAccountActive(AuIdList land)
 	{
 		AvatarAccountActiveDown(land);
 	}
-	else
+	else if(m_tClientChannel)
 	{
 		// Queue a message for my boss server, it could be a manager or a master.
 		QByteArray ba;

@@ -118,9 +118,9 @@ quint32 AuDbGlobal::NextEmpireId()
 {
 	Q_ASSERT(m_NextEmpireId != 0);
 	m_muNextEmpireId.lock();
-	m_NextEmpireId++;
+	const quint32 nextId = ++m_NextEmpireId;
 	m_muNextEmpireId.unlock();
-	return m_NextEmpireId;
+	return nextId;
 }
 
 quint32 AuDbGlobal::NextBuildingDesignId(unsigned int howMany)

@@ -17,7 +17,8 @@
 
 void SignalHandler(int value)
 {
-	auSceneServerApp->HandleSignal(value);
+	if(auSceneServerApp)
+		auSceneServerApp->HandleSignal(value);
 }
 
 int main(int argc, char** argv)
