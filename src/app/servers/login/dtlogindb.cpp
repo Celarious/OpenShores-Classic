@@ -20,6 +20,9 @@
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QTextStream>
+#if !defined(Q_OS_WIN)
+#include <unistd.h>
+#endif
 
 DtLoginDb::DtLoginDb(QObject* parent) : QThread(parent), m_semAlive(1)
 {
@@ -490,10 +493,10 @@ void DtLoginDb::PerformQueuedOperations()
 				char tmpname[64];
 				strcpy(tmpname, "/tmp/AuLoginServerXXXXXX");
 				int fd = mkstemp(tmpname);
-				if(fd)
+				if(fd != -1)
 				{
 					QFile file;
-					if(file.open(fd, QIODevice::WriteOnly))
+					if(file.open(fd, QIODevice::WriteOnly, QFileDevice::AutoCloseHandle))
 					{
 						// Write the message into the file.
 						QTextStream mailbody(&file);
@@ -509,6 +512,7 @@ void DtLoginDb::PerformQueuedOperations()
 						mailbody << tr("402-379-0181\n");
 						mailbody << tr("Shores@Hazeron.com\n");
 						mailbody << tr("https://Hazeron.com\n");
+						mailbody.flush();
 						file.close();
 
 						// Mail the file to the address.
@@ -530,6 +534,9 @@ void DtLoginDb::PerformQueuedOperations()
 					}
 					else
 					{
+#if !defined(Q_OS_WIN)
+						::close(fd);
+#endif
 						qWarning("%lu Failed to open temp file %d", (unsigned long)currentThreadId(), fd);
 					}
 

@@ -101,6 +101,19 @@ void DtServerChannel::run()
 		}
 		m_muTxBuffer.unlock();
 
+		// When a disconnect time is established, allow pending packets to flush and then disconnect.
+		if(!m_tmDisconnect.IsNull())
+		{
+			if(m_tmDisconnect.ElapsedSec() > 1)
+			{
+				if(tcpSocket.state() == QAbstractSocket::ConnectedState)
+					tcpSocket.disconnectFromHost();
+				if(tcpSocket.state() == QAbstractSocket::ConnectedState)
+					tcpSocket.waitForDisconnected(10000);
+				break;
+			}
+		}
+
 		// Pull in any data that is waiting for us.
 		// Note: If we wait for the signal, it appears to come from the gui thread,
 		// which causes us grief. It's better for us to get the data when it's there.

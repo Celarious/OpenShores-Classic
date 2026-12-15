@@ -3104,7 +3104,7 @@ void AuSceneServerApp::SetPoliticalStance(quint32 toEmpire, quint32 fromEmpire, 
 			while(si != (*ief).second.m_Stance.end())
 			{
 				// Check to see if the empire still exists, to whom the from empire has a stance.
-				if(!gd.HasEmpire((*ief).first))
+				if(!gd.HasEmpire((*si).first))
 					si = (*ief).second.m_Stance.erase(si);
 				else
 					si++;
@@ -3117,7 +3117,7 @@ void AuSceneServerApp::SetPoliticalStance(quint32 toEmpire, quint32 fromEmpire, 
 			while(si != (*iet).second.m_Stance.end())
 			{
 				// Check to see if the empire still exists, to whom the to empire has a stance.
-				if(!gd.HasEmpire((*iet).first))
+				if(!gd.HasEmpire((*si).first))
 					si = (*iet).second.m_Stance.erase(si);
 				else
 					si++;
@@ -4720,26 +4720,18 @@ void AuSceneServerApp::Chat(const AuCommPacket& msg, bool propagateUp)
 				CommAcceptTeleport(fromPerson, msg, ether);
 			break;
 		case AuCommPacket::AcceptAvatar:
-			try
+			if(fromPerson)
 			{
-				// Get the avatar information from the message.
-				const AuCommAcceptAvatar& msgAccept = dynamic_cast<const AuCommAcceptAvatar&>(msg);
-				AuId avatarId = msgAccept.AvatarId();
-				if(fromPerson)
+				try
 				{
 					// A local person accepted the offer of an avatar.
-					QString avatarName = msgAccept.AvatarName();
-
-					// Transfer the avatar to the accepter's account.
-					AvatarAccepted(avatarId, avatarName, fromPerson->Id(), fromPerson->Name());
+					const AuCommAcceptAvatar& msgAccept = dynamic_cast<const AuCommAcceptAvatar&>(msg);
+					AvatarAccepted(msgAccept.AvatarId(), msgAccept.AvatarName(), fromPerson->Id(), fromPerson->Name());
 				}
-
-				// Disconnect local avatar whose transfer offer was accepted. The accepting avatar could be on another server.
-				emit DisconnectUnitTransferred(avatarId);
-			}
-			catch(const bad_cast&)
-			{
-				// dynamic_cast failed
+				catch(const bad_cast&)
+				{
+					// dynamic_cast failed
+				}
 			}
 			break;
 
@@ -5113,6 +5105,20 @@ void AuSceneServerApp::Chat(const AuCommPacket& msg, bool propagateUp)
 		case AuCommPacket::TroopBoardingComplete:
 		case AuCommPacket::CommTypes:
 			break;
+		}
+	}
+
+	if(msg.Type() == AuCommPacket::AcceptAvatar)
+	{
+		try
+		{
+			// Disconnect local avatar whose transfer offer was accepted. The accepting avatar could be on another server.
+			const AuCommAcceptAvatar& msgAccept = dynamic_cast<const AuCommAcceptAvatar&>(msg);
+			emit DisconnectUnitTransferred(msgAccept.AvatarId());
+		}
+		catch(const bad_cast&)
+		{
+			// dynamic_cast failed
 		}
 	}
 
