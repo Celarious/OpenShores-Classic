@@ -2312,31 +2312,12 @@ void DaStar::RenderSun(const AuMatrix4x4& projection, const AuMatrix4x4& model, 
 	if(!m_CoronaSphere.VAO())
 		return;
 
-	// Orient flat star to face viewer.
-	// Calculate the vector from the center of the sun to the eye, in sun space not eye space.
-	// This calculation eliminates the tipping effect of the sun but makes it hard to fly near the sun
-	// without getting destroyed.
-	//AuPoint vup = ts[star].UnProject(0,0,0);	// Project the eye point from eye space into sun space.
-	//vup.Unit();										// Unit vector in sun space from center of sun to the eye.
-	// Orienting the sun flat to the camera plane makes flying near the sun easier but gives the sun a tipping
-	// effect when looking around while near the sun. The tipping sun give a more accurate sense of where the edge
-	// of the sun really is, like a rotating cross-section of the sun's sphere.
-	AuPoint vup = model.UnProjectVector(AuPoint(0,0,1));
-	vup.Unit();
-	AuMatrix4x4 ta;
-	{
-		// This code was whittled down from AuPoint::GetAlignmentTransform. We know the vectors are unit vectors so
-		// the math here is a lot simpler.
-		// Determine normal vector to the two vectors.
-		AuPoint vN = vup.Cross(AuPoint(0,0,1));
-		if(!vN.IsZero())
-		{
-			// Rotate the transformation matrix around the normal vector by the angle between the vectors.
-			vN.Unit();
-			double rAng = vup.AngleTo(AuPoint(0,0,1));
-			ta.RotateAxis(-rAng, vN);
-		}
-	}
+	// Orient the sun glow billboards perpendicular to the sun-to-eye vector in sun space so
+	// they stay fixed in world space instead of tipping with the camera plane.
+	AuPoint vup = model.UnProject(0, 0, 0);
+	if(vup.IsZero())
+		vup = model.UnProjectVector(AuPoint(0, 0, 1));
+	const AuMatrix4x4 ta = AuPoint(0, 0, 1).GetAlignmentTransform(vup);
 
 	// Color for glowing aura.
 	QColor sunColor(SunColor());
@@ -2360,10 +2341,7 @@ void DaStar::RenderSun(const AuMatrix4x4& projection, const AuMatrix4x4& model, 
 
 	// Glowing aura and cloudy corona
 	{
-		// The 2D angle of the eye space Z vector tells us how much to rotate the sun polygon around its Z axis so the
-		// sun stays consistently aligned with the eye.
-		ta.RotateZ(vup.ArcTangent_2D());
-		AuMatrix4x4 mv = model * ta;
+		const AuMatrix4x4 mv = model * ta;
 
 		re.glDepthMask(GL_FALSE);							// Turn off depth mask.
 		re.glEnable(GL_BLEND);
