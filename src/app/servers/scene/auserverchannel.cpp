@@ -10,6 +10,7 @@
 #include "ausceneserverapp.h"
 #include "dtserverchannel.h"
 #include "dttick.h"
+#include <QElapsedTimer>
 
 AuServerChannel::AuServerChannel(QObject* parent) : QTcpServer(parent)
 {
@@ -774,25 +775,29 @@ void AuServerChannel::PlayersOnlineStatus(AuPlayerOnlineStatusVector& players) c
 
 void AuServerChannel::StopThreads()
 {
-	m_ServersLock.lockForWrite();
-	for(unordered_map<unsigned int, DtServerChannel*>::iterator it = m_Servers.begin(); it != m_Servers.end(); it++)
+	close();
+
+	QList<DtServerChannel*> channels;
+	m_ServersLock.lockForRead();
+	for(unordered_map<unsigned int, DtServerChannel*>::const_iterator it = m_Servers.cbegin(); it != m_Servers.cend(); ++it)
+	{
 		(*it).second->Kill();
+		channels.append((*it).second);
+	}
+	m_ServersLock.unlock();
 
 	// Wait up to 10 seconds for our server channels to shut down.
-	bool anyAlive;
-	QTime t;
-	do
+	QElapsedTimer t;
+	t.start();
+	for(QList<DtServerChannel*>::const_iterator it = channels.constBegin(); it != channels.constEnd(); ++it)
 	{
-		anyAlive = false;
-		for(unordered_map<unsigned int, DtServerChannel*>::iterator it = m_Servers.begin(); it != m_Servers.end(); it++)
-			if((*it).second->isRunning())
-			{
-				anyAlive = true;
-				break;
-			}
+		const qint64 remaining = 10000 - t.elapsed();
+		if(remaining <= 0)
+			break;
+		(*it)->wait(remaining);
 	}
-	while(anyAlive && t.elapsed() < 10000);
 
+	m_ServersLock.lockForWrite();
 	m_Servers.clear();
 	m_ServersLock.unlock();
 }

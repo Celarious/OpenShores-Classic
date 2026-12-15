@@ -59,7 +59,11 @@ namespace DtMgrChannelPacket
 			"P_MemoryUsage",
 			"P_RestoreEmpire",
 			"P_ReloadScripts",
+			"P_Announcement",
 		};
+		const int count = (int)(sizeof(packetNames) / sizeof(packetNames[0]));
+		if((int)p < 0 || (int)p >= count)
+			return "P_Invalid";
 		return packetNames[p];
 	}
 }
