@@ -7235,11 +7235,14 @@ void DaAtom::SceneRenderParameters(const DaAtom* sceneAtom, float& ambientR, flo
 		if(seaFogMe)
 		{
 			// Setup atmospheric fog to present underwater environment.
+			const DaSolarSystem* pss = mypar->FindParentSolarSystemInEnv();
+			const float starLight = pss ? pss->StarLight() : 0.2f;
+			const float fogIllum = starLight + qMax(0.f, sceneAtom->Illumination());
 			QColor colSea = world->SeaColor();
 			fogDensity = world->SeaFogDensity();
-			fogR = colSea.redF() * fillum;
-			fogG = colSea.greenF() * fillum;
-			fogB = colSea.blueF() * fillum;
+			fogR = colSea.redF() * fogIllum;
+			fogG = colSea.greenF() * fogIllum;
+			fogB = colSea.blueF() * fogIllum;
 			return;
 		}
 	}
@@ -7250,7 +7253,8 @@ void DaAtom::SceneRenderParameters(const DaAtom* sceneAtom, float& ambientR, flo
 	if(atmDensity > 0 && sceneAtom->IsInAtmosphere())
 	{
 		// Setup baseline atmospheric haze; height-layered weather fog is supplied via AuGLSL::SetFogLayer.
-		QColor colAtm = ColorOfAtmosphere();
+		// Use the viewer's atmosphere color and illumination so distant objects blend seamlessly into the world fog.
+		QColor colAtm = sceneAtom->ColorOfAtmosphere();
 		float weatherFogDensity = 0.f, weatherFogTop = 0.f, weatherFogSurface = 0.f, weatherFogLocal = 0.f;
 		world->WeatherFogLayerParameters(sceneAtom, weatherFogDensity, weatherFogTop, weatherFogSurface, weatherFogLocal);
 		if(viewIsTopDown && weatherFogDensity <= 0.f)
@@ -7261,13 +7265,9 @@ void DaAtom::SceneRenderParameters(const DaAtom* sceneAtom, float& ambientR, flo
 			fogB = 0;
 			return;
 		}
-		float fogIllum = fillum;
-		if(sealedLegacyBasement || IsInsideCapsule())
-		{
-			const DaSolarSystem* pss = mypar->FindParentSolarSystemInEnv();
-			const float starLight = pss ? pss->StarLight() : 0.2f;
-			fogIllum = starLight + sceneAtom->Illumination();
-		}
+		const DaSolarSystem* pss = mypar->FindParentSolarSystemInEnv();
+		const float starLight = pss ? pss->StarLight() : 0.2f;
+		const float fogIllum = starLight + qMax(0.f, sceneAtom->Illumination());
 		if(world->IsGasGiant() && sceneAtom->IsEyeUnderWater())
 		{
 			fogDensity = world->SeaFogDensity();

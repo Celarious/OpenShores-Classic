@@ -326,5 +326,5 @@ void main()
 	float fogDist = heightFogOpticalDepth(vertFogEyePos, fogDensity);
 	float fogFactor = 1.0 - exp(-fogDist * fogDist);
 	fragColor.rgb = mix(fragColor.rgb, fogColor, fogFactor);
-	fragColor.a = opacity * clipAlpha * shoreFadeAlpha(vertFogEyePos);
+	fragColor.a = mix(opacity, 1.0, fogFactor) * clipAlpha * shoreFadeAlpha(vertFogEyePos);
 }
