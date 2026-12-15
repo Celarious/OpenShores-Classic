@@ -25296,6 +25296,53 @@ void DaPerson::AgentEncounter(quint8 type, quint32 designId)
 			break;
 		}
 	}
+	else if(type == 13)
+	{
+		// Force-spawn Legacy Pirate Station
+		if(!g_Au.IsLegacyGeneration())
+		{
+			response = tr("Legacy pirate stations are only available in Legacy mode.");
+		}
+		else
+		{
+			if(DaVessel* ship = FindParentVesselInEnv())
+				system->SetLegacyNonPirateShipPresent(ship->LegacyTechLevel());
+			DaAtomList stations;
+			system->FindPirateStationsRecursive(stations);
+			QString details;
+			const int result = system->LegacyPirateStationEncounterNow(stations, 0, designId, &details);
+			if(result == 0)
+				response = tr("Pirate station spawned: %1").arg(details);
+			else if(!details.isEmpty())
+				response = tr("No pirate station spawned. %1").arg(details);
+			else
+				response = tr("No pirate station spawned (error %1).").arg(result);
+		}
+	}
+	else if(type == 14)
+	{
+		// Force-spawn Legacy Pirate Ship
+		if(!g_Au.IsLegacyGeneration())
+		{
+			response = tr("Legacy pirate ships are only available in Legacy mode.");
+		}
+		else if(DaVessel* ship = FindParentVesselInEnv())
+		{
+			system->SetLegacyNonPirateShipPresent(ship->LegacyTechLevel());
+			QString details;
+			const int result = system->LegacyPirateShipEncounterNow(ship, designId, true, &details);
+			if(result == 0)
+				response = details;
+			else if(!details.isEmpty())
+				response = tr("No pirate ship spawned. %1").arg(details);
+			else
+				response = tr("No pirate ship spawned (error %1).").arg(result);
+		}
+		else
+		{
+			response = tr("I must board a spacecraft to force-spawn a pirate ship.");
+		}
+	}
 	else
 		response = tr("Hocus pocus mumbo jumbo.");
 

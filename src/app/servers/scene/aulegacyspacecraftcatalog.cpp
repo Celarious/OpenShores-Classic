@@ -18,6 +18,7 @@
 #include <QDebug>
 #include <QFileInfo>
 #include <QHash>
+#include <QSet>
 #include <QSharedPointer>
 #include <QSqlDatabase>
 #include <QSqlError>
@@ -507,6 +508,299 @@ bool AuDbGlobal::SetLegacySpacecraftPublication(quint32 empire, quint32 runtimeI
 	query.finish();
 	if(!transaction.Commit()) { error = QStringLiteral("The legacy publication transaction could not be committed."); return false; }
 	return true;
+}
+
+bool AuDbGlobal::SelectLegacyPirateSpacecraft(bool station, quint8 minTL, quint8 maxTL,
+	quint32 forcedLegacyId, quint32 excludeRuntimeId, quint32 empireId,
+	quint32& runtimeDesignId, QString& error)
+{
+	runtimeDesignId = 0;
+	error.clear();
+	if(!IsLegacyGeneration())
+	{
+		error = QStringLiteral("Legacy pirate spacecraft selection requires a Legacy universe.");
+		return false;
+	}
+	if(minTL > 31) minTL = 31;
+	if(maxTL > 31) maxTL = 31;
+	if(minTL > maxTL) minTL = maxTL;
+
+	struct CatalogRow
+	{
+		quint32 legacyId = 0;
+		quint32 runtimeId = 0;
+		int runtimeState = -1;
+		bool hasPublication = false;
+		QString sourceName;
+		QString name;
+	};
+	QVector<CatalogRow> rows;
+	{
+		CatalogConnection connection;
+		if(!connection.Open())
+		{
+			error = QStringLiteral("The legacy spacecraft catalog database is unavailable.");
+			return false;
+		}
+		QSqlQuery query(connection.db);
+		const char* sql = forcedLegacyId
+			? "SELECT source.id, source.runtimeDesignId, runtime.state, "
+			  "EXISTS(SELECT 1 FROM n_LegacyScPublication pub WHERE pub.runtimeDesignId = source.runtimeDesignId), "
+			  "source.sourceName, source.name "
+			  "FROM n_LegacyScDesign source LEFT JOIN n_ScDesign runtime ON runtime.id = source.runtimeDesignId "
+			  "WHERE source.id = ?"
+			: "SELECT source.id, source.runtimeDesignId, runtime.state, "
+			  "EXISTS(SELECT 1 FROM n_LegacyScPublication pub WHERE pub.runtimeDesignId = source.runtimeDesignId), "
+			  "source.sourceName, source.name "
+			  "FROM n_LegacyScDesign source LEFT JOIN n_ScDesign runtime ON runtime.id = source.runtimeDesignId "
+			  "ORDER BY source.id";
+		if(!query.prepare(sql))
+		{
+			error = QStringLiteral("Legacy spacecraft catalog query failed. Apply legacyspacecraft.sql.");
+			qWarning() << "Legacy pirate catalog:" << query.lastError().text();
+			return false;
+		}
+		if(forcedLegacyId) query.addBindValue(qulonglong(forcedLegacyId));
+		if(!query.exec())
+		{
+			error = QStringLiteral("Unable to query the legacy spacecraft catalog.");
+			qWarning() << "Legacy pirate catalog:" << query.lastError().text();
+			return false;
+		}
+		while(query.next())
+		{
+			CatalogRow row;
+			if(!ReadCatalogId(query.value(0), row.legacyId)) continue;
+			if(!query.value(1).isNull()) ReadCatalogId(query.value(1), row.runtimeId);
+			if(!query.value(2).isNull()) row.runtimeState = query.value(2).toInt();
+			row.hasPublication = query.value(3).toBool();
+			row.sourceName = query.value(4).toString();
+			row.name = query.value(5).toString();
+			rows.append(row);
+		}
+		if(query.lastError().isValid())
+		{
+			error = QStringLiteral("Unable to finish querying the legacy spacecraft catalog.");
+			return false;
+		}
+	}
+	if(rows.isEmpty())
+	{
+		error = forcedLegacyId
+			? QStringLiteral("Legacy design %1 was not found in the catalog.").arg(forcedLegacyId)
+			: QStringLiteral("No legacy spacecraft designs are in the catalog.");
+		return false;
+	}
+
+	// Sync any catalog rows uploaded after startup into the in-memory legacy cache.
+	QVector<quint32> missingIds;
+	{
+		const DgData& data = LockScDesignsForRead();
+		for(const CatalogRow& row : rows)
+			if(!data.LegacyScDesign(row.legacyId)) missingIds.append(row.legacyId);
+		UnlockScDesigns();
+	}
+	if(!missingIds.isEmpty())
+	{
+		QVector<QSharedPointer<AuLegacyScDesign>> loaded;
+		{
+			CatalogConnection connection;
+			if(connection.Open())
+			{
+				QSqlQuery fetch(connection.db);
+				if(fetch.prepare("SELECT contentHash, name, sourceData FROM n_LegacyScDesign WHERE id = ?"))
+				{
+					for(quint32 missingId : missingIds)
+					{
+						fetch.addBindValue(qulonglong(missingId));
+						if(!fetch.exec() || !fetch.next())
+						{
+							fetch.finish();
+							continue;
+						}
+						const QByteArray source = fetch.value(2).toByteArray();
+						if(!source.isEmpty() && source.size() <= AuLegacyShip::MaximumFileBytes
+							&& fetch.value(0).toString().toLatin1()
+								== QCryptographicHash::hash(source, QCryptographicHash::Sha256).toHex())
+						{
+							QSharedPointer<AuLegacyScDesign> parsed(new AuLegacyScDesign);
+							QString parseErr;
+							if(AuLegacyScDesign::Read(source, *parsed, parseErr))
+							{
+								parsed->SetId(missingId);
+								parsed->SetName(fetch.value(1).toString());
+								loaded.append(parsed);
+							}
+						}
+						fetch.finish();
+					}
+				}
+			}
+		}
+		if(!loaded.isEmpty())
+		{
+			DgData& data = LockScDesignsForWrite();
+			for(const auto& design : loaded) data.LegacyScDesignAdd(design);
+			UnlockScDesigns();
+		}
+	}
+
+	struct Candidate
+	{
+		quint32 legacyId = 0;
+		quint32 runtimeId = 0;
+		quint8 techLevel = 0;
+		bool primaryTier = false;
+		quint32 headerArchitectId = 0;
+		QString headerArchitectName;
+	};
+	QVector<Candidate> eligible;
+	{
+		const DgData& data = LockScDesignsForRead();
+		for(const CatalogRow& row : rows)
+		{
+			const auto design = data.LegacyScDesign(row.legacyId);
+			if(!design || !design->HasValidStats()) continue;
+			const quint8 ps = design->PirateStructure();
+			const bool structureOk = station ? (ps == 3 || ps == 4) : (ps == 1 || ps == 2);
+			if(!forcedLegacyId && !structureOk) continue;
+			if(forcedLegacyId)
+			{
+				const AuLegacyScStats stats(design->SourceDesign(), design->Stats());
+				const int st = stats.Performance().structure;
+				const bool isStationDesign = (st == 3 || st == 4);
+				if(isStationDesign != station)
+				{
+					error = station
+						? QStringLiteral("Legacy design %1 is not a space station.").arg(forcedLegacyId)
+						: QStringLiteral("Legacy design %1 is a space station, not a ship.").arg(forcedLegacyId);
+					UnlockScDesigns();
+					return false;
+				}
+			}
+			const quint8 srcState = design->SourceDesign().header.state;
+			int runtimeState = row.runtimeState;
+			if(row.runtimeId)
+			{
+				const auto cachedIt = data.m_ScDesigns->find(row.runtimeId);
+				if(cachedIt != data.m_ScDesigns->cend()) runtimeState = int(cachedIt->second.State());
+			}
+			if(!forcedLegacyId && (runtimeState == int(AuDesign::Deleted) || srcState == 5)) continue;
+			// 2016 DnSpaceShip::STATE priority: Public (2) and Published (4) first;
+			// Read Only (1) and View Only (3) on <10 fallback. Unfinished studio drafts stay excluded.
+			const bool primary = row.hasPublication || srcState == 2 || srcState == 4;
+			const bool isStudioDraft = row.sourceName.startsWith(QStringLiteral("studio/"));
+			const bool secondary = !primary && (runtimeState == int(AuDesign::Final)
+				|| srcState == 1 || srcState == 3 || (!isStudioDraft && srcState == 0));
+			if(!forcedLegacyId && !primary && !secondary) continue;
+
+			Candidate candidate;
+			candidate.legacyId = row.legacyId;
+			candidate.runtimeId = row.runtimeId;
+			candidate.techLevel = design->PirateTechLevel();
+			candidate.primaryTier = primary;
+			candidate.headerArchitectId = design->SourceDesign().header.architectId;
+			candidate.headerArchitectName = design->SourceDesign().header.architectName;
+			eligible.append(candidate);
+		}
+		UnlockScDesigns();
+	}
+
+	if(eligible.isEmpty())
+	{
+		error = station
+			? QStringLiteral("No eligible legacy pirate station designs exist in the catalog.")
+			: QStringLiteral("No eligible legacy pirate ship designs exist in the catalog.");
+		return false;
+	}
+
+	QVector<Candidate> pool;
+	if(forcedLegacyId)
+	{
+		pool = eligible;
+	}
+	else
+	{
+		QSet<quint32> seen;
+		const auto addMatches = [&](quint8 lowTL, quint8 highTL, bool primaryOnly) {
+			for(const Candidate& c : eligible)
+			{
+				if(seen.contains(c.legacyId)) continue;
+				if(primaryOnly && !c.primaryTier) continue;
+				if(c.techLevel < lowTL || c.techLevel > highTL) continue;
+				seen.insert(c.legacyId);
+				pool.append(c);
+			}
+		};
+		// 2016 SelectPirateShipDesign / SelectPirateStationDesign:
+		// Public/Published in [minTL, maxTL], widening to Read-Only/View-Only if <10,
+		// then widening by +/- 5 TL if still <10 for ship variance and sparse catalogs.
+		addMatches(minTL, maxTL, true);
+		if(pool.size() < 10) addMatches(minTL, maxTL, false);
+		if(pool.size() < 10)
+		{
+			const quint8 wideMin = minTL > 5 ? quint8(minTL - 5) : quint8(0);
+			const quint8 wideMax = maxTL + 5 <= 31 ? quint8(maxTL + 5) : quint8(31);
+			addMatches(wideMin, wideMax, true);
+			if(pool.size() < 10) addMatches(wideMin, wideMax, false);
+		}
+	}
+
+	if(pool.isEmpty())
+	{
+		error = station
+			? QStringLiteral("No legacy pirate station designs found for TL %1-%2 (+/-5 TL fallback).").arg(minTL + 1).arg(maxTL + 1)
+			: QStringLiteral("No legacy pirate ship designs found for TL %1-%2 (+/-5 TL fallback).").arg(minTL + 1).arg(maxTL + 1);
+		return false;
+	}
+
+	// Avoid repeating the same design on station upgrades when another choice exists.
+	if(excludeRuntimeId)
+	{
+		QVector<Candidate> filtered;
+		for(const Candidate& c : pool)
+			if(c.runtimeId != excludeRuntimeId) filtered.append(c);
+		if(!filtered.isEmpty()) pool = filtered;
+	}
+
+	const int pick = pool.size() == 1 ? 0 : Dice().Roll(1, pool.size(), -1);
+	const Candidate& chosen = pool.at(pick);
+
+	// Fast path: reuse already materialized runtime blueprint if cached in memory.
+	if(chosen.runtimeId)
+	{
+		const DgData& data = LockScDesignsForRead();
+		const auto it = data.m_ScDesigns->find(chosen.runtimeId);
+		const bool ready = it != data.m_ScDesigns->end()
+			&& !it->second.IsDeleted()
+			&& it->second.LegacyStats()
+			&& it->second.LegacyStats()->IsValid();
+		UnlockScDesigns();
+		if(ready)
+		{
+			runtimeDesignId = chosen.runtimeId;
+			return true;
+		}
+	}
+
+	AuId architectId(chosen.headerArchitectId);
+	QString architectName = chosen.headerArchitectName;
+	if(architectId.IsNull())
+	{
+		const DgData& gd = LockDataForRead();
+		gd.PirateEmperor(empireId, architectId, architectName);
+		UnlockData();
+		if(architectId.IsNull())
+		{
+			architectId = AuId(1);
+			if(architectName.isEmpty()) architectName = QStringLiteral("Pirates");
+		}
+	}
+	AuScReport preparedReport;
+	if(!PrepareLegacySpacecraftSpawn(chosen.legacyId, architectId, architectName, preparedReport, error))
+		return false;
+	runtimeDesignId = preparedReport.DesignId();
+	return runtimeDesignId != 0;
 }
 
 void ProcessLegacySpacecraftRequest(const AuLegacyScProtocol::Request& request, AuLegacyScProtocol::Reply& reply)

@@ -11,6 +11,7 @@
 #include "audice.h"
 #include "augleffects.h"
 #include "auglobal.h"
+#include "aulegacyscstats.h"
 #include "auvolclouds.h"
 #include "aunoise.h"
 #include "auParticleSystem.h"
@@ -39,6 +40,7 @@
 #include "dgdata.h"
 #include <QSqlError>
 #include <QSqlQuery>
+#include <QStringList>
 #include <QVariant>
 #include <QVector>
 
@@ -171,6 +173,7 @@ DaSolarSystem::DaSolarSystem()
 	m_StarSeed = 0;
 //	m_glModels = 0;
 	m_HighestQShip = 0;
+	m_HighestLegacyTLShip = 0;
 	m_isOnlyStarFieldLoaded = false;
 	m_StarLight = -1.f;		// unset state.
 	m_StrongGravity = 0;	// unknown
@@ -191,6 +194,7 @@ DaSolarSystem::DaSolarSystem(const DaSolarSystem &rhs) : DaAtom(rhs)
 	m_GenSeed = rhs.m_GenSeed;
 	m_StarSeed = rhs.m_StarSeed;
 	m_HighestQShip = rhs.m_HighestQShip;
+	m_HighestLegacyTLShip = rhs.m_HighestLegacyTLShip;
 	m_isOnlyStarFieldLoaded = rhs.m_isOnlyStarFieldLoaded;
 	m_WormholesFinalized = rhs.m_WormholesFinalized;
 	m_WormholesPositioned = rhs.m_WormholesPositioned;
@@ -3240,6 +3244,8 @@ void DaSolarSystem::Tock(const AuTime& last, const AuTime& now, const AuScripts&
 	// tocking subatoms in case one of them wants to actually set the hightest Q ship value.
 	if(!last.IsNull() && m_HighestQShip && last.ElapsedDayTicks(now) > 0)
 		m_HighestQShip--;
+	if(!last.IsNull() && m_HighestLegacyTLShip && last.ElapsedDayTicks(now) > 0)
+		m_HighestLegacyTLShip--;
 
 	// Decay entries from the empires present list.
 	m_EmpiresPresentLock.lockForWrite();
@@ -4179,6 +4185,19 @@ bool DaSolarSystem::IsNeutralEmpirePresent(quint32 empireId) const
 // 'victim' is the ship that triggered this encounter.
 int DaSolarSystem::PirateEncounter(DaVessel* victim, bool agentTriggered)
 {
+	if(g_Au.IsLegacyGeneration())
+	{
+		if(!victim) return -14;
+		SetLegacyNonPirateShipPresent(victim->LegacyTechLevel());
+		if(agentTriggered)
+		{
+			const int res = LegacyPirateShipEncounterNow(victim, 0, true, nullptr);
+			return res == 0 ? 0 : (res == 1 ? -14 : (res == 9 ? -1 : -13));
+		}
+		LegacyPirateStationEncounter(victim);
+		LegacyPirateShipEncounter(victim);
+		return 0;
+	}
 	// Probability of an encounter is directly affected by the ubiquity of pirate empires in this galaxy.
 	// When all pirate empires are ready, ubiquity in all galaxies ranges from 28 to 57.
 	const DgData& gd = g_Au.LockDataForRead();
@@ -4388,6 +4407,496 @@ int DaSolarSystem::PirateEncounterBase(DaVessel* victim, bool agentTriggered)
 	SetLastPirateShip();
 	ExploredBy(empireId);
 	return ret;
+}
+
+namespace
+{
+bool LoadLegacyPirateReport(quint32 runtimeDesignId, AuScReport& report)
+{
+	const DgData& sdd = g_Au.LockScDesignsForRead();
+	const bool loaded = sdd.ScDesignReport(runtimeDesignId, report);
+	g_Au.UnlockScDesigns();
+	if(!loaded) return false;
+	if(report.LegacyStats() && report.LegacyStats()->IsValid())
+		report.SetLegacyDebug(true);
+	return DaSc::IsDesignCompatible(report);
+}
+
+bool BodyHasNonPiratePresence(const DaAtom* body)
+{
+	if(!body) return true;
+	DaAtomList subs;
+	body->ListNormalSubatoms(subs);
+	for(DaAtom* sub : subs)
+	{
+		if(!sub) continue;
+		if(dynamic_cast<DaLegacyCity*>(sub) || dynamic_cast<DaBd*>(sub))
+			return true;
+		if(const DaVessel* vessel = dynamic_cast<const DaVessel*>(sub))
+		{
+			if(!vessel->IsPirate())
+				return true;
+		}
+	}
+	return false;
+}
+}
+
+void DaSolarSystem::LegacyPirateStationEncounter(DaVessel* ship)
+{
+	if(!g_Au.IsLegacyGeneration() || !g_Au.m_EnablePirateEncounters || !ship)
+		return;
+	// 2016 DaSolarSystem::PirateStationEncounter @ AuAtom13.dll 0x3b9120.
+	m_LastPirateLock.lockForRead();
+	const bool valid = m_LastPirateStation.isValid();
+	const qint64 elapsedHr = valid ? m_LastPirateStation.ElapsedHour() : 0;
+	m_LastPirateLock.unlock();
+
+	int chance = valid ? int(elapsedHr / 12) : 50;
+	if(chance < 1)
+		return;
+	if(g_Au.Dice().Roll(1, 100) <= chance)
+	{
+		const quint8 shipTL = ship->LegacyTechLevel();
+		SetLegacyNonPirateShipPresent(shipTL);
+		DaAtomList stations;
+		FindPirateStationsRecursive(stations);
+		if(!stations.isEmpty())
+			UpgradeLegacyPirateStations(stations);
+		const int maxStations = int(shipTL >> 3) + 1;
+		if(stations.size() < maxStations)
+			LegacyPirateStationEncounterNow(stations, 0, 0, nullptr);
+	}
+}
+
+int DaSolarSystem::LegacyPirateStationEncounterNow(DaAtomList& stations, quint32 empireId,
+	quint32 forcedLegacyId, QString* details)
+{
+	if(!g_Au.IsLegacyGeneration())
+		return 1;
+	AuEther* ether = Ether();
+	if(!ether)
+		return 7;
+
+	// 2016 DaSolarSystem::PirateStationEncounterNow @ AuAtom13.dll 0x3b92c0.
+	if(!empireId)
+	{
+		if(!stations.isEmpty())
+		{
+			empireId = stations.first()->EmpireId();
+		}
+		else
+		{
+			const DgData& gd = g_Au.LockDataForRead();
+			empireId = gd.SelectLegacyPirateEmpire();
+			g_Au.UnlockData();
+		}
+	}
+	if(!empireId)
+		return 2;
+
+	quint8 maxTL = quint8(m_HighestLegacyTLShip >> 1);
+	if(maxTL > 31) maxTL = 31;
+
+	quint32 runtimeDesignId = 0;
+	QString selectErr;
+	if(!g_Au.SelectLegacyPirateSpacecraft(true, 0, maxTL, forcedLegacyId, 0, empireId, runtimeDesignId, selectErr))
+	{
+		if(details) *details = selectErr;
+		return 1;
+	}
+	AuScReport stationReport;
+	if(!LoadLegacyPirateReport(runtimeDesignId, stationReport) || !stationReport.IsSpaceStation())
+	{
+		if(details) *details = tr("Selected legacy pirate station blueprint could not be loaded.");
+		return 1;
+	}
+
+	// Priority 1: unoccupied planet.
+	DaAtomList allPlanets;
+	FindPlanetsRecursive(allPlanets);
+	QVector<DaWorld*> openPlanets;
+	for(DaAtom* atom : allPlanets)
+	{
+		DaWorld* world = dynamic_cast<DaWorld*>(atom);
+		if(world && !BodyHasNonPiratePresence(world))
+			openPlanets.append(world);
+	}
+	DaWorld* chosenPlanet = nullptr;
+	DaStar* chosenStar = nullptr;
+	if(!openPlanets.isEmpty())
+	{
+		const int idx = openPlanets.size() == 1 ? 0 : g_Au.Dice().Roll(1, openPlanets.size(), -1);
+		chosenPlanet = openPlanets.at(idx);
+	}
+	else
+	{
+		// Priority 2: unoccupied star.
+		DaAtomList stars;
+		if(DaStar* primary = FindPrimaryStar())
+		{
+			stars.append(primary);
+			primary->ListStars(stars);
+		}
+		QVector<DaStar*> openStars;
+		for(DaAtom* atom : stars)
+		{
+			DaStar* star = dynamic_cast<DaStar*>(atom);
+			if(star && !BodyHasNonPiratePresence(star))
+				openStars.append(star);
+		}
+		if(!openStars.isEmpty())
+		{
+			const int idx = openStars.size() == 1 ? 0 : g_Au.Dice().Roll(1, openStars.size(), -1);
+			chosenStar = openStars.at(idx);
+		}
+	}
+
+	DaSc* station = new DaSc();
+	station->ConnectSignals();
+	station->Create();
+	if(station->Id().IsNull())
+	{
+		delete station;
+		return 7;
+	}
+
+	DaAtom* hostParent = this;
+	AuPoint spawnLoc(0, 0, 0);
+	AuPoint alignUp(0, 0, 1);
+	if(chosenPlanet)
+	{
+		const double angleRad = g_Au.Dice().Roll(1, 360, -1) * DEG2RAD;
+		AuPoint dir(1, 0, 0);
+		dir.RotateZ(angleRad);
+		if(DaWorldRing* ring = dynamic_cast<DaWorldRing*>(chosenPlanet))
+		{
+			if(DaWorld* ringHost = dynamic_cast<DaWorld*>(ring->Parent()))
+			{
+				hostParent = ringHost;
+				const double orbitRadius = ring->Location().Length();
+				spawnLoc = ringHost->FindOrbitSpawnLoc(dir, station->Id(), stationReport.RoughHullRadius(), orbitRadius, true);
+				alignUp = AuPoint(0, 0, 1);
+			}
+		}
+		else
+		{
+			hostParent = chosenPlanet;
+			const double altitude = chosenPlanet->AtmosphereRadius() + ParkAltAboveAtm();
+			spawnLoc = chosenPlanet->FindOrbitSpawnLoc(dir, station->Id(), stationReport.RoughHullRadius(), altitude, true);
+			if(!spawnLoc.IsZero() && !spawnLoc.IsNaN())
+				alignUp = -chosenPlanet->GravityDir(spawnLoc);
+		}
+	}
+	else if(chosenStar)
+	{
+		hostParent = chosenStar;
+		spawnLoc = AuParticleSystem::GetRandomVector() * (chosenStar->AtmosphereRadius() + ParkAltAboveAtm());
+		alignUp = spawnLoc;
+		alignUp.Unit();
+	}
+	else
+	{
+		hostParent = this;
+		spawnLoc = AuParticleSystem::GetRandomVector() * 14250000.0;
+		alignUp = AuPoint(0, 0, 1);
+	}
+
+	if(spawnLoc.IsZero() || spawnLoc.IsNaN())
+	{
+		delete station;
+		if(details) *details = tr("Could not find an unobstructed orbit for the pirate station.");
+		return 7;
+	}
+
+	AuMatrix4x4 transform;
+	transform.Translate(spawnLoc);
+	if(!alignUp.IsZero() && !alignUp.IsNaN())
+	{
+		alignUp.Unit();
+		transform *= AuPoint(0, 0, 1).GetAlignmentTransform(alignUp);
+	}
+
+	station->SetPosAndOrient(AuAtomPos(hostParent->Id(), transform));
+	ether->AddAtom(station);
+	if(!station->SetDesign(stationReport))
+	{
+		station->Kill();
+		return 1;
+	}
+	station->SetupLegacyPirate(empireId, -1);
+	g_Au.AtomAdded(station->Id());
+	station->SetNormal();
+	station->TickTockRecursive();
+
+	SetLastPirateStation();
+	ExploredBy(empireId);
+	stations.append(station);
+
+	if(details)
+	{
+		QString empireName;
+		const DgData& gd = g_Au.LockDataForRead();
+		gd.EmpireName(empireId, empireName);
+		g_Au.UnlockData();
+		*details = tr("%1 (%2) TL%3 at %4.")
+			.arg(station->Name(), empireName)
+			.arg(int(station->LegacyTechLevel()) + 1)
+			.arg(hostParent->Name());
+	}
+	qDebug() << "DaSolarSystem::LegacyPirateStationEncounterNow" << *this << "spawned" << *station
+		<< "design" << station->DesignId() << "TL" << (int(station->LegacyTechLevel()) + 1)
+		<< "at" << hostParent->Name();
+	return 0;
+}
+
+void DaSolarSystem::UpgradeLegacyPirateStations(DaAtomList& stations)
+{
+	if(!g_Au.IsLegacyGeneration())
+		return;
+	AuEther* ether = Ether();
+	if(!ether)
+		return;
+
+	// 2016 DaSolarSystem::UpgradePirateStations @ AuAtom13.dll 0x3bd780.
+	const quint8 maxAllowedTL = m_HighestLegacyTLShip + 1 < 31 ? quint8(m_HighestLegacyTLShip + 1) : quint8(31);
+	for(int i = 0; i < stations.size(); ++i)
+	{
+		DaSc* oldStation = dynamic_cast<DaSc*>(stations.at(i));
+		if(!oldStation || !oldStation->IsLegacyDebug() || !oldStation->IsSpaceStation())
+			continue;
+		const quint8 oldTL = oldStation->LegacyTechLevel();
+		if(oldTL >= maxAllowedTL)
+			continue;
+		if(oldStation->CreatedTime().ElapsedDay() <= 0)
+			continue;
+		if(oldStation->FindPersonRecursive())
+			continue;
+		const quint32 empireId = oldStation->EmpireId();
+		if(!empireId)
+			continue;
+
+		const quint8 nextTL = quint8(oldTL + 1);
+		quint32 runtimeDesignId = 0;
+		QString selectErr;
+		if(!g_Au.SelectLegacyPirateSpacecraft(true, nextTL, nextTL, 0, oldStation->DesignId(), empireId, runtimeDesignId, selectErr))
+		{
+			qDebug() << "DaSolarSystem::UpgradeLegacyPirateStations" << *this << "no station design near TL" << (int(nextTL) + 1) << selectErr;
+			continue;
+		}
+		AuScReport report;
+		if(!LoadLegacyPirateReport(runtimeDesignId, report) || !report.IsSpaceStation())
+			continue;
+		const AuLegacyScStats* legStats = report.LegacyStats().data();
+		if(!legStats || !legStats->IsValid() || legStats->Stats().officerBerths <= 0)
+			continue;
+		const bool hasArmament = !legStats->Stats().weaponBays.isEmpty()
+			|| (legStats->Stats().turrets > 0 && legStats->Stats().troopBerths > 0);
+		if(!hasArmament)
+			continue;
+
+		DaAtom* hostParent = oldStation->Parent();
+		if(!hostParent)
+			continue;
+		const AuMatrix4x4 oldTransform = oldStation->Transform();
+
+		DaSc* upgraded = new DaSc();
+		upgraded->ConnectSignals();
+		upgraded->Create();
+		if(upgraded->Id().IsNull())
+		{
+			delete upgraded;
+			continue;
+		}
+
+		// Replace old station in-place with upgraded station at nextTL.
+		oldStation->Kill();
+		upgraded->SetPosAndOrient(AuAtomPos(hostParent->Id(), oldTransform));
+		ether->AddAtom(upgraded);
+		if(!upgraded->SetDesign(report))
+		{
+			upgraded->Kill();
+			continue;
+		}
+		upgraded->SetupLegacyPirate(empireId, nextTL);
+		g_Au.AtomAdded(upgraded->Id());
+		upgraded->SetNormal();
+		upgraded->TickTockRecursive();
+		stations[i] = upgraded;
+		qDebug() << "DaSolarSystem::UpgradeLegacyPirateStations" << *this << "at" << hostParent->Name()
+			<< "upgraded pirate station" << *upgraded << "design" << upgraded->DesignId()
+			<< "TL" << (int(upgraded->LegacyTechLevel()) + 1) << "highestTLShip" << int(m_HighestLegacyTLShip);
+	}
+}
+
+void DaSolarSystem::LegacyPirateShipEncounter(DaVessel* victim)
+{
+	if(!g_Au.IsLegacyGeneration() || !g_Au.m_EnablePirateEncounters || !victim)
+		return;
+	// 2016 DaSolarSystem::PirateShipEncounter @ AuAtom13.dll 0x3b8a30.
+	m_LastPirateLock.lockForRead();
+	const bool valid = m_LastPirateShip.isValid();
+	const qint64 elapsedMin = valid ? m_LastPirateShip.ElapsedMin() : 0;
+	m_LastPirateLock.unlock();
+
+	int chance = valid ? int(elapsedMin / 60) : 90;
+	if(chance < 1)
+		return;
+	if(g_Au.Dice().Roll(1, 100) <= chance)
+		LegacyPirateShipEncounterNow(victim, 0, false, nullptr);
+}
+
+int DaSolarSystem::LegacyPirateShipEncounterNow(DaVessel* victim, quint32 forcedLegacyId,
+	bool allowDirectFallback, QString* details)
+{
+	if(!g_Au.IsLegacyGeneration() || !victim)
+		return 1;
+	AuEther* ether = Ether();
+	if(!ether)
+		return 6;
+
+	DaAtomList stations;
+	FindPirateStationsRecursive(stations);
+
+	const bool fromStation = !stations.isEmpty();
+	if(!fromStation && !allowDirectFallback)
+		return 7;
+
+	DaSc* launchStation = nullptr;
+	quint8 minTL = 0;
+	quint8 maxTL = 0;
+	quint32 empireId = 0;
+	int shipCount = 1;
+	DaAtom* spawnParent = this;
+	AuMatrix4x4 spawnTransform;
+
+	if(fromStation)
+	{
+		// 2016 DaSolarSystem::PirateShipEncounterNow @ AuAtom13.dll 0x3b8c20.
+		const int idx = stations.size() == 1 ? 0 : g_Au.Dice().Roll(1, stations.size(), -1);
+		launchStation = dynamic_cast<DaSc*>(stations.at(idx));
+		if(!launchStation)
+			return 7;
+		const quint8 stationTL = launchStation->LegacyTechLevel();
+		minTL = quint8(stationTL >> 1);
+		maxTL = stationTL + 1 <= 31 ? quint8(stationTL + 1) : quint8(31);
+		empireId = victim->IsPirate() ? victim->EmpireId() : launchStation->EmpireId();
+		shipCount = g_Au.Dice().Roll(1, int(stationTL >> 3) + 1);
+		spawnParent = launchStation->Parent() ? launchStation->Parent() : this;
+		spawnTransform = launchStation->Transform();
+		spawnTransform.Translate(0, 0, launchStation->RoughRadius() + 100.0 * FeetPerMeter());
+	}
+	else
+	{
+		// Direct fallback (2016 DaSolarSystem::PirateEncounterNow @ AuAtom13.dll 0x3b7e80).
+		const quint8 victimTL = victim->LegacyTechLevel();
+		maxTL = victimTL + 1 <= 31 ? quint8(victimTL + 1) : quint8(31);
+		minTL = quint8(maxTL >> 1);
+		const DgData& gd = g_Au.LockDataForRead();
+		empireId = gd.SelectLegacyPirateEmpire();
+		g_Au.UnlockData();
+		if(!empireId)
+			return 9;
+		double pirateRange = victim->SensorRange();
+		if(pirateRange < 42500.0) pirateRange = 42500.0;
+		if(pirateRange > FeetPerSolarSystem()) pirateRange = FeetPerSolarSystem();
+		AuPoint encLoc = victim->EnvLocation() + AuParticleSystem::GetRandomVector() * pirateRange;
+		if(!IsInSystem(encLoc))
+			encLoc = victim->EnvLocation() + AuParticleSystem::GetRandomVector() * 42500.0;
+		spawnParent = this;
+		spawnTransform.Translate(encLoc);
+		shipCount = g_Au.Dice().Roll(1, int(victimTL / 10) + 1);
+	}
+	if(!empireId)
+		return 9;
+	if(shipCount < 1)
+		return 6;
+
+	int spawned = 0;
+	QStringList spawnedNames;
+	QString lastErr;
+	for(int i = 0; i < shipCount; ++i)
+	{
+		quint32 runtimeDesignId = 0;
+		if(!g_Au.SelectLegacyPirateSpacecraft(false, minTL, maxTL, forcedLegacyId, 0, empireId, runtimeDesignId, lastErr))
+		{
+			if(spawned == 0)
+			{
+				if(details) *details = lastErr;
+				return 1;
+			}
+			break;
+		}
+		AuScReport shipReport;
+		if(!LoadLegacyPirateReport(runtimeDesignId, shipReport) || shipReport.IsSpaceStation())
+		{
+			if(spawned == 0)
+			{
+				if(details) *details = tr("Selected legacy pirate ship blueprint could not be loaded.");
+				return 1;
+			}
+			break;
+		}
+
+		DaSc* ship = new DaSc();
+		ship->ConnectSignals();
+		ship->Create();
+		if(ship->Id().IsNull())
+		{
+			delete ship;
+			continue;
+		}
+
+		if(fromStation)
+			spawnTransform.Translate(shipReport.RoughHullRadius() * 2.0 + 100.0 * FeetPerMeter(), 0, 0);
+		else if(i > 0)
+			spawnTransform.Translate(shipReport.RoughHullRadius() * 3.0, 0, 0);
+
+		ship->SetPosAndOrient(AuAtomPos(spawnParent->Id(), spawnTransform));
+		ether->AddAtom(ship);
+		if(!ship->SetDesign(shipReport))
+		{
+			ship->Kill();
+			continue;
+		}
+		ship->SetupLegacyPirate(empireId, -1);
+
+		if(victim->EmpireId() != empireId)
+		{
+			ship->MissionAppendOrder(AuMissionOrderPlunder(victim->Id(), victim->Name()));
+			ship->MissionSetType(AuMission::Single);
+			ship->MissionSetActive(true);
+		}
+
+		g_Au.AtomAdded(ship->Id());
+		ship->SetNormal();
+		ship->TickTockRecursive();
+
+		spawned++;
+		spawnedNames.append(QStringLiteral("%1 (TL%2)").arg(ship->Name()).arg(int(ship->LegacyTechLevel()) + 1));
+	}
+
+	if(spawned == 0)
+		return 6;
+
+	SetLastPirateShip();
+	ExploredBy(empireId);
+
+	if(details)
+	{
+		QString empireName;
+		const DgData& gd = g_Au.LockDataForRead();
+		gd.EmpireName(empireId, empireName);
+		g_Au.UnlockData();
+		*details = fromStation
+			? tr("Spawned %1 %2 pirate ship(s) from station %3: %4.")
+				.arg(spawned).arg(empireName, launchStation->Name(), spawnedNames.join(QStringLiteral(", ")))
+			: tr("Spawned %1 %2 pirate ship(s) at sensor range (no pirate station in system): %3.")
+				.arg(spawned).arg(empireName, spawnedNames.join(QStringLiteral(", ")));
+	}
+	qDebug() << "DaSolarSystem::LegacyPirateShipEncounterNow" << *this << "victim" << *victim
+		<< "spawned" << spawned << "fromStation" << fromStation << spawnedNames.join(QStringLiteral(", "));
+	return 0;
 }
 
 // Returns true if all the planets in this system that have cities returns true to OkToRename.

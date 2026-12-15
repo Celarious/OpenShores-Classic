@@ -29,6 +29,8 @@ AuAgentEncounters::AuAgentEncounters(QWidget* parent) : QWidget(parent)
 
 	QLabel* pirateLabel = 0;
 	QPushButton* pbpirate = 0;
+	QPushButton* pbpiratestation = 0;
+	QPushButton* pbpirateship = 0;
 
 	QPushButton* pbanimalenc = 0;
 	QPushButton* pbaerialenc = 0;
@@ -74,11 +76,29 @@ AuAgentEncounters::AuAgentEncounters(QWidget* parent) : QWidget(parent)
 
 			pirateLabel = new QLabel("Pirates");
 
-			pbpirate = new QPushButton("Pirate");
-			connect(pbpirate, SIGNAL(clicked()), SLOT(PirateShip()));
-			pbpirate->setToolTip(QString("<html>Triggers a pirate encounter. "
-						"Result is reported as a thought message."
-						"</html>"));
+			if(g_Au.IsLegacyGeneration())
+			{
+				pbpiratestation = new QPushButton("Force-Spawn Pirate Station");
+				connect(pbpiratestation, SIGNAL(clicked()), SLOT(LegacyPirateStation()));
+				pbpiratestation->setToolTip(QString("<html><b>Force-Spawn Pirate Station</b><br>"
+							"Force-spawns a legacy pirate station from the spacecraft catalog in your current solar system. "
+							"Result is reported as a thought message.</html>"));
+
+				pbpirateship = new QPushButton("Force-Spawn Pirate Ship");
+				connect(pbpirateship, SIGNAL(clicked()), SLOT(LegacyPirateShip()));
+				pbpirateship->setToolTip(QString("<html><b>Force-Spawn Pirate Ship</b><br>"
+							"Force-spawns legacy pirate ship(s) from the spacecraft catalog targeting your spacecraft. "
+							"Launches from a pirate station in the system if present, or spawns at sensor range otherwise. "
+							"You must be aboard a spacecraft. Result is reported as a thought message.</html>"));
+			}
+			else
+			{
+				pbpirate = new QPushButton("Pirate");
+				connect(pbpirate, SIGNAL(clicked()), SLOT(PirateShip()));
+				pbpirate->setToolTip(QString("<html>Triggers a pirate encounter. "
+							"Result is reported as a thought message."
+							"</html>"));
+			}
 		}
 
 		pbasteroid = new QPushButton("Asteroid...");
@@ -98,13 +118,26 @@ AuAgentEncounters::AuAgentEncounters(QWidget* parent) : QWidget(parent)
 	QGridLayout* lay = new QGridLayout;
 	int row=0;
 
-	if(pirateLabel && pbpirate)
+	if(pirateLabel && (pbpirate || pbpiratestation || pbpirateship))
 	{
 		lay->addWidget(pirateLabel, row,0, 1,3);
 		row++;
 
-		lay->addWidget(pbpirate, row,1, 1,2);
-		row++;
+		if(pbpiratestation)
+		{
+			lay->addWidget(pbpiratestation, row,1, 1,2);
+			row++;
+		}
+		if(pbpirateship)
+		{
+			lay->addWidget(pbpirateship, row,1, 1,2);
+			row++;
+		}
+		if(pbpirate)
+		{
+			lay->addWidget(pbpirate, row,1, 1,2);
+			row++;
+		}
 	}
 
 	lay->addWidget(animalLabel, row,0, 1,3);
@@ -220,6 +253,16 @@ void AuAgentEncounters::IndigenousEncounterForceMove()
 void AuAgentEncounters::PirateShip()
 {
 	auApp->AgentEncounterPirateShip();
+}
+
+void AuAgentEncounters::LegacyPirateStation()
+{
+	auApp->AgentEncounterLegacyPirateStation();
+}
+
+void AuAgentEncounters::LegacyPirateShip()
+{
+	auApp->AgentEncounterLegacyPirateShip();
 }
 
 void AuAgentEncounters::Asteroid()

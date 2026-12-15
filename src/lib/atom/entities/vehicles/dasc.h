@@ -884,6 +884,7 @@ public:	// Methods
 			qint8 chSelValue, CONTROL_CONTEXT cc, int msElapsed);
 
 	virtual quint8 QualityOfDesign() const;
+	quint8 LegacyTechLevel() const override;
 
 	virtual bool Refresh(DaAtom* pAtom, AuAtomRenderInfo* ari);
 
@@ -1011,6 +1012,7 @@ public:	// Methods
 	virtual void SetupLostAtlantis(quint32 empireId, quint8 quality, const AuSpecies& crewSpecies);
 
 	virtual void SetupPirate(quint32 empireId, quint8 quality);
+	void SetupLegacyPirate(quint32 empireId, int targetTL = -1) override;
 
 	virtual bool SetWormholeLinesVisible(const QString& roomName, bool visible);
 

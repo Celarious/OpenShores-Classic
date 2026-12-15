@@ -25,6 +25,7 @@
 #include "dastar.h"
 #include "dateleporter.h"
 #include "davehicle.h"
+#include "davessel.h"
 #include "daworldglobe.h"
 #include "daworldring.h"
 #include "daworldringsection.h"
@@ -1934,15 +1935,36 @@ void DaCitizen::InitPirateGear(quint8 maxQ,
 		COMMODITYID* clothing, int clothingTypes,
 		COMMODITYID* items, int itemTypes)
 {
+	const bool legacyItems = AuLegacyItemTechnologyActive();
+	quint8 legacyMaxTL = 0;
+	if(legacyItems)
+	{
+		const DaVessel* ship = dynamic_cast<const DaVessel*>(Parent());
+		legacyMaxTL = ship ? ship->LegacyTechLevel() : qMin<quint8>(31, quint8(maxQ >> 3));
+	}
+	auto makePirateItem = [&](COMMODITYID cid, quint32 count) -> AuItem* {
+		quint8 quality = legacyItems
+			? quint8(g_Au.Dice().Roll(1, 128, 127))
+			: quint8(g_Au.Dice().Roll(1, maxQ / 2, maxQ / 2));
+		if(!quality) quality = 1;
+		AuItem* item = AuItem::Create(cid, quality, EmpireId(), count);
+		if(item && legacyItems)
+		{
+			// 2016 DaCitizen::InitPirateGear @ AuAtom13.dll 0x23e280:
+			// TL = min(Roll(0..maxTL), quality >> 3).
+			const quint8 rolledTL = quint8(g_Au.Dice().Roll(1, int(legacyMaxTL) + 1, -1));
+			const quint8 cappedTL = qMin<quint8>(rolledTL, quint8(quality >> 3));
+			item->SetTechLevel(cappedTL);
+		}
+		return item;
+	};
+
 	// Create weapon.
 	if(weapon && weaponTypes)
 	{
 		int weaponType = g_Au.Dice().Roll(1, weaponTypes, -1);
 		{
-			quint8 quality = g_Au.Dice().Roll(1,maxQ/2,maxQ/2);
-			if(!quality)
-				quality = 1;
-			AuItem* item = AuItem::Create(weapon[weaponType], quality, EmpireId());
+			AuItem* item = makePirateItem(weapon[weaponType], 1);
 			if(item)
 			{
 				AddGearItemUseDrop(*item, 1, false);
@@ -1955,10 +1977,7 @@ void DaCitizen::InitPirateGear(quint8 maxQ,
 		{
 			// The weapon needs ammo.
 			// Create ammo.
-			quint8 quality = g_Au.Dice().Roll(1,maxQ/2,maxQ/2);
-			if(!quality)
-				quality = 1;
-			AuItem* item = AuItem::Create(ammo[weaponType], quality, EmpireId());
+			AuItem* item = makePirateItem(ammo[weaponType], 1);
 			if(item)
 			{
 				// Enough to fill hand and 4 waist positions. Back is reserved for my random item.
@@ -1975,10 +1994,7 @@ void DaCitizen::InitPirateGear(quint8 maxQ,
 	if(armor && armorTypes)
 	{
 		int armorType = g_Au.Dice().Roll(1, armorTypes, -1);
-		quint8 quality = g_Au.Dice().Roll(1,maxQ/2,maxQ/2);
-		if(!quality)
-			quality = 1;
-		AuItem* item = AuItem::Create(armor[armorType], quality, EmpireId());
+		AuItem* item = makePirateItem(armor[armorType], 1);
 		if(item)
 		{
 			AddGearItemUseDrop(*item, 1, false);
@@ -1990,10 +2006,7 @@ void DaCitizen::InitPirateGear(quint8 maxQ,
 	if(helmet && helmetTypes)
 	{
 		int helmetType = g_Au.Dice().Roll(1, helmetTypes, -1);
-		quint8 quality = g_Au.Dice().Roll(1,maxQ/2,maxQ/2);
-		if(!quality)
-			quality = 1;
-		AuItem* item = AuItem::Create(helmet[helmetType], quality, EmpireId());
+		AuItem* item = makePirateItem(helmet[helmetType], 1);
 		if(item)
 		{
 			AddGearItemUseDrop(*item, 1, false);
@@ -2005,10 +2018,7 @@ void DaCitizen::InitPirateGear(quint8 maxQ,
 	if(clothing && clothingTypes)
 	{
 		int clothingType = g_Au.Dice().Roll(1, clothingTypes, -1);
-		quint8 quality = g_Au.Dice().Roll(1,maxQ/2,maxQ/2);
-		if(!quality)
-			quality = 1;
-		AuItem* item = AuItem::Create(clothing[clothingType], quality, EmpireId(), 1);
+		AuItem* item = makePirateItem(clothing[clothingType], 1);
 		if(item)
 		{
 			AddGearItemUseDrop(*item, 1, false);
@@ -2019,11 +2029,8 @@ void DaCitizen::InitPirateGear(quint8 maxQ,
 	// Create an item.
 	if(items && itemTypes)
 	{
-		int itemType = g_Au.Dice().Roll(1,itemTypes,-1);
-		quint8 quality = g_Au.Dice().Roll(1,maxQ/2,maxQ/2);
-		if(!quality)
-			quality = 1;
-		AuItem* item = AuItem::Create(items[itemType], quality, EmpireId(), 1);
+		int itemType = g_Au.Dice().Roll(1, itemTypes, -1);
+		AuItem* item = makePirateItem(items[itemType], 1);
 		if(item)
 		{
 			AddGearItemUseDrop(*item, 0, false);

@@ -27,6 +27,11 @@ public:
 	void SetName(const QString& name) { m_Name = name; }
 	const AuLegacyShip::Design& SourceDesign() const { return m_SourceDesign; }
 	const AuLegacyShip::Stats& Stats() const { return m_Stats; }
+	// 2016 DnSpaceShip::SetDesignInfo pirate eligibility (0=ineligible, 1=Starship,
+	// 2=Spaceship, 3=Starbase, 4=Spaceport) and zero-based design TL (0..31).
+	bool HasValidStats() const { return m_HasValidStats; }
+	quint8 PirateStructure() const { return m_PirateStructure; }
+	quint8 PirateTechLevel() const { return m_PirateTechLevel; }
 
 	// Feet, z up. Original packed coordinates never change. This is the recovered
 	// hull-bounds midpoint, rather than a mass-weighted center of gravity.
@@ -49,6 +54,9 @@ private:
 	AuLegacyShip::Design m_SourceDesign;
 	AuLegacyShip::Stats m_Stats;
 	AuPoint m_AuthorCenter = AuPoint(0, 0, 0);
+	bool m_HasValidStats = false;
+	quint8 m_PirateStructure = 0;
+	quint8 m_PirateTechLevel = 0;
 };
 
 #endif // AuLegacyScDesign_H

@@ -155,6 +155,10 @@ public:
 
 	void AgentEncounterPirateShip();
 
+	void AgentEncounterLegacyPirateStation(quint32 designId = 0);
+
+	void AgentEncounterLegacyPirateShip(quint32 designId = 0);
+
 	void AgentGoToDestination(const AuId& goToId, bool rideToo, bool limboRescue);
 
 	void AgentGoToGalaxy(GALAXY galaxy, const AuPoint& coord, bool rideToo);

@@ -2652,6 +2652,46 @@ void DaVessel::LoadCrew(quint32 empireId, const AuSpecies& species)
 
 void DaVessel::LoadPirateCrew(quint32 pirateEmpire)
 {
+	if(g_Au.IsLegacyGeneration())
+	{
+		// 2016 DaSpaceShip::LoadPirateCrew @ AuAtom13.dll 0x3ff510:
+		// pick random empire DNA for the officer and mix crew/troop species.
+		AuSpecies officerSpecies;
+		if(const DaSentient* officer = FindOfficer())
+		{
+			officerSpecies = officer->Species();
+		}
+		else if(OfficerBerthsAvailable())
+		{
+			const DgData& gd = g_Au.LockDataForRead();
+			officerSpecies = gd.RandomEmpireSpecies();
+			g_Au.UnlockData();
+			LoadPirateOfficer(pirateEmpire, officerSpecies);
+		}
+		else if(const DaPerson* person = FindPersonOnLineRecursive())
+		{
+			officerSpecies = person->Species();
+		}
+		else
+		{
+			qWarning() << "error: DaVessel::LoadPirateCrew" << *this << "design" << DesignId() << "no officer berths";
+			DamageAndDestroy(tr("Inadequate ship design scuttled by pirates."));
+			return;
+		}
+		const int mixPct = g_Au.Dice().Roll(1, 101, -1);
+		auto pickMemberSpecies = [&officerSpecies, mixPct]() {
+			if(g_Au.Dice().Roll(1, 100) > mixPct) return officerSpecies;
+			const DgData& gd = g_Au.LockDataForRead();
+			AuSpecies species = gd.RandomEmpireSpecies();
+			g_Au.UnlockData();
+			return species;
+		};
+		int crew = CrewBerthsAvailable();
+		while(crew--) LoadPirateCrew(pirateEmpire, pickMemberSpecies());
+		int troops = TroopBerthsAvailable();
+		while(troops--) LoadPirateTroop(pirateEmpire, pickMemberSpecies());
+		return;
+	}
 	// Get DNA for the pirate empire.
 	const DgData& gd = g_Au.LockDataForRead();
 	AuSpecies species = gd.EmpireCapitolSpecies(pirateEmpire);
@@ -4493,9 +4533,14 @@ bool DaVessel::EmergeFromWormhole(DaSolarSystem* inSystem)
 	// Mark this system as explored by the empire owning the ship.
 	inSystem->ExploredBy(EmpireId());
 
-	// Notify the system of the ship's quality for pirate encounters.
+	// Notify the system of the ship's quality (or legacy TL) for pirate encounters.
 	if(!IsPirate())
-		inSystem->SetNonPirateShipPresent(HighestSystemQuality());
+	{
+		if(g_Au.IsLegacyGeneration())
+			inSystem->SetLegacyNonPirateShipPresent(LegacyTechLevel());
+		else
+			inSystem->SetNonPirateShipPresent(HighestSystemQuality());
+	}
 
 	// Determine exit distance from wormhole based on polarity.
 	AuWormhole::POLARITY exitPolarity;
@@ -17140,8 +17185,11 @@ void DaVessel::DestroyShip(const QString& reason)
 		if(system)
 		{
 			// Reset last pirate station spawn time in the system when a pirate station is destroyed to hold them off for a while.
-			//if(IsSpaceStation() && IsPirate())
-				//system->SetLastPirateStation();
+			if(g_Au.IsLegacyGeneration() && IsSpaceStation() && IsPirate())
+			{
+				if(DaSolarSystem* solarSys = dynamic_cast<DaSolarSystem*>(system))
+					solarSys->SetLastPirateStation();
+			}
 
 			// Locate the unit that killed me.
 			killer = system->FindIdRecursive(killerId);

@@ -239,6 +239,7 @@ private:
 	quint32								m_GenSeed;				// Random seed value used to generate planets, worlds, and resources.
 	quint32								m_StarSeed;				// Independent observatory seed used to generate stars only (0 = legacy fallback to m_GenSeed).
 	quint8								m_HighestQShip;			// Highest Q non-pirate ship to visit this system.
+	quint8								m_HighestLegacyTLShip;	// 2016 highest zero-based TL non-pirate legacy ship to visit.
 	bool								m_isOnlyStarFieldLoaded;
 	mutable quint8						m_StrongGravity;		// 0=unknown, 1=no, 2=supermassive, 3=stellar, 4=neutron star
 	bool								m_WormholesFinalized;	// True if wormholes were repaired, until db updated.
@@ -632,6 +633,11 @@ public:
 		return m_HighestQShip;
 	}
 
+	inline quint8 HighestLegacyTLNonPirateShip() const
+	{
+		return m_HighestLegacyTLShip;
+	}
+
 	// Returns star map info about this solar system, not its contents.
 	void StarMapInfo(quint32 empireId, AuStarMapSystem& sm) const;
 
@@ -818,6 +824,15 @@ public:
 	// -14=no pirate ship design
 	int PirateEncounterBase(DaVessel* victim, bool agentTriggered);
 
+	// 2016 Legacy pirate encounter system (legacy spacecraft catalog only, separate from Modern).
+	void LegacyPirateStationEncounter(DaVessel* ship);
+	int LegacyPirateStationEncounterNow(DaAtomList& stations, quint32 empireId, quint32 forcedLegacyId,
+			QString* details = nullptr);
+	void UpgradeLegacyPirateStations(DaAtomList& stations);
+	void LegacyPirateShipEncounter(DaVessel* victim);
+	int LegacyPirateShipEncounterNow(DaVessel* victim, quint32 forcedLegacyId, bool allowDirectFallback,
+			QString* details = nullptr);
+
 	virtual void RxUpdate(QDataStream& fromServer, bool isFirstUpdate);
 
 	// Returns the transformation matrix relative to this atom's parent solar system.
@@ -919,6 +934,13 @@ public:
 		Q_ASSERT(shipQ);
 		if(shipQ > m_HighestQShip)
 			m_HighestQShip = shipQ;
+	}
+
+	inline void SetLegacyNonPirateShipPresent(quint8 shipTL)
+	{
+		if(shipTL > 31) shipTL = 31;
+		if(shipTL > m_HighestLegacyTLShip)
+			m_HighestLegacyTLShip = shipTL;
 	}
 
 	inline void SetStarFieldFlag(bool isOnlyStarField)

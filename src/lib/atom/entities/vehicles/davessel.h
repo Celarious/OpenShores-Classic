@@ -3521,6 +3521,7 @@ public:	// Methods
 	// City services withdraw real parts before applying this common damage work.
 	void ApplyServiceRepairs(const AuRepairParts& supplied, const AuSysId* system = nullptr);
 	quint8 LegacyMinimumRepairTechnology() const;
+	virtual quint8 LegacyTechLevel() const { return 0; }
 
 	void RepairAndResupplyStation();
 
@@ -4039,6 +4040,11 @@ public:	// Methods
 			bool spawnTroops, bool spawnPassengers, bool spawnVehicles) = 0;
 
 	virtual void SetupPirate(quint32 empireId, quint8 quality) = 0;
+	virtual void SetupLegacyPirate(quint32 empireId, int targetTL = -1)
+	{
+		Q_UNUSED(targetTL);
+		SetupPirate(empireId, 0);
+	}
 
 	// 'whereMade' provides a brief description of where this ship was made.
 	// e.g. 'Imperium city Mortox on Hazeron Alpha II in Hazeron, Hazeron Sector'

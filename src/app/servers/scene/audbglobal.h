@@ -410,6 +410,9 @@ public:
 	bool PublishLegacyBuilding(quint32 empire, quint32 id, QString& error) override;
 	QByteArray LegacyBuildingSource(quint32 id, QString& error) override;
 	bool SetLegacySpacecraftPublication(quint32 empire, quint32 runtimeId, bool published, QString& error) override;
+	bool SelectLegacyPirateSpacecraft(bool station, quint8 minTL, quint8 maxTL,
+		quint32 forcedLegacyId, quint32 excludeRuntimeId, quint32 empireId,
+		quint32& runtimeDesignId, QString& error) override;
 	virtual void ScDesignChanged(quint32 designId);
 	virtual void ScDesignDeactivated(quint32 designId);
 	virtual void ScDesignDeleted(quint32 designId);

@@ -39,6 +39,8 @@ protected slots:
 	void KillWildAnimals();
 	void MonsterEncounter();
 	void PirateShip();
+	void LegacyPirateStation();
+	void LegacyPirateShip();
 };
 
 #endif // AuAgentEncounters_H

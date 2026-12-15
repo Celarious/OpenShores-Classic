@@ -1,5 +1,6 @@
 #include "aulegacyscdesign.h"
 #include "aulegacyscprotocol.h"
+#include "aulegacyscstats.h"
 
 #include <QCryptographicHash>
 #include <QRectF>
@@ -90,6 +91,27 @@ bool AuLegacyScDesign::ReadSource(const QByteArray& source, AuLegacyScDesign& ou
 		accepted.m_AuthorCenter = AuPoint(accepted.m_Stats.hullCenter.x(),
 			accepted.m_Stats.hullCenter.y(),
 			(accepted.m_Stats.minimumDeck + accepted.m_Stats.maximumDeck) * AuLegacyShip::DeckHeight / 2.0);
+	}
+	const AuLegacyScStats legacyStats(accepted.m_SourceDesign, accepted.m_Stats);
+	accepted.m_HasValidStats = legacyStats.IsValid();
+	if(accepted.m_HasValidStats)
+	{
+		const AuLegacyShip::Performance& perf = legacyStats.Performance();
+		const int tl = perf.techLevelUsed < 0 ? 0 : (perf.techLevelUsed > 31 ? 31 : perf.techLevelUsed);
+		accepted.m_PirateTechLevel = quint8(tl);
+		const bool hasCrew = accepted.m_Stats.officerBerths > 0 && accepted.m_Stats.crewBerths > 0;
+		const bool hasArmament = !accepted.m_Stats.weaponBays.isEmpty()
+			|| (accepted.m_Stats.turrets > 0 && accepted.m_Stats.troopBerths > 0);
+		// DnSpaceShip::SetDesignInfo @ AuData13.dll 0x17e3b0: ships require >100 m/s^2 (328.08398 ft/s^2).
+		if((perf.structure == 1 || perf.structure == 2)
+			&& hasCrew && hasArmament && perf.maneuverAccelerationFeetPerSecondSquared > 328.08398)
+		{
+			accepted.m_PirateStructure = quint8(perf.structure);
+		}
+		else if((perf.structure == 3 || perf.structure == 4) && hasCrew && hasArmament)
+		{
+			accepted.m_PirateStructure = quint8(perf.structure);
+		}
 	}
 	output = std::move(accepted);
 	return true;

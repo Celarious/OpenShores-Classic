@@ -3067,6 +3067,15 @@ public:
 		Q_UNUSED(empire); Q_UNUSED(runtimeId); Q_UNUSED(published);
 		error = QStringLiteral("The legacy spacecraft publication database is unavailable."); return false;
 	}
+	virtual bool SelectLegacyPirateSpacecraft(bool station, quint8 minTL, quint8 maxTL,
+		quint32 forcedLegacyId, quint32 excludeRuntimeId, quint32 empireId,
+		quint32& runtimeDesignId, QString& error)
+	{
+		Q_UNUSED(station); Q_UNUSED(minTL); Q_UNUSED(maxTL);
+		Q_UNUSED(forcedLegacyId); Q_UNUSED(excludeRuntimeId); Q_UNUSED(empireId);
+		runtimeDesignId = 0;
+		error = QStringLiteral("The legacy spacecraft catalog is unavailable."); return false;
+	}
 
 	// You must override this to use it. See AuDbGlobal.
 	virtual void ScDesignChanged(quint32 designId)

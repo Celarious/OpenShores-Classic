@@ -10238,6 +10238,40 @@ void AuApp::AgentEncounterPirateShip()
 	}
 }
 
+void AuApp::AgentEncounterLegacyPirateStation(quint32 designId)
+{
+	if(IsSingleUserMode())
+	{
+		m_I->AgentEncounter(13, designId);
+	}
+	else
+	{
+		QByteArray ba; QDataStream out(&ba, QIODevice::WriteOnly);
+		out.setVersion(QDataStream::Qt_4_1);
+		out << (quint8)DtChatChannelPacket::PZ_Encounter;
+		out << (quint8)13;                                          // Force-spawn legacy pirate station
+		out << designId;
+		QueueChatPacket(ba);
+	}
+}
+
+void AuApp::AgentEncounterLegacyPirateShip(quint32 designId)
+{
+	if(IsSingleUserMode())
+	{
+		m_I->AgentEncounter(14, designId);
+	}
+	else
+	{
+		QByteArray ba; QDataStream out(&ba, QIODevice::WriteOnly);
+		out.setVersion(QDataStream::Qt_4_1);
+		out << (quint8)DtChatChannelPacket::PZ_Encounter;
+		out << (quint8)14;                                          // Force-spawn legacy pirate ship
+		out << designId;
+		QueueChatPacket(ba);
+	}
+}
+
 void AuApp::AgentRegenPlantDNA(quint8 plantType, qint8 floraZone)
 {
 	if(IsSingleUserMode())

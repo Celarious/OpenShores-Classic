@@ -5380,8 +5380,11 @@ void DaSc::DamageAndDestroy(const QString& reason)
 	{
 		//qDebug() << "DaSc::DamageAndDestroy" << Id() << Name() << "Quietly Kill'd.";
 		// Reset last pirate station spawn time in the system when a pirate station is destroyed to hold them off for a while.
-		//if(IsSpaceStation())
-			//FindParentSolarSystem()->SetLastPirateStation();
+		if(g_Au.IsLegacyGeneration() && IsSpaceStation())
+		{
+			if(DaSolarSystem* solarSys = FindParentSolarSystem())
+				solarSys->SetLastPirateStation();
+		}
 		Kill();
 		return;
 	}
@@ -11743,6 +11746,11 @@ void DaSc::SetupArena(const QString& arenaName, quint8 team, quint8 shipQ, bool 
 // EquipPirate
 void DaSc::SetupPirate(quint32 empireId, quint8 quality)
 {
+	if(g_Au.IsLegacyGeneration() && IsLegacyDebug())
+	{
+		SetupLegacyPirate(empireId, -1);
+		return;
+	}
 	quint8 shipQ = QualityOfDesign();
 	if(shipQ < quality)
 		shipQ = quality;
@@ -11976,6 +11984,257 @@ void DaSc::SetupPirate(quint32 empireId, quint8 quality)
 			BoardCryoTraveller(species);
 		}
 	}
+}
+
+void DaSc::SetupLegacyPirate(quint32 empireId, int targetTL)
+{
+	// 2016 DaSpaceShip::SetupPirate @ AuAtom13.dll 0x4649b0.
+	const quint8 shipQ = quint8(g_Au.Dice().Roll(1, 128, 127));	// 128..255
+	quint8 designTL = 0;
+	m_DesignLock.lockForRead();
+	if(m_Design.LegacyStats() && m_Design.LegacyStats()->IsValid())
+	{
+		const int tl = m_Design.LegacyStats()->Performance().techLevelUsed;
+		designTL = quint8(tl < 0 ? 0 : (tl > 31 ? 31 : tl));
+	}
+	m_DesignLock.unlock();
+	const quint8 shipTL = targetTL >= 0
+		? quint8(qBound(int(designTL), targetTL, 31))
+		: designTL;
+
+	m_SystemsLock.lockForRead();
+	const bool needInit = m_ssaShipSystems.isEmpty()
+		|| !m_ssaShipSystems.HasLegacyTechnology()
+		|| m_ssaShipSystems.SystemTechLevel(SYS_Hull, 0) != shipTL;
+	m_SystemsLock.unlock();
+	if(needInit)
+		InitSystems(shipQ, shipTL);
+
+	RechargeCapacitor();
+	SetGravityDriveState(GD_On);
+	InteriorLightToggle(INTLIGHT_Dim);
+	Refuel(shipQ);
+	ShieldCharge(10000000);
+	Unmoor();
+
+	SetEmpireId(empireId);
+	if(Name().isEmpty())
+		SetName(g_Au.Dice().RandomShipName());
+
+	// 2016 "Where made" string: "%1 at %2 in %3, %4, %5" or "%1 in %2, %3, %4".
+	{
+		QString empireName;
+		const DgData& gd = g_Au.LockDataForRead();
+		gd.EmpireName(empireId, empireName);
+		g_Au.UnlockData();
+		const DaWorld* planet = FindParentPlanetInEnv();
+		const DaSolarSystem* system = FindParentSolarSystemInEnv();
+		const DaSector* sector = FindParentSector();
+		const DaGalaxy* galaxy = FindParentGalaxy();
+		QString whereMade;
+		if(planet && system && sector && galaxy)
+			whereMade = tr("%1 at %2 in %3, %4, %5")
+				.arg(empireName, planet->Name(), system->Name(), sector->Name(), galaxy->Name());
+		else if(system && sector && galaxy)
+			whereMade = tr("%1 in %2, %3, %4")
+				.arg(empireName, system->Name(), sector->Name(), galaxy->Name());
+		else
+			whereMade = empireName;
+		SetWhereMade(whereMade);
+	}
+
+	// Refit any harvester/utility bays into weapon bays (2016 AuAtom13.dll 0x464fe0).
+	{
+		m_DesignLock.lockForRead();
+		const QList<quint16> bayIds = m_Design.WeaponBays().keys();
+		m_DesignLock.unlock();
+		for(quint16 bayId : bayIds)
+		{
+			const COMMODITYID curMod = SystemModule(SYS_Weapon, bayId);
+			if(curMod == CID_AtmosphereCondenserBayModule
+				|| curMod == CID_ProspectorBayModule
+				|| curMod == CID_TractorBeamBayModule
+				|| curMod == CID_ParticleCollectorBayModule
+				|| curMod == CID_SiphonBayModule
+				|| curMod == CID_WildcatterBayModule)
+			{
+				COMMODITYID replacement = CID_BallisticWeaponBayModule;
+				if(shipTL < 3)
+				{
+					static const COMMODITYID lowPool[5] = {
+						CID_BallisticWeaponBayModule, CID_BallisticWeaponBayModule, CID_BallisticWeaponBayModule,
+						CID_WeaponLauncherBayModule, CID_WeaponLauncherBayModule
+					};
+					replacement = lowPool[g_Au.Dice().Roll(1, 5, -1)];
+				}
+				else
+				{
+					static const COMMODITYID highPool[9] = {
+						CID_BallisticWeaponBayModule, CID_BallisticWeaponBayModule,
+						CID_BallisticWeaponBayModule, CID_BallisticWeaponBayModule,
+						CID_EnergyWeaponBayModule, CID_EnergyWeaponBayModule,
+						CID_WeaponLauncherBayModule, CID_WeaponLauncherBayModule, CID_WeaponLauncherBayModule
+					};
+					replacement = highPool[g_Au.Dice().Roll(1, 9, -1)];
+				}
+				AuItem* modItem = AuItem::Create(replacement, shipQ, empireId, 1);
+				if(modItem)
+				{
+					modItem->SetTechLevel(shipTL);
+					InstallSystemModule(AuSysId(SYS_Weapon, bayId), *modItem, 0);
+					delete modItem;
+				}
+			}
+		}
+	}
+
+	// Medical supplies (2016: MedicalKit, Antidote, Antitoxin, Water).
+	{
+		m_DesignLock.lockForRead();
+		const int meds = m_Design.SurgeryUnitCount() + 1;
+		m_DesignLock.unlock();
+		const COMMODITYID medcids[4] = { CID_MedicalKit, CID_Antidote, CID_Antitoxin, CID_Water };
+		for(int i = 0; i < 4; ++i)
+		{
+			AuItem* item = AuItem::Create(medcids[i], shipQ, empireId, meds);
+			if(item)
+			{
+				item->SetTechLevel(shipTL);
+				AddCargo(*item);
+				delete item;
+			}
+		}
+	}
+
+	// Tally ammo-using weapons using live installed modules (including refitted harvester bays).
+	int bcannons = 0, blaunchers = 0, bprojectors = 0, bracks = 0;
+	int tcannons = 0, tlaunchers = 0, tprojectors = 0;
+	QList<QPair<quint16, quint32>> bayList;
+	QList<quint16> turretList;
+	int parkingSpots = 0;
+	m_DesignLock.lockForRead();
+	for(AuScReportSysVolHash::const_iterator bi = m_Design.WeaponBays().cbegin(); bi != m_Design.WeaponBays().cend(); ++bi)
+		bayList.append(QPair<quint16, quint32>(bi.key(), (*bi).Volume()));
+	turretList = m_Design.Turrets().keys();
+	parkingSpots = m_Design.ParkingSpotsTotal();
+	m_DesignLock.unlock();
+
+	for(const auto& bay : bayList)
+	{
+		const COMMODITYID bayMod = SystemModule(SYS_Weapon, bay.first);
+		const double wpnsCuFt = bay.second * CubicFeetPerCubicMeter();
+		switch(bayMod)
+		{
+		case CID_BallisticWeaponBayModule:
+			bcannons += AuScDesign::BayWeaponCannons(wpnsCuFt);
+			break;
+		case CID_EnergyWeaponBayModule:
+			bprojectors += AuScDesign::BayWeaponProjectors(wpnsCuFt);
+			break;
+		case CID_WeaponDeploymentBayModule:
+			bracks += AuScDesign::BayWeaponEjectorRacks(wpnsCuFt);
+			break;
+		case CID_WeaponLauncherBayModule:
+			blaunchers += AuScDesign::BayWeaponLaunchers(wpnsCuFt);
+			break;
+		default:
+			break;
+		}
+	}
+	for(quint16 turretId : turretList)
+	{
+		const COMMODITYID turretMod = SystemModule(SYS_Turret, turretId);
+		switch(turretMod)
+		{
+		case CID_WeaponLauncherTurretModule: tlaunchers++; break;
+		case CID_BallisticWeaponTurretModule: tcannons++; break;
+		case CID_EnergyWeaponTurretModule: tprojectors++; break;
+		default: break;
+		}
+	}
+	if(parkingSpots > 0)
+	{
+		if(tlaunchers) tlaunchers += parkingSpots;
+		if(tcannons) tcannons += parkingSpots;
+		if(tprojectors) tprojectors += parkingSpots;
+		if(bracks) bracks += parkingSpots;
+	}
+
+	QHash<COMMODITYID, int> ammoNeeded;
+	if(bcannons || tcannons)
+	{
+		const int cannons = bcannons + tcannons;
+		if(g_Au.Dice().Roll(1, 3) == 1) ammoNeeded.insert(CID_HeavyArmsAmmoPiRa, cannons * 10);
+		if(g_Au.Dice().Roll(1, 3) == 1) ammoNeeded.insert(CID_HeavyArmsAmmoPiAc, cannons * 10);
+		if(g_Au.Dice().Roll(1, 3) == 1) ammoNeeded.insert(CID_HeavyArmsAmmoPiBl, cannons * 10);
+		ammoNeeded.insert(CID_HeavyArmsAmmoPi, cannons * 10);
+	}
+	if(bracks)
+	{
+		if(g_Au.Dice().Roll(1, 5) == 1) ammoNeeded.insert(CID_BombBlRa, bracks * 10);
+		if(g_Au.Dice().Roll(1, 5) == 1) ammoNeeded.insert(CID_BombBlPi, bracks * 10);
+		if(g_Au.Dice().Roll(1, 5) == 1) ammoNeeded.insert(CID_BombElSt, bracks * 10);
+		if(g_Au.Dice().Roll(1, 5) == 1) ammoNeeded.insert(CID_BombSuPo, bracks * 10);
+		if(g_Au.Dice().Roll(1, 5) == 1) ammoNeeded.insert(CID_BombSlCr, bracks * 10);
+		ammoNeeded.insert(CID_BombBl, bracks * 10);
+	}
+	if(bprojectors || tprojectors)
+	{
+		// 2016 TL-gated projector ammo selection (AuAtom13.dll 0x465d80).
+		const int projectors = bprojectors + tprojectors;
+		if(shipTL > 28 && g_Au.Dice().Roll(1, 9) == 1) ammoNeeded.insert(CID_CompressorBeam, projectors);
+		if(shipTL > 24 && g_Au.Dice().Roll(1, 9) == 1) ammoNeeded.insert(CID_DisintegratorRay, projectors);
+		if(shipTL > 22 && g_Au.Dice().Roll(1, 9) == 1) ammoNeeded.insert(CID_ProtonBeam, projectors);
+		if(shipTL > 14 && g_Au.Dice().Roll(1, 9) == 1) ammoNeeded.insert(CID_DisruptorBeam, projectors);
+		if(shipTL > 11 && g_Au.Dice().Roll(1, 9) == 1) ammoNeeded.insert(CID_StasisBeam, projectors);
+		if(shipTL > 6 && g_Au.Dice().Roll(1, 9) == 1) ammoNeeded.insert(CID_ErgRay, projectors);
+		if(shipTL > 5 && g_Au.Dice().Roll(1, 9) == 1) ammoNeeded.insert(CID_HeatRay, projectors);
+		if(shipTL > 4 && g_Au.Dice().Roll(1, 9) == 1) ammoNeeded.insert(CID_FreezeRay, projectors);
+		if(shipTL > 3 && g_Au.Dice().Roll(1, 9) == 1) ammoNeeded.insert(CID_NeutronBeam, projectors);
+		ammoNeeded.insert(CID_ElectronBeam, projectors);
+	}
+	if(blaunchers)
+	{
+		if(g_Au.Dice().Roll(1, 5) == 1) ammoNeeded.insert(CID_LargeRocketBuDi, blaunchers * 10);
+		if(g_Au.Dice().Roll(1, 5) == 1) ammoNeeded.insert(CID_LargeRocketBlBu, blaunchers * 10);
+		if(g_Au.Dice().Roll(1, 5) == 1) ammoNeeded.insert(CID_LargeMissileSlPo, blaunchers * 10);
+		if(g_Au.Dice().Roll(1, 5) == 1) ammoNeeded.insert(CID_LargeMissileBlBu, blaunchers * 10);
+		if(g_Au.Dice().Roll(1, 5) == 1) ammoNeeded.insert(CID_LargeMissileBl, blaunchers * 10);
+		ammoNeeded.insert(CID_LargeRocketBl, blaunchers * 10);
+	}
+	if(tlaunchers)
+	{
+		if(g_Au.Dice().Roll(1, 5) == 1) ammoNeeded.insert(CID_SmallMissileCrFr, tlaunchers * 10);
+		if(g_Au.Dice().Roll(1, 5) == 1) ammoNeeded.insert(CID_SmallMissileBlBu, tlaunchers * 10);
+		if(g_Au.Dice().Roll(1, 5) == 1) ammoNeeded.insert(CID_SmallRocketSlPi, tlaunchers * 10);
+		if(g_Au.Dice().Roll(1, 5) == 1) ammoNeeded.insert(CID_SmallRocketBlBu, tlaunchers * 10);
+		if(g_Au.Dice().Roll(1, 5) == 1) ammoNeeded.insert(CID_SmallMissileBl, tlaunchers * 10);
+		ammoNeeded.insert(CID_SmallRocketBl, tlaunchers * 10);
+	}
+	if(!ammoNeeded.isEmpty())
+	{
+		int totalAmmoWanted = 0;
+		for(QHash<COMMODITYID, int>::const_iterator ai = ammoNeeded.cbegin(); ai != ammoNeeded.cend(); ++ai)
+			totalAmmoWanted += *ai;
+		if(totalAmmoWanted > 0)
+		{
+			const quint32 halfHold = CargoCapacityVolume() / 2;
+			for(QHash<COMMODITYID, int>::const_iterator ai = ammoNeeded.cbegin(); ai != ammoNeeded.cend(); ++ai)
+			{
+				quint32 roundsToLoad = quint32((quint64(halfHold) * quint64(*ai)) / quint64(totalAmmoWanted));
+				if(!roundsToLoad) roundsToLoad = 1;
+				AuItem* item = AuItem::Create(ai.key(), shipQ, empireId, roundsToLoad);
+				if(item)
+				{
+					item->SetTechLevel(shipTL);
+					AddCargo(*item);
+					delete item;
+				}
+			}
+		}
+	}
+
+	LoadPirateCrew(empireId);
 }
 
 void DaSc::SetupLostAtlantis(quint32 empireId, quint8 quality, const AuSpecies& crewSpecies)
@@ -12518,6 +12777,24 @@ quint8 DaSc::QualityOfDesign() const
 	return v;
 }
 
+quint8 DaSc::LegacyTechLevel() const
+{
+	m_SystemsLock.lockForRead();
+	if(m_ssaShipSystems.HasLegacyTechnology())
+	{
+		const quint8 tl = m_ssaShipSystems.SystemTechLevel(SYS_Hull, 0);
+		m_SystemsLock.unlock();
+		return tl > 31 ? quint8(31) : tl;
+	}
+	m_SystemsLock.unlock();
+	m_DesignLock.lockForRead();
+	int tl = 0;
+	if(m_Design.LegacyStats() && m_Design.LegacyStats()->IsValid())
+		tl = m_Design.LegacyStats()->Performance().techLevelUsed;
+	m_DesignLock.unlock();
+	return quint8(tl < 0 ? 0 : (tl > 31 ? 31 : tl));
+}
+
 bool DaSc::TestTransportLocation(const AuPoint& loc) const
 {
 	quint16 inVoid = 0;
@@ -12819,6 +13096,11 @@ void DaSc::Tock(const AuTime& last, const AuTime& now, const AuScripts& scripts,
 	{
 		if(!m_Tocked)
 		{
+			if(g_Au.IsLegacyGeneration() && !IsPirate() && !InArena() && !InDesignEnvironment())
+			{
+				if(DaSolarSystem* system = dynamic_cast<DaSolarSystem*>(FindEnvironmentAtom()))
+					system->SetLegacyNonPirateShipPresent(LegacyTechLevel());
+			}
 			if(!InDesignEnvironment()) MonitorCommChannels();
 			InvalidateEnvironmentRecursive();
 			m_Tocked = true;
@@ -12866,9 +13148,59 @@ void DaSc::Tock(const AuTime& last, const AuTime& now, const AuScripts& scripts,
 		ApplyLegacyEnvironmentalDamage(last, now);
 		// DaSpaceShip::Tock (0x46d6e0) resupplies stations hourly. The
 		// Legacy tick bypasses DaVessel::Tock, which normally schedules this.
-		if(IsSpaceStation() && g_Au.m_EnableStationResupply
+		if(IsSpaceStation() && !IsPirate() && g_Au.m_EnableStationResupply
 			&& last.IsNewPeriod(now, d_MSecPerHr, Id().GetID()))
 			RepairAndResupplyStation();
+		// 2016 Legacy pirate encounters (station spawning/upgrades and station-launched ships).
+		if(g_Au.IsLegacyGeneration() && !IsInSpacecraft() && !IsCoveredByATC()
+			&& !IsPirateCommander() && !InArena() && IsInAnyScene() && DaAtom::FindPersonOnLine())
+		{
+			const int period = IsMoving() ? (d_MSecPerMin * 12) : (d_MSecPerMin * 36);
+			if(last.IsNewPeriod(now, period, Id().GetID()))
+			{
+				if(DaSolarSystem* pmyss = dynamic_cast<DaSolarSystem*>(FindEnvironmentAtom()))
+				{
+					pmyss->SetLegacyNonPirateShipPresent(LegacyTechLevel());
+					if(!pmyss->Is(ParentId()))
+					{
+						pmyss->LegacyPirateStationEncounter(this);
+						pmyss->LegacyPirateShipEncounter(this);
+					}
+				}
+			}
+		}
+		// 2016 DaSpaceShip::Tock (0x46fa40) pirate auto-scuttle and off-scene scuttle execution.
+		if(g_Au.IsLegacyGeneration() && !IsInAnyScene() && !InArena())
+		{
+			if(MissionOrderType() == AuMissionOrder::Scuttle)
+			{
+				DoScuttleOrder();
+			}
+			else if(IsPirateWithFreeWill())
+			{
+				if(IsSpaceStation())
+				{
+					if(CreatedTime().ElapsedMin() > 7 * 24 * 60)
+					{
+						qDebug() << "DaSc::Tock" << Id() << Name() << "Pirate station design" << DesignId()
+							<< "alive for over a week, scuttle in 10 sec.." << SubatomCount();
+						MissionScuttle(10);
+					}
+				}
+				else if(PosChangeTime().ElapsedMin() > 15)
+				{
+					qDebug() << "DaSc::Tock" << Id() << Name() << "Pirate ship design" << DesignId()
+						<< "hasn't moved in 15 minutes, scuttle in 60 sec." << SubatomCount();
+					MissionScuttle(60);
+				}
+				else if(CreatedTime().ElapsedMin() > 60)
+				{
+					qDebug() << "DaSc::Tock" << Id() << Name() << "Pirate ship design" << DesignId()
+						<< "alive for an hour, scuttle in 30 sec." << SubatomCount();
+					MissionScuttle(30);
+				}
+			}
+		}
 		tockTrans.Add(DtTockTransaction(__FILE__, __LINE__, now));
 		return;
 	}
