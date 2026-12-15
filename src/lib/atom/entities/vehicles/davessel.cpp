@@ -17458,6 +17458,7 @@ void DaVessel::DestroyShip(const QString& reason)
 		GoDormant();
 	else
 		Kill();										// Destroy this ship and everything still aboard.
+	g_Au.PostCriticalUpdates();
 }
 
 void DaVessel::GoDormant()

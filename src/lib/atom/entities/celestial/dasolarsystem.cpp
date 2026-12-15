@@ -4406,6 +4406,7 @@ int DaSolarSystem::PirateEncounterBase(DaVessel* victim, bool agentTriggered)
 	// Note the presence of pirates.
 	SetLastPirateShip();
 	ExploredBy(empireId);
+	g_Au.PostCriticalUpdates();
 	return ret;
 }
 
@@ -4628,6 +4629,7 @@ int DaSolarSystem::LegacyPirateStationEncounterNow(DaAtomList& stations, quint32
 	g_Au.AtomAdded(station->Id());
 	station->SetNormal();
 	station->TickTockRecursive();
+	g_Au.PostCriticalUpdates();
 
 	SetLastPirateStation();
 	ExploredBy(empireId);
@@ -4710,18 +4712,19 @@ void DaSolarSystem::UpgradeLegacyPirateStations(DaAtomList& stations)
 		}
 
 		// Replace old station in-place with upgraded station at nextTL.
-		oldStation->Kill();
 		upgraded->SetPosAndOrient(AuAtomPos(hostParent->Id(), oldTransform));
 		ether->AddAtom(upgraded);
 		if(!upgraded->SetDesign(report))
 		{
-			upgraded->Kill();
+			hostParent->TrashSubatom(upgraded->Id());
 			continue;
 		}
+		oldStation->Kill();
 		upgraded->SetupLegacyPirate(empireId, nextTL);
 		g_Au.AtomAdded(upgraded->Id());
 		upgraded->SetNormal();
 		upgraded->TickTockRecursive();
+		g_Au.PostCriticalUpdates();
 		stations[i] = upgraded;
 		qDebug() << "DaSolarSystem::UpgradeLegacyPirateStations" << *this << "at" << hostParent->Name()
 			<< "upgraded pirate station" << *upgraded << "design" << upgraded->DesignId()
@@ -4881,6 +4884,7 @@ int DaSolarSystem::LegacyPirateShipEncounterNow(DaVessel* victim, quint32 forced
 
 	SetLastPirateShip();
 	ExploredBy(empireId);
+	g_Au.PostCriticalUpdates();
 
 	if(details)
 	{

@@ -1049,6 +1049,10 @@ public:
 		Q_ASSERT(false);	// You must override this function to use it. See AuDbGlobal
 	}
 
+	virtual void PostCriticalUpdates()
+	{
+	}
+
 	inline int BuildingViewRange() const
 	{
 		return m_BuildingViewRange;

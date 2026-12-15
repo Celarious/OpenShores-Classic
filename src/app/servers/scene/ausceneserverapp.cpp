@@ -62,6 +62,25 @@ quint64 s_AllocatedGlobal = 0;
 quint64 s_FreedGlobal = 0;
 #endif
 
+namespace
+{
+volatile sig_atomic_t g_PendingSignal = 0;
+}
+
+void AuSceneServerApp::QueueSignal(int value)
+{
+	g_PendingSignal = value;
+}
+
+void AuSceneServerApp::CheckPendingSignal()
+{
+	const sig_atomic_t sig = g_PendingSignal;
+	if(!sig)
+		return;
+	g_PendingSignal = 0;
+	HandleSignal(int(sig));
+}
+
 AuSceneServerApp::AuSceneServerApp(int& argc, char** argv) : QCoreApplication(argc, argv)
 {
 	m_GenerateAllGalaxies = true;
@@ -74,7 +93,9 @@ AuSceneServerApp::AuSceneServerApp(int& argc, char** argv) : QCoreApplication(ar
 	m_Etherium = 0;
 	m_JobOfferLast.start();				// Start the clock on job offer acceptance.
 	m_ModelCache = 0;
+	m_ShuttingDown = false;
 	m_ShutdownSeconds = 0;	// 0 until we are shutting down.
+	m_SignalTimer = 0;
 	m_tClientChannel = 0;
 	m_tDb = 0;			// Keeps local data in sync with the database.
 	m_timer = 0;
@@ -427,6 +448,10 @@ AuSceneServerApp::~AuSceneServerApp()
 
 void AuSceneServerApp::StartThreads()
 {
+	m_SignalTimer = new QTimer(this);
+	connect(m_SignalTimer, SIGNAL(timeout()), SLOT(CheckPendingSignal()));
+	m_SignalTimer->start(100);
+
 	m_timer = new QTimer(this);
 	connect(m_timer, SIGNAL(timeout()), SLOT(UpdateStats()));
 	m_timer->start(d_MSecPerSec);
@@ -850,10 +875,34 @@ void AuSceneServerApp::StartThreads()
 
 void AuSceneServerApp::StopThreads()
 {
-	m_timer->stop();
-	m_timer->deleteLater();
+	if(m_SignalTimer)
+	{
+		m_SignalTimer->stop();
+		m_SignalTimer->deleteLater();
+		m_SignalTimer = 0;
+	}
+	if(m_timer)
+	{
+		m_timer->stop();
+		m_timer->deleteLater();
+		m_timer = 0;
+	}
 
-	// Shut down database first. We may need every remaining moment to save our data.
+	// Stop simulation Tick/Tock threads before flushing the database so no atom
+	// changes or deletions occur after DtDb takes its final snapshot.
+	if(g_Au.AtomManagerDispatch())
+	{
+		if(g_Au.m_LogMessages & LOG_Thread)
+			qDebug("AuSceneServerApp::StopThreads - Discarding assignments");
+
+		delete g_Au.AtomManagerDispatch();
+		g_Au.SetAtomManagerDispatch(0);
+
+		if(g_Au.m_LogMessages & LOG_Thread)
+			qDebug("AuSceneServerApp::StopThreads - Assignments discarded");
+	}
+
+	// Shut down database before closing boss channels so all pending state is committed.
 	if(m_tDb)
 	{
 		if(g_Au.m_LogMessages & LOG_Thread)
@@ -862,11 +911,12 @@ void AuSceneServerApp::StopThreads()
 		// Disconnect 'finished' signal so DbFinishedInit doesn't get called.
 		disconnect(m_tDb, SIGNAL(finished()));
 
-		m_tDb->deleteLater();
-		m_tDb->Kill();
-		qDebug() << "Waiting indefinitely for the Database thread to finish." << m_tDb;
-		m_tDb->wait();			// Wait indefinitely for the database thread to finish saving.
+		DtDb* dbThread = m_tDb;
 		m_tDb = 0;
+		dbThread->deleteLater();
+		dbThread->Kill();
+		qDebug() << "Waiting indefinitely for the Database thread to finish." << dbThread;
+		dbThread->wait();		// Wait indefinitely for the database thread to finish saving.
 		qDebug() << "Database thread finished.";
 	}
 
@@ -955,19 +1005,6 @@ void AuSceneServerApp::StopThreads()
 			if(g_Au.m_LogMessages & LOG_Thread)
 				qDebug("AuSceneServerApp::StopThreads - Trash stopped");
 		}
-	}
-
-	// Discard my assignments and stop their threads.
-	if(g_Au.AtomManagerDispatch())
-	{
-		if(g_Au.m_LogMessages & LOG_Thread)
-			qDebug("AuSceneServerApp::StopThreads - Discarding assignments");
-
-		delete g_Au.AtomManagerDispatch();
-		g_Au.SetAtomManagerDispatch(0);
-
-		if(g_Au.m_LogMessages & LOG_Thread)
-			qDebug("AuSceneServerApp::StopThreads - Assignments discarded");
 	}
 }
 
@@ -1276,6 +1313,9 @@ void AuSceneServerApp::ReadPendingDatagrams()
 
 void AuSceneServerApp::Shutdown()
 {
+	if(m_ShuttingDown)
+		return;
+	m_ShuttingDown = true;
 	//if(g_Au.m_LogMessages & LOG_Thread)
 		//qDebug("AuSceneServerApp::Shutdown - Stopping threads.");
 	StopThreads();

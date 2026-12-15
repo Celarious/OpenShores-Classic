@@ -730,7 +730,8 @@ public:
 
 	DhSceneServer DeferSceneToManager() const;
 
-	void HandleSignal(int value);	// Handles a signal caught in main.cpp.
+	static void QueueSignal(int value);	// Async-signal-safe entry point from main.cpp.
+	void HandleSignal(int value);	// Handles a queued signal safely on the Qt event loop.
 
 	bool IsSectorAssigned(const AuId& idSector);
 
@@ -1702,6 +1703,7 @@ protected:
 	void UnloadUnusedData();
 
 protected slots:
+	void CheckPendingSignal();
 	void ClientChannelLost();
 	void DbFinishedInit();
 	void RequestStatusUpdate();
@@ -1714,6 +1716,7 @@ private:
 	DgData*								m_Data;
 	AuEther*							m_Etherium;				// The global etherium.
 	AuGLModelCache*						m_ModelCache;
+	QTimer*								m_SignalTimer;
 	QTimer*								m_timer;
 	AuElapsedTimer						m_tmBalance;			// Time of last load balance.
 	AuElapsedTimer						m_tmUnload;				// Time of last unload of unused data.
@@ -1796,6 +1799,7 @@ private:
 	QList<AuHengeTeleportDestQuery>	m_HengeTeleportDestQueries;	// Unresolved henge destination queries.
 
 	// Shutdown
+	bool			m_ShuttingDown;		// Guards StopThreads/Shutdown against re-entrancy.
 	QString			m_ShutdownHalt;		// Final message to send when shutting down.
 	int				m_ShutdownSeconds;	// Seconds remaining to shutdown upon ordered to shutdown. 0 when not shutting down.
 	QString			m_ShutdownWarn;		// Message to send during incremental warnings.

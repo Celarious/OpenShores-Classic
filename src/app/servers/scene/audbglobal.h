@@ -365,7 +365,7 @@ public:
 	virtual void OpenChannel(const QString& channelName, AuCommStdChannel::SCOPE scope, const AuId& idFrom, const QString& fromName,
 			const AuId& fromSector, GALAXY fromGalaxy, const AuId& idTo, bool connectBeyondSolarSystem);
 
-	void PostCriticalUpdates();
+	virtual void PostCriticalUpdates();
 
 	virtual void RateBlueprintBd(const AuExchangeRatingRec& rating);
 

@@ -5396,6 +5396,7 @@ void DaSc::DamageAndDestroy(const QString& reason)
 				solarSys->SetLastPirateStation();
 		}
 		Kill();
+		g_Au.PostCriticalUpdates();
 		return;
 	}
 
@@ -12030,7 +12031,7 @@ void DaSc::SetupLegacyPirate(quint32 empireId, int targetTL)
 	SetEmpireId(empireId);
 	if(IsNew())
 		SetNotNew();
-	if(Name().isEmpty())
+	if(AssignedName().isEmpty())
 		SetName(g_Au.Dice().RandomShipName());
 
 	// 2016 "Where made" string: "%1 at %2 in %3, %4, %5" or "%1 in %2, %3, %4".

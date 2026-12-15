@@ -17,8 +17,7 @@
 
 void SignalHandler(int value)
 {
-	if(auSceneServerApp)
-		auSceneServerApp->HandleSignal(value);
+	AuSceneServerApp::QueueSignal(value);
 }
 
 int main(int argc, char** argv)
@@ -27,12 +26,12 @@ int main(int argc, char** argv)
 	Q_INIT_RESOURCE(AuShipTex0);
 	int returnValue = 0;
 	{
-		// Install signal handler(s).
+		// Install async-signal-safe signal handler(s).
 		signal(SIGINT, SignalHandler);	// Termination waits for db save to finish.
 		signal(SIGTERM, SignalHandler);	// Termination waits for db save to finish.
 #if !defined(Q_OS_WIN)
-		signal(SIGPIPE, SignalHandler);	// Broken pipe gets ignored.
-		signal(SIGHUP, SignalHandler);	// Hangup gets ignored.
+		signal(SIGPIPE, SIG_IGN);		// Broken pipe gets ignored without clobbering pending shutdown signals.
+		signal(SIGHUP, SIG_IGN);		// Hangup gets ignored without clobbering pending shutdown signals.
 		signal(SIGQUIT, SignalHandler);	// Termination waits for db save to finish.
 #endif
 
