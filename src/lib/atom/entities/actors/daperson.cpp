@@ -2719,13 +2719,17 @@ void DaPerson::RenderScene(const AuMatrix4x4& projection, const AuMatrix4x4& far
 							if(targetShip)
 							{
 								// Test all modules.
-								for(int modcid=CID_Invalid; modcid<CID_Count; modcid++)
-									if(DbCommodity::IsModule((COMMODITYID)modcid))
+								const QList<COMMODITYID> activeIds = g_Au.ActiveCommodityIds();
+								for(QList<COMMODITYID>::const_iterator it = activeIds.constBegin(); it != activeIds.constEnd(); ++it)
+								{
+									const COMMODITYID modcid = *it;
+									if(DbCommodity::IsModule(modcid))
 									{
-										needed = targetShip->AssessDamage(targetPart, (COMMODITYID)modcid);
+										needed = targetShip->AssessDamage(targetPart, modcid);
 										if(needed)
 											break;
 									}
+								}
 							}
 							vals.append(needed);
 						}
@@ -13380,9 +13384,12 @@ AuItem* DaPerson::UseItemOnTarget(AuItem* item, const AuId& target, unsigned int
 			case CID_Pliers:
 			case CID_Wrench:
 				// Modules
-				for(int modcid=CID_Invalid; modcid<CID_Count; modcid++)
-					if(DbCommodity::IsModule((COMMODITYID)modcid))
-						repairCIDs.append((COMMODITYID)modcid);
+				{
+					const QList<COMMODITYID> activeIds = g_Au.ActiveCommodityIds();
+					for(QList<COMMODITYID>::const_iterator it = activeIds.constBegin(); it != activeIds.constEnd(); ++it)
+						if(DbCommodity::IsModule(*it))
+							repairCIDs.append(*it);
+				}
 				break;
 			case CID_SolderIron:
 				repairCIDs.append(CID_ElectronicPart);
@@ -13415,6 +13422,12 @@ AuItem* DaPerson::UseItemOnTarget(AuItem* item, const AuId& target, unsigned int
 								AuItem* removedPart = AuItem::Create(*rci, quality, ship->EmpireId());
 								if(removedPart)
 								{
+									if(g_Au.IsLegacyGeneration())
+									{
+										const quint8 partTechLevel = ship->LockSystems().SystemTechLevel(sysId.System(), sysId.Which());
+										ship->UnlockSystems();
+										removedPart->SetTechLevel(partTechLevel);
+									}
 									if(!AddGearItemNoLock(m_Gear, *removedPart))
 									{
 										// Replace the part; it won't fit in my inventory.
