@@ -27,6 +27,71 @@ QString AuLoginAttempt::AccountTypeName() const
 	return AcctTypeName(m_AccountType);
 }
 
+AuLoginAttempt::AuLoginAttempt(const AuLoginAttempt& c)
+{
+	m_AccountExpiry = c.m_AccountExpiry;
+	m_AccountType = c.m_AccountType;
+	m_ClientName = c.m_ClientName;
+	m_ConfirmNum = c.m_ConfirmNum;
+	m_Name = c.m_Name;
+	m_PassCrypt = c.m_PassCrypt;
+	m_PlayerId = c.m_PlayerId;
+	m_Result = c.m_Result;
+	m_ServerId = c.m_ServerId;
+	m_TestCredentialsOnly = c.m_TestCredentialsOnly;
+	for(int u=0; u<6; u++)
+	{
+		m_UnitArmor[u] = c.m_UnitArmor[u];
+		m_UnitClothes[u] = c.m_UnitClothes[u];
+		m_UnitDNA[u] = c.m_UnitDNA[u] ? c.m_UnitDNA[u]->Clone() : 0;
+		m_UnitGender[u] = c.m_UnitGender[u];
+		m_UnitHand[u] = c.m_UnitHand[u];
+		m_UnitHair[u] = c.m_UnitHair[u];
+		m_UnitHat[u] = c.m_UnitHat[u];
+		m_UnitId[u] = c.m_UnitId[u];
+		m_UnitName[u] = c.m_UnitName[u];
+		m_UnitShave[u] = c.m_UnitShave[u];
+		m_UnitVisor[u] = c.m_UnitVisor[u];
+	}
+}
+
+AuLoginAttempt& AuLoginAttempt::operator=(const AuLoginAttempt& c)
+{
+	if(this == &c)
+		return *this;
+
+	m_AccountExpiry = c.m_AccountExpiry;
+	m_AccountType = c.m_AccountType;
+	m_ClientName = c.m_ClientName;
+	m_ConfirmNum = c.m_ConfirmNum;
+	m_Name = c.m_Name;
+	m_PassCrypt = c.m_PassCrypt;
+	m_PlayerId = c.m_PlayerId;
+	m_Result = c.m_Result;
+	m_ServerId = c.m_ServerId;
+	m_TestCredentialsOnly = c.m_TestCredentialsOnly;
+	for(int u=0; u<6; u++)
+	{
+		if(m_UnitDNA[u])
+		{
+			delete m_UnitDNA[u];
+			m_UnitDNA[u] = 0;
+		}
+		m_UnitArmor[u] = c.m_UnitArmor[u];
+		m_UnitClothes[u] = c.m_UnitClothes[u];
+		m_UnitDNA[u] = c.m_UnitDNA[u] ? c.m_UnitDNA[u]->Clone() : 0;
+		m_UnitGender[u] = c.m_UnitGender[u];
+		m_UnitHand[u] = c.m_UnitHand[u];
+		m_UnitHair[u] = c.m_UnitHair[u];
+		m_UnitHat[u] = c.m_UnitHat[u];
+		m_UnitId[u] = c.m_UnitId[u];
+		m_UnitName[u] = c.m_UnitName[u];
+		m_UnitShave[u] = c.m_UnitShave[u];
+		m_UnitVisor[u] = c.m_UnitVisor[u];
+	}
+	return *this;
+}
+
 AuLoginAttempt::~AuLoginAttempt()
 {
 	for(int u=0; u<6; u++)
@@ -48,7 +113,17 @@ AuLoginSteamAttempt::AuLoginSteamAttempt(unsigned int serverId, const QString& c
 	m_ServerId = serverId;
 	m_TestCredentialsOnly = testCredentialsOnly;
 	for(int u=0; u<6; u++)
+	{
+		m_UnitArmor[u] = CID_Invalid;
+		m_UnitClothes[u] = CID_Invalid;
 		m_UnitDNA[u] = 0;
+		m_UnitGender[u] = Male;
+		m_UnitHand[u] = RightHanded;
+		m_UnitHair[u] = 0;
+		m_UnitHat[u] = CID_Invalid;
+		m_UnitShave[u] = 0;
+		m_UnitVisor[u] = 0;
+	}
 
 	// Decipher the steam ticket.
 	quint8 rgubTicketDecrypted[1024];
@@ -81,6 +156,69 @@ AuLoginSteamAttempt::AuLoginSteamAttempt(unsigned int serverId, const QString& c
 	}
 	else
 		m_Result = BadKey;
+}
+
+AuLoginSteamAttempt::AuLoginSteamAttempt(const AuLoginSteamAttempt& c)
+{
+	m_AccountExpiry = c.m_AccountExpiry;
+	m_AccountType = c.m_AccountType;
+	m_ClientName = c.m_ClientName;
+	m_ConfirmNum = c.m_ConfirmNum;
+	m_SteamId = c.m_SteamId;
+	m_PlayerId = c.m_PlayerId;
+	m_Result = c.m_Result;
+	m_ServerId = c.m_ServerId;
+	m_TestCredentialsOnly = c.m_TestCredentialsOnly;
+	for(int u=0; u<6; u++)
+	{
+		m_UnitArmor[u] = c.m_UnitArmor[u];
+		m_UnitClothes[u] = c.m_UnitClothes[u];
+		m_UnitDNA[u] = c.m_UnitDNA[u] ? c.m_UnitDNA[u]->Clone() : 0;
+		m_UnitGender[u] = c.m_UnitGender[u];
+		m_UnitHand[u] = c.m_UnitHand[u];
+		m_UnitHair[u] = c.m_UnitHair[u];
+		m_UnitHat[u] = c.m_UnitHat[u];
+		m_UnitId[u] = c.m_UnitId[u];
+		m_UnitName[u] = c.m_UnitName[u];
+		m_UnitShave[u] = c.m_UnitShave[u];
+		m_UnitVisor[u] = c.m_UnitVisor[u];
+	}
+}
+
+AuLoginSteamAttempt& AuLoginSteamAttempt::operator=(const AuLoginSteamAttempt& c)
+{
+	if(this == &c)
+		return *this;
+
+	m_AccountExpiry = c.m_AccountExpiry;
+	m_AccountType = c.m_AccountType;
+	m_ClientName = c.m_ClientName;
+	m_ConfirmNum = c.m_ConfirmNum;
+	m_SteamId = c.m_SteamId;
+	m_PlayerId = c.m_PlayerId;
+	m_Result = c.m_Result;
+	m_ServerId = c.m_ServerId;
+	m_TestCredentialsOnly = c.m_TestCredentialsOnly;
+	for(int u=0; u<6; u++)
+	{
+		if(m_UnitDNA[u])
+		{
+			delete m_UnitDNA[u];
+			m_UnitDNA[u] = 0;
+		}
+		m_UnitArmor[u] = c.m_UnitArmor[u];
+		m_UnitClothes[u] = c.m_UnitClothes[u];
+		m_UnitDNA[u] = c.m_UnitDNA[u] ? c.m_UnitDNA[u]->Clone() : 0;
+		m_UnitGender[u] = c.m_UnitGender[u];
+		m_UnitHand[u] = c.m_UnitHand[u];
+		m_UnitHair[u] = c.m_UnitHair[u];
+		m_UnitHat[u] = c.m_UnitHat[u];
+		m_UnitId[u] = c.m_UnitId[u];
+		m_UnitName[u] = c.m_UnitName[u];
+		m_UnitShave[u] = c.m_UnitShave[u];
+		m_UnitVisor[u] = c.m_UnitVisor[u];
+	}
+	return *this;
 }
 
 AuLoginSteamAttempt::~AuLoginSteamAttempt()

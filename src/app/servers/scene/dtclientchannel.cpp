@@ -908,18 +908,21 @@ bool DtClientChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			quint8 msgType;
 			block >> msgType;
 			AuCommPacket* msg = AuCommPacket::CreateCommPacket((AuCommPacket::TYPE)msgType);
-			block >> *msg;
+			if(msg)
+			{
+				block >> *msg;
 
-			// Bundle the message into a byte array so it can be emitted as a signal.
-			QByteArray bamsg;
-			QDataStream out(&bamsg, QIODevice::WriteOnly);
-			out.setVersion(QDataStream::Qt_4_1);
-			out << msgType;
-			out << *msg;
-			delete msg;
+				// Bundle the message into a byte array so it can be emitted as a signal.
+				QByteArray bamsg;
+				QDataStream out(&bamsg, QIODevice::WriteOnly);
+				out.setVersion(QDataStream::Qt_4_1);
+				out << msgType;
+				out << *msg;
+				delete msg;
 
-			// This message is on the way down the server chain since it arrived on the client channel.
-			emit ChatDown(bamsg);
+				// This message is on the way down the server chain since it arrived on the client channel.
+				emit ChatDown(bamsg);
+			}
 		}
 		break;
 

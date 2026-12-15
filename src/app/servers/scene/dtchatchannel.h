@@ -479,6 +479,8 @@ private:
 
 	void TradeAgreementDelete(const AuTradeAgreement& ta, const AuId& opBd);	// at bd
 
+	bool IsSquelched(const AuId& id) const;
+
 	// Returns the current galaxy containing UnitId
 	// Must lock root to acquire this.
 	GALAXY UnitGalaxy() const;
@@ -494,6 +496,7 @@ private:
 	AuEmojiList							m_Emojis;				// Emojis with player visage customizations.
 	AuServerInterface*					m_I;
 	quint32								m_idPlayer;				// Id of player in login database.
+	mutable QReadWriteLock				m_rwSquelchIds;			// Guards m_SquelchIds.
 	unordered_map<AuId, bool, AuIdHash>	m_SquelchIds;			// List of contact Ids that are being squelched
 	QString								m_UnitName;
 

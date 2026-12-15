@@ -3688,23 +3688,16 @@ void DtDb::LoadAssignedAtoms()
 						arrived->SetModified();					// Trigger save of arriving atom with nu parent id.
 						arrived->SetInScene();					// Keep wild animals alive a bit longer.
 
-						// Insure subatoms that show up subordinate to the atom that arrived are not already in my data.
-						DaAtomList subatoms;
-						arrived->ListSubatomsRecursive(subatoms);
-						for(DaAtomList::const_iterator pi = subatoms.cbegin(); pi != subatoms.cend(); pi++)
+						if(g_Au.m_LogMessages & LOG_Travel)
 						{
-							DaAtom* atom = *pi;
-
-							// Delete old atom (if any) to replace it with fresh data.
-							ether.TrashAtom(atom->Id());
-
-							// Replace the nu atom subordinate to its proper parent.
-							ether.AddAtom(atom);
-							if(g_Au.m_LogMessages & LOG_Travel)
+							DaAtomList subatoms;
+							arrived->ListSubatomsRecursive(subatoms);
+							for(DaAtomList::const_iterator pi = subatoms.cbegin(); pi != subatoms.cend(); pi++)
 							{
+								DaAtom* atom = *pi;
 								QString logmsg = QString(" Subatom arrived: %1 %2 aboard %3 %4")
 									.arg(atom->Id().GetID()).arg(atom->Name())
-									.arg(atom->ParentId().GetID()).arg(atom->Parent()->Name());
+									.arg(atom->ParentId().GetID()).arg(atom->Parent() ? atom->Parent()->Name() : QString());
 								g_Au.Log(logmsg);
 							}
 						}

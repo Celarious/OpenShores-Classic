@@ -1109,11 +1109,14 @@ void DtServerChannel::ReadPacket(const QByteArray& ba, QTcpSocket& /*tcpSocket*/
 			quint8 msgType;
 			block >> msgType;
 			AuCommPacket* msg = AuCommPacket::CreateCommPacket((AuCommPacket::TYPE)msgType);
-			block >> *msg;
+			if(msg)
+			{
+				block >> *msg;
 
-			// This message is on the way up the server chain since it arrived on the server channel.
-			auSceneServerApp->ChatUp(*msg, this);
-			delete msg;
+				// This message is on the way up the server chain since it arrived on the server channel.
+				auSceneServerApp->ChatUp(*msg, this);
+				delete msg;
+			}
 		}
 		break;
 

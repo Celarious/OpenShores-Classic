@@ -1588,7 +1588,7 @@ protected:
 
 	void CommAcceptCryoDebarked(DaPerson* loadPerson, const AuCommCryoDebarked& msg);
 
-	void CommAcceptTeleport(DaPerson* fromPerson, const AuCommPacket& msg);
+	void CommAcceptTeleport(DaPerson* fromPerson, const AuCommPacket& msg, AuEther& ether);
 
 	void CommAcceptTroopsBoarded(DaPerson* unloadPerson, const AuCommTroopsBoarded& msg);
 

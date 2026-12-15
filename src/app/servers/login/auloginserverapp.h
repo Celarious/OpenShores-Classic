@@ -72,7 +72,17 @@ public:
 		m_ServerId = 0;
 		m_TestCredentialsOnly = true;
 		for(int u=0; u<6; u++)
+		{
+			m_UnitArmor[u] = CID_Invalid;
+			m_UnitClothes[u] = CID_Invalid;
 			m_UnitDNA[u] = 0;
+			m_UnitGender[u] = Male;
+			m_UnitHand[u] = RightHanded;
+			m_UnitHair[u] = 0;
+			m_UnitHat[u] = CID_Invalid;
+			m_UnitShave[u] = 0;
+			m_UnitVisor[u] = 0;
+		}
 	}
 
 	AuLoginAttempt(unsigned int serverId, const QString& clientName,
@@ -88,9 +98,21 @@ public:
 		m_ServerId = serverId;
 		m_TestCredentialsOnly = testCredentialsOnly;
 		for(int u=0; u<6; u++)
+		{
+			m_UnitArmor[u] = CID_Invalid;
+			m_UnitClothes[u] = CID_Invalid;
 			m_UnitDNA[u] = 0;
+			m_UnitGender[u] = Male;
+			m_UnitHand[u] = RightHanded;
+			m_UnitHair[u] = 0;
+			m_UnitHat[u] = CID_Invalid;
+			m_UnitShave[u] = 0;
+			m_UnitVisor[u] = 0;
+		}
 	}
 
+	AuLoginAttempt(const AuLoginAttempt& c);
+	AuLoginAttempt& operator=(const AuLoginAttempt& c);
 	~AuLoginAttempt();
 
 	inline bool IsResolved() const
@@ -152,11 +174,23 @@ public:
 		m_ServerId = 0;
 		m_TestCredentialsOnly = true;
 		for(int u=0; u<6; u++)
+		{
+			m_UnitArmor[u] = CID_Invalid;
+			m_UnitClothes[u] = CID_Invalid;
 			m_UnitDNA[u] = 0;
+			m_UnitGender[u] = Male;
+			m_UnitHand[u] = RightHanded;
+			m_UnitHair[u] = 0;
+			m_UnitHat[u] = CID_Invalid;
+			m_UnitShave[u] = 0;
+			m_UnitVisor[u] = 0;
+		}
 	}
 
 	AuLoginSteamAttempt(unsigned int serverId, const QString& clientName, const QByteArray& ticket, bool testCredentialsOnly);
 
+	AuLoginSteamAttempt(const AuLoginSteamAttempt& c);
+	AuLoginSteamAttempt& operator=(const AuLoginSteamAttempt& c);
 	~AuLoginSteamAttempt();
 
 	inline bool IsResolved() const

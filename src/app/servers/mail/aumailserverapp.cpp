@@ -30,6 +30,7 @@ bool AuMailLogin::IsLoggedIn(unsigned int idPlayer, unsigned int confirmNum, AuI
 		// Actually query the login server.
 		ACCOUNT acctType;
 		AuTime acctExpiry;
+		m_confirmNumber = confirmNum;
 		m_isLoggedIn = g_Au.IsPlayerLoggedIn(idPlayer, confirmNum, m_idUnit, acctType, acctExpiry);
 		m_tmLastCheck = now;
 	}
@@ -344,8 +345,8 @@ bool AuMailServerApp::IsLoggedIn(unsigned int idPlayer, unsigned int confirmNum,
 		// The player is not in our login cache. Add them to the cache and query the
 		// login server.
 		AuMailLogin login(confirmNum);
-		loginCache.insert(idPlayer, login);
 		isLoggedIn = login.IsLoggedIn(idPlayer, confirmNum, pIdUnit);
+		loginCache.insert(idPlayer, login);
 	}
 	UnlockLoginMap();
 	return isLoggedIn;

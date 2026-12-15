@@ -2767,13 +2767,17 @@ quint8 DtSceneServer::CreateAvatar(const QString& charname, const AuDNABase* dna
 			ape->InitNewAvatar(pStartAt);
 
 			m_idUnit = ape->Id();
+			const QString apeName = ape->Name();
+			const GENDER apeGender = ape->Gender();
 			m_muUnitName.lock();
-			m_UnitName = ape->Name();
+			m_UnitName = apeName;
 			m_muUnitName.unlock();
 			ape->SetOnLine(m_AccountType, SyncAveragePing(), now);
 
 			if(AcctIsArchitect(m_AccountType))
 				ape->SetAgentBits(AGENT_Incognito);
+			if(scenario == CitizenOfTheGalaxy)
+				ape->SetEmpireId(joinEmpire);
 			ape->TickTock();
 			g_Au.UnlockEtheriumDelete();
 
@@ -2797,8 +2801,7 @@ quint8 DtSceneServer::CreateAvatar(const QString& charname, const AuDNABase* dna
 			if(scenario == CitizenOfTheGalaxy)
 			{
 				// Join the new avatar to its empire.
-				ape->SetEmpireId(joinEmpire);
-				emit AddCitizenToEmpire(0, joinEmpire, ape->Id(), ape->Name(), ape->Gender());
+				emit AddCitizenToEmpire(0, joinEmpire, m_idUnit, apeName, apeGender);
 			}
 
 			QString logmsg = tr("Avatar %1 %2 created on %3 %4.")

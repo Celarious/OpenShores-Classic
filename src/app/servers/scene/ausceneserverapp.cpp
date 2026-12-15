@@ -4234,9 +4234,9 @@ void AuSceneServerApp::ChatReceived(QByteArray bamsg)
 	quint8 msgType;
 	in >> msgType;
 	AuCommPacket* msgPacket = AuCommPacket::CreateCommPacket((AuCommPacket::TYPE)msgType);
-	in >> *msgPacket;
 	if(msgPacket)
 	{
+		in >> *msgPacket;
 		// Ok to propagate up to the manager server based on range.
 		Chat(*msgPacket, true);
 		delete msgPacket;
@@ -4717,7 +4717,7 @@ void AuSceneServerApp::Chat(const AuCommPacket& msg, bool propagateUp)
 			break;
 		case AuCommPacket::AcceptTeleport:
 			if(fromPerson)
-				CommAcceptTeleport(fromPerson, msg);
+				CommAcceptTeleport(fromPerson, msg, ether);
 			break;
 		case AuCommPacket::AcceptAvatar:
 			try
@@ -5513,9 +5513,9 @@ void AuSceneServerApp::ChatReceivedDown(QByteArray bamsg)
 	quint8 msgType;
 	in >> msgType;
 	AuCommPacket* msgPacket = AuCommPacket::CreateCommPacket((AuCommPacket::TYPE)msgType);
-	in >> *msgPacket;
 	if(msgPacket)
 	{
+		in >> *msgPacket;
 		// Ok to propagate up to the manager server based on range.
 		ChatDown(*msgPacket);
 		delete msgPacket;
@@ -7878,13 +7878,13 @@ void AuSceneServerApp::CommAcceptTroopsBoarded(DaPerson* unloadPerson, const AuC
 	g_Au.BidRevoked(loaderId, msg.ChannelName());
 }
 
-void AuSceneServerApp::CommAcceptTeleport(DaPerson* fromPerson, const AuCommPacket& msg)
+void AuSceneServerApp::CommAcceptTeleport(DaPerson* fromPerson, const AuCommPacket& msg, AuEther& ether)
 {
 	if(!fromPerson)
 		return;
 	// Teleport the person to the sender of the message.
 	//AdminGoTo(fromPerson->Id(), msg.ToId(), 0, false);		// This used to deadlock on root.
-	HandoffElsewhere(fromPerson->Id(), msg.ToId(), 0, false, fromPerson->ParentId());
+	HandoffElsewhere2(fromPerson->Id(), msg.ToId(), 0, false, fromPerson->ParentId(), ether);
 }
 
 void AuSceneServerApp::CommAcceptCitySurrender(const AuCommCitySurrenderAccepted& msg)

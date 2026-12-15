@@ -720,7 +720,10 @@ void AuDbGlobal::BidRevoked(const AuId& idFrom, const QString& channelName)
 	while(it != m_ActiveBids.end())
 	{
 		if(!(*it).HasCommPacket())
+		{
+			it++;
 			continue;
+		}
 
 		if((*it).CommPacket()->FromId() == idFrom &&
 				(*it).CommPacket()->ChannelName() == channelName)

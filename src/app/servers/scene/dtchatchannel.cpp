@@ -415,6 +415,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 
 	case DtChatChannelPacket::PZ_TickTock:
+		if(AcctIsProgrammer(m_AccountType))
 		{
 			AuElapsedTimer timeIt;
 			timeIt.start();
@@ -428,6 +429,13 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			AuCommThought msg2(tr("Etherium TickTock finished in %L1 sec.").arg(timeIt.elapsed()/d_MSecPerSec),
 					m_I->AvatarId(), m_UnitName);
 			g_Au.SendAtomChat(msg2);
+		}
+		else
+		{
+			g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! Player %1: Attempted PZ_TickTock person %2. "
+						"NOT ADMIN!")
+					.arg(m_idPlayer).arg(UnitId().GetID()));
+			Disconnect();
 		}
 		break;
 
@@ -652,6 +660,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 						AuId key;
 						bool val;
 
+						QWriteLocker squelchLock(&m_rwSquelchIds);
 						m_SquelchIds.clear();
 						block >> n;
 						while(n--)
@@ -751,6 +760,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			AuId key;
 			bool val;
 
+			QWriteLocker squelchLock(&m_rwSquelchIds);
 			m_SquelchIds.clear();
 			block >> n;
 			while(n--)
@@ -774,7 +784,10 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 
 			// Prevent dumb users from squelching themself.
 			if(idSquelch != UnitId())
+			{
+				QWriteLocker squelchLock(&m_rwSquelchIds);
 				m_SquelchIds.insert(pair<AuId, bool>(idSquelch, false));
+			}
 		}
 		break;
 
@@ -784,6 +797,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 
 			block >> idSquelch;
 
+			QWriteLocker squelchLock(&m_rwSquelchIds);
 			unordered_map<AuId, bool, AuIdHash>::iterator mi = m_SquelchIds.find(idSquelch);
 			if(mi != m_SquelchIds.end())
 				m_SquelchIds.erase(mi);
@@ -7258,6 +7272,12 @@ void DtChatChannel::ChatToClients(QByteArray bamsg)
 	delete msg;
 }
 
+bool DtChatChannel::IsSquelched(const AuId& id) const
+{
+	QReadLocker squelchLock(&m_rwSquelchIds);
+	return m_SquelchIds.find(id) != m_SquelchIds.cend();
+}
+
 // Process a chat packet received from the local app.
 // Send it to the client on this connection if appropriate.
 void DtChatChannel::ChatToClient(AuCommPacket* msg)
@@ -7273,7 +7293,7 @@ void DtChatChannel::ChatToClient(AuCommPacket* msg)
 		return;
 
 	// Check to see if the sender is in the recipient's squelch list.
-	if(m_SquelchIds.find(msg->FromId()) != m_SquelchIds.cend())
+	if(IsSquelched(msg->FromId()))
 		return;
 
 	AuCommStdChannel::RANGE senderActualRange = msg->TransmissionRange();
@@ -7683,7 +7703,7 @@ void DtChatChannel::OpenChannelToUnit(AuId fromUnitId, QString fromName, AuId fr
 	if(UnitId() == toUnitId)
 	{
 		// Check my squelch list. Don't let squelched people open channels to me.
-		if(m_SquelchIds.find(fromUnitId) == m_SquelchIds.cend())
+		if(!IsSquelched(fromUnitId))
 		{
 			if(OpenCommChannel(channelName, (AuCommStdChannel::SCOPE)scope, ""))
 			{
