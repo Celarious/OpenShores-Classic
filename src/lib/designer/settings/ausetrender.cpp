@@ -30,6 +30,7 @@
 #include <QFrame>
 #include <QTabWidget>
 #include <QGroupBox>
+#include <QGraphicsOpacityEffect>
 
 AuSetRender::AuSetRender(bool glContextOk, QWidget *parent) : QWidget(parent)
 {
@@ -1009,8 +1010,23 @@ AuSetRender::AuSetRender(bool glContextOk, QWidget *parent) : QWidget(parent)
 
 	QGroupBox* pixelShaderBox = new QGroupBox(tr("Pixel shader settings"), this);
 	pixelShaderBox->setObjectName("sceneSliderBox");
-	pixelShaderBox->setStyleSheet(sliderBox->styleSheet());
-	pixelShaderBox->setEnabled(g_Au.PerPixelLighting());
+	pixelShaderBox->setStyleSheet(
+		"QGroupBox#sceneSliderBox {"
+		"  border: 1px solid red;"
+		"}"
+		"QGroupBox#sceneSliderBox:disabled {"
+		"  border: 1px solid #666666;"
+		"  color: #888888;"
+		"}"
+	);
+	QGraphicsOpacityEffect* pixelShaderOpacity = new QGraphicsOpacityEffect(pixelShaderBox);
+	pixelShaderOpacity->setOpacity(perPixelLighting->isChecked() ? 1.0 : 0.45);
+	pixelShaderBox->setGraphicsEffect(pixelShaderOpacity);
+	pixelShaderBox->setEnabled(perPixelLighting->isChecked());
+	connect(perPixelLighting, &QCheckBox::toggled, pixelShaderBox, [pixelShaderBox, pixelShaderOpacity](bool on) {
+		pixelShaderBox->setEnabled(on);
+		pixelShaderOpacity->setOpacity(on ? 1.0 : 0.45);
+	});
 	pixelShaderBox->setLayout(sliderlayPixelShaders);
 
 	int sliderPadding = 4; // Set padding value here in px
