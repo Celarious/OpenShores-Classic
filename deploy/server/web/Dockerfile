@@ -16,7 +16,7 @@ RUN apt-get update \
     && install -d -o 1000 -g 1000 /var/lib/openshores/reports
 
 COPY openshores.conf /etc/apache2/sites-available/openshores.conf
-COPY index.php server-status.php server-status.js playerson.php galactic.php styles.css /opt/openshores/www/
+COPY index.php server-status.php server-status.js playerson.php galactic.php styles.css api-status.php /opt/openshores/www/
 COPY images/ /opt/openshores/www/images/
 COPY register.html reset.html emailchange.html passchange.html /opt/openshores/www/
 COPY health.cgi /opt/openshores/cgi-bin/health.cgi
@@ -39,6 +39,7 @@ RUN chmod 0755 /usr/local/bin/openshores-web /opt/openshores/bin/AuServerStatus 
     && php-cgi -l /opt/openshores/www/server-status.php \
     && php-cgi -l /opt/openshores/www/playerson.php \
     && php-cgi -l /opt/openshores/www/galactic.php \
+    && php-cgi -l /opt/openshores/www/api-status.php \
     && apache2ctl -t
 
 EXPOSE 80
