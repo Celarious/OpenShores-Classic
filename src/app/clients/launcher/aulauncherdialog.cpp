@@ -49,7 +49,7 @@ void AuLauncherNetworkReply::BaseDownloadProgress(qint64 bytesReceived, qint64 b
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 AuLauncherDialog::AuLauncherDialog(QWidget* parent) : QWidget(parent),
-	m_Settings("Hazeron Freehold", "Shores of Hazeron", parent)
+	m_Settings("OpenShores", "OS Classic", parent)
 {
 	m_CommState = 0;
 	m_ErrorMessage = 0;

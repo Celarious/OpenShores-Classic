@@ -11,7 +11,7 @@
 #include "dgdata.h"
 #include "ausound.h"
 
-AuClientApp::AuClientApp(int& argc, char** argv) : AuDesignerApp(argc, argv, "Shores of Hazeron", "Shores of Hazeron", false)
+AuClientApp::AuClientApp(int& argc, char** argv) : AuDesignerApp(argc, argv, "Shores of Hazeron", "OS Classic", false)
 {
 	// The base constructor has initialized audio and applied overrides. Warm
 	// these common buffers before the first window/gameplay frame is shown,

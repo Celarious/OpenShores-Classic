@@ -369,7 +369,7 @@ public:
 
 	explicit Impl(AuLegacyShipViewer* owner, bool buildingMode) : window(owner), building(buildingMode),
 		settings(QSettings::NativeFormat, QSettings::UserScope,
-			QStringLiteral("Hazeron Freehold"), QStringLiteral("Shores of Hazeron"))
+			QStringLiteral("OpenShores"), QStringLiteral("OS Classic"))
 	{
 		window->setWindowIcon(QIcon(QStringLiteral(":data/SoHIcon.ico")));
 		renderView = new AuLegacyShipRender(window);

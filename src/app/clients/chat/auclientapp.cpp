@@ -30,7 +30,7 @@ AuClientApp::AuClientApp(int& argc, char** argv) : AuApp(argc, argv)
 			altMaster = (*it).mid(2);
 	}
 
-	gp_AuGlobal = new AuClientGlobal("Hazeron Commander", "Hazeron Commander", "Hazeron Freehold", false, m_Data, m_Etherium);
+	gp_AuGlobal = new AuClientGlobal("Hazeron Commander", "OS Classic Commander", "OpenShores", false, m_Data, m_Etherium);
 	if(logClient)
 		g_Au.m_LogMessages |= LOG_ConnectDisconnect;	// Log what happens while starting up and logging in.
 
