@@ -8,6 +8,7 @@
 //
 #include "auatomrenderinfo.h"
 #include "aubox.h"
+#include "aueventlog.h"
 #include "ausmokeparticles.h"
 #include "ausound.h"
 #include "ausphere.h"
@@ -1460,5 +1461,67 @@ QString DaAsteroid::SystemScanReport(int scanEx) const
 
 	rpt += "</html>";
 	return rpt;
+}
+
+void DaAsteroid::ObserveInSystem(const DaSolarSystem* system, QList<AuEventLogEntry>& observations)
+{
+	if(!system)
+		return;
+	DaAtomList asteroids;
+	system->FindAsteroidsRecursive(asteroids);
+	for(DaAtomList::const_iterator ai = asteroids.cbegin(); ai != asteroids.cend(); ai++)
+	{
+		const DaAsteroid* roid = dynamic_cast<const DaAsteroid*>(*ai);
+		if(!roid || !roid->IsNormal() || roid->IsAwaitingRelease())
+			continue;
+		float dia = roid->ObstacleRadius() * 2 / FeetPerMeter();	// Diameter in meters.
+		float speed = roid->Speed() / FeetPerMeter();				// Speed in meters per second
+		AuId targetId(roid->TargetId());
+		const DaAtom* target = !targetId.IsNull() ? system->FindIdRecursive(targetId) : 0;
+
+		AuPoint sysLoc = roid->EnvLocation();						// Asteroid location relative to the solar system.
+		double distM = round(sysLoc.Length() / FeetPerMeter());
+		double angle = round(sysLoc.ArcTangent_2D() * RAD2DEG);
+		angle = 90. - angle;
+		if(angle >= 360)
+			angle -= 360;
+		if(angle < 0)
+			angle += 360;
+		int angidx = (int)((angle + 11.25) / 22.5);
+		static const char* const dirNames[17] =
+		{
+			"N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
+			"S", "SSW", "SW", "WSW", "W", "WNW", "NW", "N", "ENE",
+		};
+		QString sdir = QObject::tr(dirNames[angidx]);
+		double polar = round(sysLoc.PolarIncline() * RAD2DEG);
+		QString spotted = QObject::tr("Spotted %1 at %2%3, azimuth %4%3, %L5m away relative to the solar system plane of ecliptic.")
+			.arg(sdir)
+			.arg(angle)
+			.arg(AuGlobal::DegreeSymbol())
+			.arg(polar)
+			.arg(distM, 0, 'f', 0);
+
+		if(!target)
+		{
+			// Untargeted asteroid.
+			QString roidInfo = QObject::tr("%L1m diameter. %L2m/s velocity. %3")
+				.arg(dia, 0, 'f', 1)
+				.arg(speed, 0, 'f', 1)
+				.arg(spotted);
+			observations.append(AuEventLogEntry(AuEventLogEntry::AsteroidObserved, roidInfo, roid->Id()));
+		}
+		else
+		{
+			AuTime targetTime = roid->TargetTime();
+			QString roidInfo = QObject::tr("Orbit collides with %4 %5. %L1m diameter. %L2m/s velocity. %3")
+				.arg(dia, 0, 'f', 1)
+				.arg(speed, 0, 'f', 1)
+				.arg(spotted)
+				.arg(target->Name())
+				.arg(targetTime.UTC().toString());
+			observations.append(AuEventLogEntry(AuEventLogEntry::AsteroidObservedCollide, roidInfo, roid->Id()));
+		}
+	}
 }
 

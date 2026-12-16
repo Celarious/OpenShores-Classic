@@ -234,6 +234,9 @@ void DaLegacyCity::ReportEnemySensorContact(const DaSolarSystem* system, const A
 		AuId jobKey = contact->AtomId();
 		switch(kind)
 		{
+		case AuEventLogEntry::AsteroidDetected:
+			LogEvent(quint8(kind), contact->HtmlDesc(system));
+			break;
 		case AuEventLogEntry::EnemyCapital:
 		case AuEventLogEntry::EnemyCity:
 			LogEvent(quint8(kind), contact->HtmlDesc(system));

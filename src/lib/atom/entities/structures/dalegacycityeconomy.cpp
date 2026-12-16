@@ -761,30 +761,37 @@ void DaLegacyCity::TockEconomy(qint64 previous, qint64 now)
 		ImportCityGoods(connections);
 		QReadLocker lock(&m_CityLock); before = m_City; revision = m_CityRevision;
 	}
+	const bool populationDue = before.lastPopulationCycle && now >= before.lastPopulationCycle
+		&& double((now - before.lastPopulationCycle) / 1000) >= 771.4285714285714;
 	const bool ringworld = OnRingworld();
-	if(before.controllingEmpire && previous > 0 && now / 60000 > previous / 60000)
+	const bool observatory = std::any_of(before.developments.cbegin(), before.developments.cend(),
+		[](const Development& dev) { return dev.industryId == 127 && dev.completedLevels && !dev.demolished && !dev.IsDestroyed(); });
+	auto* system = observatory ? FindParentSolarSystem() : nullptr;
+	if(observatory && system && StationsPowered())
 	{
-		// DaCity::Tock 0x2d3100 requires an observatory and powered radar.
-		// Original radar is built into airport111 and military systems11/12.
-		const bool observatory = std::any_of(before.developments.cbegin(), before.developments.cend(),
-			[](const Development& dev) { return dev.industryId == 127 && dev.completedLevels && !dev.demolished && !dev.IsDestroyed(); });
-		const bool radar = std::any_of(before.developments.cbegin(), before.developments.cend(),
-			[](const Development& dev) { return (dev.industryId == 111 || dev.industryId == 11 || dev.industryId == 12)
-				&& dev.completedLevels && !dev.demolished && !dev.IsDestroyed(); });
-		auto* system = FindParentSolarSystem();
-		if(observatory && radar && system && (!system->IsScannedBy(before.controllingEmpire)
-			|| !system->IsExploredBy(before.controllingEmpire)) && StationsPowered())
+		if(before.controllingEmpire && previous > 0 && now / 60000 > previous / 60000)
 		{
-			system->ExploredBy(before.controllingEmpire);
-			if(!system->IsScannedBy(before.controllingEmpire))
-				system->ScannedBy(before.controllingEmpire, system->GenHab(), system->GenSeed(), system->RawStarSeed());
+			// DaCity::Tock 0x2d3100 requires an observatory and powered radar.
+			// Original radar is built into airport111 and military systems11/12.
+			const bool radar = std::any_of(before.developments.cbegin(), before.developments.cend(),
+				[](const Development& dev) { return (dev.industryId == 111 || dev.industryId == 11 || dev.industryId == 12)
+					&& dev.completedLevels && !dev.demolished && !dev.IsDestroyed(); });
+			if(radar && (!system->IsScannedBy(before.controllingEmpire) || !system->IsExploredBy(before.controllingEmpire)))
+			{
+				system->ExploredBy(before.controllingEmpire);
+				if(!system->IsScannedBy(before.controllingEmpire))
+					system->ScannedBy(before.controllingEmpire, system->GenHab(), system->GenSeed(), system->RawStarSeed());
+			}
+		}
+		if(populationDue || (previous > 0 && now / (6 * 60000) > previous / (6 * 60000)))
+		{
+			ObserveAsteroids(system, now);
+			QReadLocker lock(&m_CityLock); before = m_City; revision = m_CityRevision;
 		}
 	}
 	const bool breathable = world->HasBreathableAtmosphere();
 	const bool needsEnclosure = !breathable || (world->Hydrographics() && world->AltitudeMSL(Location()) <= -32);
 	const quint8 zone = quint8(world->OrbitZone());
-	const bool populationDue = before.lastPopulationCycle && now >= before.lastPopulationCycle
-		&& double((now - before.lastPopulationCycle) / 1000) >= 771.4285714285714;
 	if(populationDue)
 	{
 		SurrenderFriendlyFlags(now);

@@ -38733,86 +38733,10 @@ void DaBd::SetResidentSpecies(const AuSpecies& species)
 
 void DaBd::ObserveAsteroids()
 {
-	const DaSolarSystem* system = FindParentSolarSystemInEnv();
-	DaAtomList asteroids;
-	system->FindAsteroidsRecursive(asteroids);
-	for(DaAtomList::const_iterator ai = asteroids.cbegin(); ai != asteroids.cend(); ai++)
-	{
-		const DaAsteroid* roid = dynamic_cast<const DaAsteroid*>(*ai);
-		if(!roid)
-			continue;
-		if(!roid->IsNormal())
-			continue;
-		if(roid->IsAwaitingRelease())
-			continue;
-		float dia = roid->ObstacleRadius() * 2 / FeetPerMeter();	// Diameter in meters.
-		float speed = roid->Speed() / FeetPerMeter();				// Speed in meters per second
-		AuId targetId(roid->TargetId());
-		const DaAtom* target;
-		if(!targetId.IsNull())
-			target = system->FindIdRecursive(targetId);
-		else
-			target = 0;
-
-		AuPoint sysLoc = roid->EnvLocation();						// Asteroid location relative to the solar system.
-		double distM = round(sysLoc.Length() / FeetPerMeter());
-		double angle = round(sysLoc.ArcTangent_2D() * RAD2DEG);
-		angle = 90. - angle;
-		if(angle >= 360)
-			angle -= 360;
-		if(angle < 0)
-			angle += 360;
-		int angidx = (int)((angle + 11.25) / 22.5);
-		QString dirNames[17] =
-		{
-			tr("N"),
-			tr("NNE"),
-			tr("NE"),
-			tr("ENE"),
-			tr("E"),
-			tr("ESE"),
-			tr("SE"),
-			tr("SSE"),
-			tr("S"),
-			tr("SSW"),
-			tr("SW"),
-			tr("WSW"),
-			tr("W"),
-			tr("WNW"),
-			tr("NW"),
-			tr("N"),
-			tr("ENE"),
-		};
-		QString sdir = dirNames[angidx];
-		double polar = round(sysLoc.PolarIncline() * RAD2DEG);
-		QString spotted = tr("Spotted %1 at %2%3, azimuth %4%3, %L5m away relative to the solar system plane of ecliptic.")
-			.arg(sdir)
-			.arg(angle)
-			.arg(AuGlobal::DegreeSymbol())
-			.arg(polar)
-			.arg(distM, 0,'f',0);
-
-		if(!target)
-		{
-			// Untargeted asteroid.
-			QString roidInfo = tr("%L1m diameter. %L2m/s velocity. %3")
-				.arg(dia, 0,'f',1)
-				.arg(speed, 0,'f',1)
-				.arg(spotted);
-			LogEvent(AuEventLogEntry::AsteroidObserved, roidInfo, roid->Id());
-		}
-		else
-		{
-			AuTime targetTime = roid->TargetTime();
-			QString roidInfo = tr("Orbit collides with %4 %5. %L1m diameter. %L2m/s velocity. %3")
-				.arg(dia, 0,'f',1)
-				.arg(speed, 0,'f',1)
-				.arg(spotted)
-				.arg(target->Name())
-				.arg(targetTime.UTC().toString());
-			LogEvent(AuEventLogEntry::AsteroidObservedCollide, roidInfo, roid->Id());
-		}
-	}
+	QList<AuEventLogEntry> observations;
+	DaAsteroid::ObserveInSystem(FindParentSolarSystemInEnv(), observations);
+	for(QList<AuEventLogEntry>::const_iterator it = observations.cbegin(); it != observations.cend(); ++it)
+		LogEvent(it->m_Type, it->m_Text, it->m_AtomId);
 }
 
 void DaBd::SurveySite(const DaWorldLL& world, QHash<COMMODITYID, quint32>& rocks)

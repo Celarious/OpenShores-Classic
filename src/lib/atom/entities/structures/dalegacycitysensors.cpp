@@ -1,8 +1,12 @@
 #include "dalegacycity.h"
 #include "auglobal.h"
+#include "aulegacycitylifecycle.h"
 #include "ausensorblip.h"
+#include "daasteroid.h"
+#include "daatomlist.h"
 #include "dasolarsystem.h"
 #include "dgdata.h"
+#include "aueventlog.h"
 #include <algorithm>
 
 float DaLegacyCity::SensorRange() const
@@ -52,13 +56,39 @@ void DaLegacyCity::SensorScan(AuSensorBlipList& blips, const AuPoint& scannerLoc
 		state.controllingEmpire, stance, Id(), EnvLocation()));
 }
 
+void DaLegacyCity::ObserveAsteroids(const DaSolarSystem* system, qint64 now)
+{
+	if(!g_Au.IsLegacyGeneration() || !g_Au.IsSceneWorker() || IsDead() || !system) return;
+	QList<AuEventLogEntry> observations;
+	DaAsteroid::ObserveInSystem(system, observations);
+	if(observations.isEmpty()) return;
+	{
+		QWriteLocker lock(&m_CityLock);
+		auto& events = m_City.pendingEvents;
+		events.erase(std::remove_if(events.begin(), events.end(), [](const AuLegacyCity::CityEvent& ev) {
+			return ev.type == quint8(AuEventLogEntry::AsteroidObserved)
+				|| ev.type == quint8(AuEventLogEntry::AsteroidObservedCollide);
+		}), events.end());
+		for(QList<AuEventLogEntry>::const_iterator it = observations.cbegin(); it != observations.cend(); ++it)
+			AuLegacyCity::AppendCityEvent(m_City, quint8(it->m_Type), it->m_Text, now);
+		++m_CityRevision;
+	}
+	SetModified();
+}
+
 void DaLegacyCity::TockSensors()
 {
 	if(!g_Au.IsLegacyGeneration() || !g_Au.IsSceneWorker() || IsDead() || !StationsPowered()) return;
 	const float range = SensorRange();
 	auto* system = FindParentSolarSystem();
 	const quint32 empire = EmpireId();
-	if(!system || !empire || range <= 0 || !system->IsEnemyEmpirePresent(empire)) return;
+	if(!system || !empire || range <= 0) return;
+	if(!system->IsEnemyEmpirePresent(empire))
+	{
+		DaAtomList asteroids;
+		system->FindAsteroidsRecursive(asteroids);
+		if(asteroids.isEmpty()) return;
+	}
 	AuSensorBlipList blips;
 	AuId scannerWorld;
 	const int domain = GunnerDomain(scannerWorld);

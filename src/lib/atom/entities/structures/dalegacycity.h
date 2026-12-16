@@ -116,6 +116,7 @@ public:
 		unordered_map<quint32, POLITICAL_STANCE, AuEmpireIdHash>& stanceCache) const override;
 	void LogEvent(quint8 eventType, const QString& text = QString());
 	void LogReceivedCommunication(const AuCommPacket* message);
+	void ObserveAsteroids(const DaSolarSystem* system, qint64 now);
 	void DestroyCity();
 	void TockLifecycle(qint64 previous, qint64 now);
 	void SpreadDisease(const DaCreature* carrier, const QString& name);

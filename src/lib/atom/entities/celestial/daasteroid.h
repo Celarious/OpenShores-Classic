@@ -11,7 +11,9 @@
 #include "daatom.h"
 
 class Au3dsGLSLModelInstance;
+class AuEventLogEntry;
 class AuSmokeParticles;
+class DaSolarSystem;
 
 class AUATOM_DLL DaAsteroid : public DaAtom  
 {
@@ -101,6 +103,8 @@ public:
 	virtual const DaAsteroid* FindAsteroidRecursive(const AuId& targetId) const;
 
 	virtual void FindAsteroidsRecursive(DaAtomList& asteroids) const;
+
+	static void ObserveInSystem(const DaSolarSystem* system, QList<AuEventLogEntry>& observations);
 
 	virtual void FindClosestDefenseBaseTargetRecursive(int gunnerDomain, const AuId& gunnerWorldId, quint32 gunnerEmpire,
 			const AuPoint& gunSysLoc, float gunRange, DaAtom*& targetAtom, double& targetRange, AuPoint& targetSysLoc);
