@@ -170,9 +170,9 @@ void AuGlobal::Init(MODE mode, const QString& appName, const QString& company, D
 	LoadDefaultEmojis();
 	LoadEmojis(ba);			// Load user overrides
 
-	m_FieldOfViewY = Settings().readNumEntry("/Settings/FieldOfViewY", 60.) * DEG2RAD;
+	m_FieldOfViewY = Settings().readNumEntry("/Settings/FieldOfViewY", 90.) * DEG2RAD;
 	if(m_FieldOfViewY < 40*DEG2RAD || m_FieldOfViewY > 90*DEG2RAD)
-		m_FieldOfViewY = 60*DEG2RAD;
+		m_FieldOfViewY = 90*DEG2RAD;
 
 	m_FieldOfViewXCos = 0;
 
@@ -244,7 +244,7 @@ void AuGlobal::Init(MODE mode, const QString& appName, const QString& company, D
 	m_TreeViewRangeFt = m_TreeViewRange * FeetPerMeter();
 	m_TreeViewRangeFt2 = m_TreeViewRangeFt * m_TreeViewRangeFt;
 
-	m_DivTexels = m_Settings.readNumEntry("/Settings/DivTexels", 2);
+	m_DivTexels = m_Settings.readNumEntry("/Settings/DivTexels", 3);
 	if(m_DivTexels < 1)
 		m_DivTexels = 1;
 	else if(m_DivTexels > 3)
@@ -3024,7 +3024,7 @@ void AuGlobal::SetFieldOfViewY(double fovy)
 {
 	m_FieldOfViewY = fovy;
 	if(m_FieldOfViewY < 40*DEG2RAD || m_FieldOfViewY > 90*DEG2RAD)
-		m_FieldOfViewY = 60*DEG2RAD;
+		m_FieldOfViewY = 90*DEG2RAD;
 	m_Settings.writeEntry("/Settings/FieldOfViewY", m_FieldOfViewY*RAD2DEG);
 }
 

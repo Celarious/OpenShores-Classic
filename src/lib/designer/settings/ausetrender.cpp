@@ -1387,7 +1387,7 @@ void AuSetRender::ResetDefault()
 	framedPictureSizeSlider->setValue(512);
 	groundTextureSizeSlider->setValue(128);
 	plantTextureSizeSlider->setValue(256);
-	mapQualSlider->setValue(2);
+	mapQualSlider->setValue(3);
 	detailedTerrainRangeSlider->setValue(800);
 	rockViewRangeSlider->setValue(150);
 	grassSlider->setValue(200);
@@ -1398,7 +1398,7 @@ void AuSetRender::ResetDefault()
 	m_SkyBoxSizeSlider->setValue(1024);
 	m_SkyBoxMipmap->setChecked(true);
 
-	m_FoVSlider->setValue(60);
+	m_FoVSlider->setValue(90);
 }
 
 void AuSetRender::LowMemoryDefault()
