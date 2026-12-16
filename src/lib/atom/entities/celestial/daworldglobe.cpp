@@ -4275,7 +4275,7 @@ GLuint DaWorldGlobe::CreatePlanetTexture(AuAtomRenderInfo& ari, int iViewSizeX, 
 	// Render the vertex array object.
 	AuMatrix4x4 projection;
 	AuMatrix4x4 model;
-	if(true || CanHaveFlora())
+	if(CanHaveFlora())
 	{
 		ari.re->GLSL().GlobeFloraShader().Select();
 		ari.re->GLSL().GlobeFloraShader().SetProjectionModelView(projection * model);
@@ -6172,7 +6172,8 @@ void DaWorldGlobe::QueryNaturalResources(AuZoneResource& res, int resourceZone, 
 				m_Resources[rz].m_Herbs = dice.Roll(1, (m_Resources[rz].m_Vegetation+1)/2);
 				m_Resources[rz].m_HerbsQ = dice.RandomQuality();
 
-				m_Resources[rz].m_Hops = dice.Roll(1, (m_Resources[rz].m_Vegetation+2)/3,-2);
+				int hops = dice.Roll(1, (m_Resources[rz].m_Vegetation+2)/3,-2);
+				m_Resources[rz].m_Hops = hops > 0 ? hops : 0;
 				m_Resources[rz].m_HopsQ = dice.RandomQuality();
 
 				m_Resources[rz].m_Nuts = dice.Roll(1,(m_Resources[rz].m_Vegetation+1)/2);
@@ -6234,7 +6235,8 @@ void DaWorldGlobe::QueryNaturalResources(AuZoneResource& res, int resourceZone, 
 				m_Resources[rz].m_Grain = dice.Roll(1, domeVeg);
 				m_Resources[rz].m_Grapes = dice.Roll(1, (domeVeg+2)/3);
 				m_Resources[rz].m_Herbs = dice.Roll(1, (domeVeg+1)/2);
-				m_Resources[rz].m_Hops = dice.Roll(1, (domeVeg+2)/3,-2);
+				int domeHops = dice.Roll(1, (domeVeg+2)/3,-2);
+				m_Resources[rz].m_Hops = domeHops > 0 ? domeHops : 0;
 				m_Resources[rz].m_Nuts = dice.Roll(1, (domeVeg+1)/2);
 				m_Resources[rz].m_Spices = dice.Roll(1, (domeVeg+1)/2);
 				m_Resources[rz].m_Vegetables = dice.Roll(1, (domeVeg+1)/2);
@@ -8308,6 +8310,7 @@ void DaWorldGlobe::RenderAtGlobe(const AuMatrix4x4& projection, const AuMatrix4x
 		terrainShader.SetGrassTexture(m_glTexGrass);
 		terrainShader.SetTerrainLookup(m_AtGlobe.m_TexLookup);
 		terrainShader.SetAltitudeNoiseFactor(m_AtGlobe.AltNoiseFactor(AltitudeIncrement()/3));
+		terrainShader.SetDesertRemap(CanHaveFlora() ? 1.0f : 0.0f);
 		terrainShader.SetFog(fogDensity, fogR, fogG, fogB);
 		//qDebug() << "DaWorldGlobe::RenderAtGlobe" << Id() << Name() << "fog" << fogR << fogG << fogB;
 

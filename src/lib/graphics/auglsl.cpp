@@ -5189,6 +5189,7 @@ void AuGLSLTerrainLitFlora::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOpt
 
 	// Locate uniform variables. Their locations will not change unless/until the program is relinked.
 	m_altNoiseFactor = GetUniformLoc("altNoiseFactor");
+	m_desertRemap = GetUniformLoc("desertRemap");
 	m_fogColor = GetUniformLoc("fogColor");
 	m_fogDensity = GetUniformLoc("fogDensity");
 	m_mv = GetUniformLoc("mv");

@@ -331,6 +331,7 @@ uniform LightSources					light;
 #endif
 
 uniform float							altNoiseFactor;			// Multiplier for altitude noise.
+uniform float							desertRemap;			// 1 on flora worlds (vegetation palette), 0 on non-flora worlds.
 uniform vec3							fogColor;				// Fog color
 uniform float							fogDensity;				// Fog density for exponential fog calculation.
 uniform sampler2D						texGrass;				// Grass
@@ -411,8 +412,8 @@ void main()
 	// Center vegetation noise around 0 so the .125 desert cutoff matches CreateGrass and GlobeFlora.
 	// Smoothly blend across both elevation bands (7-tap kernel) and the desert/grass boundary.
 	float vegden = vertTexCoordAltVeg.w + (noise - 0.5)*10./100.;
-	float dryFade = 1.0 - smoothstep(.095, .155, vegden);
-	float grassFade = 1.0 - dryFade;
+	float grassFade = smoothstep(.095, .155, vegden);
+	float dryFade = (1.0 - grassFade) * desertRemap;
 
 	float w[5];
 	w[0] = 0.; w[1] = 0.; w[2] = 0.; w[3] = 0.; w[4] = 0.;

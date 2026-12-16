@@ -4991,10 +4991,16 @@ float DaWorldLL::BiomeNoise(float fx, float fy)
 // static
 quint8 DaWorldLL::BiomeVegetationDensity(float rawNoise, unsigned char avgFoliage, bool keepGreen)
 {
+	// Waterless / zero-foliage worlds must stay completely barren outside enclosures and irrigation.
+	if(!avgFoliage)
+		return keepGreen ? 25 : 0;
+
 	// CubicPerlinNoise(4, 0.45f) is zero-mean with std dev ~0.53 and practical range ~[-1.4, +1.4].
 	// Map signed basins directly into wide deserts (< 12.5) and forests (>= 37.5), shifted by planet-wide avgFoliage.
+	// Scale down noise amplitude on arid worlds (avgFoliage < 50) so low-water planets stay predominantly desert.
 	const float avgF = (float)avgFoliage / 100.f;
-	float vegFactor = avgF * 0.55f - 0.02f + rawNoise * 0.85f;
+	const float noiseAmp = avgF < 0.50f ? (0.85f * sqrtf(avgF * 2.f)) : 0.85f;
+	float vegFactor = avgF * 0.55f - 0.02f + rawNoise * noiseAmp;
 	if(vegFactor < 0.f)
 		vegFactor = 0.f;
 	else if(vegFactor > 1.f)

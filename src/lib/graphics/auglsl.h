@@ -4074,6 +4074,7 @@ class AUGL_DLL AuGLSLTerrainLitFlora : public AuGLSLProgram
 private:
 	int m_PavementCount;							// Seven modern or eighteen original 2016 pavement textures.
 	GLint								m_altNoiseFactor;		// Multiplier for altitude noise.
+	GLint								m_desertRemap;			// 1 on flora worlds, 0 on non-flora worlds.
 	GLint								m_fogColor;				// Location of 'fogColor' uniform variable.
 	GLint								m_fogDensity;			// Location of 'fogDensity' uniform variable.
 	GLint								m_mv;					// Location of 'mv' uniform variable.
@@ -4119,6 +4120,7 @@ public:
 	{
 		m_PavementCount = legacy ? 18 : 7;
 		m_altNoiseFactor = -1;
+		m_desertRemap = -1;
 		m_fogColor = -1;
 		m_fogDensity = -1;
 		m_mv = -1;
@@ -4223,6 +4225,11 @@ public:
 	inline void SetAltitudeNoiseFactor(float altNoise) const
 	{
 		m_GLf->glUniform1f(m_altNoiseFactor, altNoise);
+	}
+
+	inline void SetDesertRemap(float desertRemap) const
+	{
+		m_GLf->glUniform1f(m_desertRemap, desertRemap);
 	}
 
 	// Set ambient light level.

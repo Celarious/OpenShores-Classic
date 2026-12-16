@@ -6017,7 +6017,8 @@ void DaWorldRingSection::QueryNaturalResources(AuZoneResource& res, int resource
 				m_Resources[rz].m_Herbs = dice.Roll(1, (m_Resources[rz].m_Vegetation+1)/2);
 				m_Resources[rz].m_HerbsQ = dice.RandomQuality();
 
-				m_Resources[rz].m_Hops = dice.Roll(1, (m_Resources[rz].m_Vegetation+2)/3,-2);
+				int hops = dice.Roll(1, (m_Resources[rz].m_Vegetation+2)/3,-2);
+				m_Resources[rz].m_Hops = hops > 0 ? hops : 0;
 				m_Resources[rz].m_HopsQ = dice.RandomQuality();
 
 				m_Resources[rz].m_Nuts = dice.Roll(1,(m_Resources[rz].m_Vegetation+1)/2);

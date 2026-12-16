@@ -31,8 +31,8 @@
 #include <cstring>
 #include <unordered_map>
 
-#define ATGLOBE_MODEL_VER				0x15					// WGA12345 globe model files in temporary cache
-#define FLATGLOBE_MODEL_VER				0x15					// WGF12345 flat globe model files in temporary cache
+#define ATGLOBE_MODEL_VER				0x16					// WGA12345 globe model files in temporary cache
+#define FLATGLOBE_MODEL_VER				0x16					// WGF12345 flat globe model files in temporary cache
 #define NEARGLOBE_MODEL_VER				0x15					// WGN12345 globe model files in temporary cache
 
 #define c_CacheDebugs					false					// True to log cache hits/misses.
@@ -2699,7 +2699,7 @@ AuGLVAO AuFlatGlobeModel::VAO(AuOpenGLFunctions& GLf, float& minAltMSL, float& m
 		int vertices = m_GlobeTris.count()*3;
 
 		float altRange = m_MaxAltMSL - m_MinAltMSL;			// Altitude range of all land, for altitude factor calc.
-		if(m_WorldCanHaveFlora || true)
+		if(m_WorldCanHaveFlora)
 		{
 			// Copy surface triangles into gl array buffers.
 			GLfloat* globePos = new GLfloat[vertices*4];		// vertices for triangles that make up the model.
