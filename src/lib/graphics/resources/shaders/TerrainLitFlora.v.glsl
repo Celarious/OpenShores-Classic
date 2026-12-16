@@ -204,6 +204,7 @@ out vec4								vertColorHardPaved;		// Outgoing vertex color for hard pavement,
 #endif
 out vec3								vertFogSnowPave;		// Outgoing fog density(x), snow cover(y), pavement cover(z)
 out vec4								vertTexCoordAltVeg;		// Outgoing texture coordinate(xy), altitude(z), veg density(w)
+out float								vertGrassHide;			// 1 where grass is cleared (defoliant/site), 0 otherwise.
 flat out float							vertPaveType;			// Pavement type must not be interpolated.
 
 out vec3								vertFogEyePos;			// Outgoing eye-space position for radial per-fragment fog.
@@ -214,7 +215,19 @@ void main()
 	gl_Position = p * fogEyePos;
 	vertFogEyePos = fogEyePos.xyz;				// Calculate position using projection and model view matrices.
 
-	vertTexCoordAltVeg = texCoordAltVeg;						// Pass unmodified texture coordinate to the fragment shader.
+	// Bit 7 of m_Vegetation is encoded as negative values (-1 - biomeVeg) so cleared/defoliated ground hides grass
+	// without losing its natural biome (revealing bare dirt instead of remapping to desert sand/rock).
+	float rawVeg = texCoordAltVeg.w;
+	float grassHide = 0.0;
+	float biomeVeg = rawVeg;
+	if(rawVeg < 0.0)
+	{
+		grassHide = 1.0;
+		biomeVeg = -rawVeg - 1.0;
+	}
+	vertTexCoordAltVeg = vec4(texCoordAltVeg.xyz, biomeVeg);
+	vertGrassHide = grassHide;
+	float litVeg = biomeVeg * (1.0 - grassHide);
 
 	// Calculate lighting using object space position and normal.
 	// Paved vertices near an edge carry their natural vegetation for the grass edge, but pavement is not shaded by it.
@@ -225,9 +238,9 @@ void main()
 	vertLitP = position.xyz;
 	vertLitN = normal.xyz;
 	vertLitCity = paveCity.y;
-	vertLitVegDensity = texCoordAltVeg.w;
+	vertLitVegDensity = litVeg;
 #else
-	vertColor = vec4(computeLighting(light, position.xyz, normal.xyz, paveCity.y, texCoordAltVeg.w), 1);
+	vertColor = vec4(computeLighting(light, position.xyz, normal.xyz, paveCity.y, litVeg), 1);
 	vertColorPaved = vec4(computeLighting(light, position.xyz, normal.xyz, paveCity.y, 0.0), 1);
 	vertColorHardPaved = vec4(computeLighting(light, position.xyz, normal.xyz, 1.0, 0.0), 1);
 #endif

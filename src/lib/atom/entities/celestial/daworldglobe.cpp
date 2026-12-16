@@ -7715,13 +7715,15 @@ void DaWorldGlobe::FillTerrainAltInfo(const AuGlobeLL& ll, AuGlobeTerrainAltInfo
 
 	// Calculate vegetation density.
 	// Paved vertices near a pavement edge keep their natural density, so grass stops at the edge the shader draws.
+	// Cleared grass (m_HideGrass == 1) and defoliant (irrigated == 2) set bit 7 (0x80) plus natural biome density
+	// so the terrain shader hides grass and reveals bare dirt without triggering desert sand/rock remapping.
 	bool paveEdge = t.m_PavementType != WORLDTEX_Count && t.m_PavementCover < 1;
-	if(t.m_HideGrass == 1 && !paveEdge)
-		t.m_Veg = 0;	// No grass at all.
-	else if(t.m_HideGrass == 3)
+	if(t.m_HideGrass == 3)
 		t.m_Veg = 100;	// Grassy lawn.
 	else if(t.m_TerAltMSL < 0 && inEnclosure != 2)
 		t.m_Veg = 0;
+	else if((t.m_HideGrass == 1 && !paveEdge) || irrigated == 2)
+		t.m_Veg = (quint8)(0x80 | VegetationAt(ll, t.m_TerAltMSL, inEnclosure, 0));	// Hide grass, preserve natural biome.
 	else
 		t.m_Veg = VegetationAt(ll, t.m_TerAltMSL, inEnclosure, irrigated);
 
@@ -7885,11 +7887,15 @@ int DaWorldGlobe::CanHaveFloraAtAltitude(float altitudeMSL) const
 
 quint8 DaWorldGlobe::VegetationAt(const AuGlobeLL& ll, float terAltMSL, int inEnclosure, int irrigated) const
 {
+	// Defoliant clears all vegetation.
+	if(irrigated == 2)
+		return 0;
+
 	unsigned char avgFoliage;
 	if(inEnclosure == 2 || (inEnclosure == 1 && !HasBreathableAtmosphere()))
 	{
 		// In undersea enclosure or in harsh environment enclosure.
-		if(irrigated)
+		if(irrigated == 1)
 			avgFoliage = 60;
 		else
 			avgFoliage = 50;
@@ -7904,9 +7910,9 @@ quint8 DaWorldGlobe::VegetationAt(const AuGlobeLL& ll, float terAltMSL, int inEn
 			// No foliage unless there is an enclosure there.
 			if(!inEnclosure)
 				return 0;
-			avgFoliage = 50;
+			avgFoliage = irrigated == 1 ? 60 : 50;
 		}
-		else if(irrigated)
+		else if(irrigated == 1)
 			avgFoliage = 60;
 		else
 		{
@@ -7927,6 +7933,13 @@ quint8 DaWorldGlobe::VegetationAt(const AuGlobeLL& ll, float terAltMSL, int inEn
 	//return (int)(6.5f/8.f * 100);	// Dense forest
 	//return (int)(7.5f/8.f * 100);	// Heart of the forest
 
+	// Longitude of PI is changed to -PI to insure closure at the seam of the world.
+	float longitude;
+	if(FuzzyEquals((float)ll.Longitude(), PIf))
+		longitude = -PIf;
+	else
+		longitude = (float)ll.Longitude();
+
 	// Sample signed 4-octave Perlin noise from a decoupled origin so deserts span continents independently
 	// of ocean basins, without altering elevation's m_TerrainFrequency or m_TerrainPersistence.
 	m_GlobeLock.lockForRead();
@@ -7936,7 +7949,7 @@ quint8 DaWorldGlobe::VegetationAt(const AuGlobeLL& ll, float terAltMSL, int inEn
 
 	//const float xfact = cosf(ll.Latitude());
 	const float xfact = cosf(ll.Latitude()) * .999999f + .000001f;
-	float fx = biomeXOff - ll.Longitude()/PIf * xfact * biomeNoiseFreq;	// X noise offset
+	float fx = biomeXOff - longitude/PIf * xfact * biomeNoiseFreq;	// X noise offset
 	if(underwater)
 		fx = -fx;
 	const float fy = biomeYOff - ll.Latitude()/PIf * biomeNoiseFreq;	// Y noise offset
@@ -7944,20 +7957,44 @@ quint8 DaWorldGlobe::VegetationAt(const AuGlobeLL& ll, float terAltMSL, int inEn
 
 	// Blend the seam in the last few degrees of arc on the positive side.
 	const float blendArc = 10*DEG2RADf;							// Number of degrees of arc angle to blend.
-	if(ll.Longitude() > PI - blendArc)
+	if(longitude > PIf - blendArc)
 	{
-		float blendLongitude = ll.Longitude() - PIf*2;			// Angle to longitude from the negative side.
+		float blendLongitude = longitude - PIf*2;				// Angle to longitude from the negative side.
 		float blendFx = biomeXOff - blendLongitude/PIf * xfact * biomeNoiseFreq;	// X noise offset
 		if(underwater)
 			blendFx = -blendFx;
 		float blendNoise = BiomeNoise(blendFx, fy);
 
-		float blendAmt = (PIf - ll.Longitude()) / blendArc;		// 1 at start of blend (170 degrees) down to 0 at 180 degrees.
+		float blendAmt = (PIf - longitude) / blendArc;			// 1 at start of blend (170 degrees) down to 0 at 180 degrees.
 		rawNoise = AuNoiseF::Cosine_Interpolate(blendNoise, rawNoise, blendAmt);
+	}
+
+	// Blend the polar regions to avoid radial biome pinching at the poles of snowless worlds.
+	const float polarBlendArc = 10*DEG2RADf;
+	const float polarBlendComp = 80*DEG2RADf;
+	if(ll.Latitude() > polarBlendComp)
+	{
+		float poleFx = underwater ? -biomeXOff : biomeXOff;
+		float poleFy = biomeYOff - 0.5f * biomeNoiseFreq;
+		float blendNoise = BiomeNoise(poleFx, poleFy);
+		float blendAmt = (PIf/2.f - (float)ll.Latitude()) / polarBlendArc;
+		if(blendAmt < 0.f) blendAmt = 0.f;
+		else if(blendAmt > 1.f) blendAmt = 1.f;
+		rawNoise = rawNoise * blendAmt + blendNoise * (1.f - blendAmt);
+	}
+	else if(ll.Latitude() < -polarBlendComp)
+	{
+		float poleFx = underwater ? -biomeXOff : biomeXOff;
+		float poleFy = biomeYOff + 0.5f * biomeNoiseFreq;
+		float blendNoise = BiomeNoise(poleFx, poleFy);
+		float blendAmt = (PIf/2.f + (float)ll.Latitude()) / polarBlendArc;
+		if(blendAmt < 0.f) blendAmt = 0.f;
+		else if(blendAmt > 1.f) blendAmt = 1.f;
+		rawNoise = rawNoise * blendAmt + blendNoise * (1.f - blendAmt);
 	}
 	m_GlobeLock.unlock();
 
-	return BiomeVegetationDensity(rawNoise, avgFoliage, inEnclosure || irrigated);
+	return BiomeVegetationDensity(rawNoise, avgFoliage, inEnclosure || irrigated == 1);
 }
 
 unsigned int DaWorldGlobe::SunShadowFamilies() const

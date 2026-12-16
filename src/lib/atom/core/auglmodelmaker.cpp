@@ -31,8 +31,8 @@
 #include <cstring>
 #include <unordered_map>
 
-#define ATGLOBE_MODEL_VER				0x16					// WGA12345 globe model files in temporary cache
-#define FLATGLOBE_MODEL_VER				0x16					// WGF12345 flat globe model files in temporary cache
+#define ATGLOBE_MODEL_VER				0x17					// WGA12345 globe model files in temporary cache
+#define FLATGLOBE_MODEL_VER				0x17					// WGF12345 flat globe model files in temporary cache
 #define NEARGLOBE_MODEL_VER				0x15					// WGN12345 globe model files in temporary cache
 
 #define c_CacheDebugs					false					// True to log cache hits/misses.
@@ -3864,7 +3864,9 @@ void AuGlobeModelTri::PrepareIndexedTriMesh(bool legacyRoadPaint)
 			CleanZeroFloat(static_cast<GLfloat>(vert.m_TexCoord.x())),
 			CleanZeroFloat(static_cast<GLfloat>(vert.m_TexCoord.y())),
 			CleanZeroFloat(static_cast<GLfloat>((vert.m_Altitude - fMinHeight) / altRange)),
-			CleanZeroFloat(static_cast<GLfloat>(vert.m_Vegetation) / 100.f),
+			CleanZeroFloat((vert.m_Vegetation & 0x80)
+				? (-(static_cast<GLfloat>(vert.m_Vegetation & 0x7F) / 100.f) - 1.f)
+				: (static_cast<GLfloat>(vert.m_Vegetation) / 100.f)),
 			CleanZeroFloat(static_cast<GLfloat>(vert.m_PavementCover)),
 			CleanZeroFloat(static_cast<GLfloat>(vert.m_CityPresence)),
 			legacyRoadPaint ? CleanZeroFloat(roadPaint.x()) : 0.f,

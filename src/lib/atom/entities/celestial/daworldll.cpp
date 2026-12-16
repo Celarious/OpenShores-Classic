@@ -2791,7 +2791,7 @@ GLuint DaWorldLL::CreateTerrainTexture(AuGLEffects& re, WORLDTEX_TYPE worldTexTy
 	if(re.SceneDevicePreparation())
 	{
 		texId = re.PrepareSceneTexture(STATIC_TEXTURE_ID, texName, [textureFile, tileSize]() {
-			return QImage(textureFile).scaled(tileSize, tileSize, Qt::IgnoreAspectRatio, Qt::FastTransformation);
+			return QImage(textureFile).scaled(tileSize, tileSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 		}, GL_LINEAR, GL_LINEAR, true);
 		re.SetTextureAnisotropy(texId);
 		return texId;
@@ -2799,7 +2799,7 @@ GLuint DaWorldLL::CreateTerrainTexture(AuGLEffects& re, WORLDTEX_TYPE worldTexTy
 	QImage imgTile(textureFile);
 	if(!imgTile.isNull())
 	{
-		QImage imgSized = imgTile.scaled(tileSize,tileSize, Qt::IgnoreAspectRatio, Qt::FastTransformation);
+		QImage imgSized = imgTile.scaled(tileSize,tileSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 		if(!imgSized.isNull())
 		{
 			texId = re.CreateTextureFromBitmap(STATIC_TEXTURE_ID, texName, imgSized, GL_LINEAR, GL_LINEAR, true);

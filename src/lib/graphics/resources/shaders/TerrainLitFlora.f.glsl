@@ -354,6 +354,7 @@ in vec4									vertColorHardPaved;		// Incoming fragment color for hard pavemen
 #endif
 in vec3									vertFogSnowPave;		// Incoming fog density(x), snow coverage(y), pavement coverage(z)
 in vec4									vertTexCoordAltVeg;		// Incoming texture coordinate(xy), altitude(z), veg density(w)
+in float								vertGrassHide;			// 1 where grass is cleared (defoliant/site), 0 otherwise.
 flat in float							vertPaveType;			// Pavement type must not be interpolated.
 
 out vec4								fragColor;				// Outgoing fragment color.
@@ -412,8 +413,9 @@ void main()
 	// Center vegetation noise around 0 so the .125 desert cutoff matches CreateGrass and GlobeFlora.
 	// Smoothly blend across both elevation bands (7-tap kernel) and the desert/grass boundary.
 	float vegden = vertTexCoordAltVeg.w + (noise - 0.5)*10./100.;
-	float grassFade = smoothstep(.095, .155, vegden);
-	float dryFade = (1.0 - grassFade) * desertRemap;
+	float biomeGreen = smoothstep(.095, .155, vegden);
+	float dryFade = (1.0 - biomeGreen) * desertRemap;
+	float grassFade = biomeGreen * clamp(1.0 - vertGrassHide, 0.0, 1.0);
 
 	float w[5];
 	w[0] = 0.; w[1] = 0.; w[2] = 0.; w[3] = 0.; w[4] = 0.;

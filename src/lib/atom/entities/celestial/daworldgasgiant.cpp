@@ -5209,13 +5209,15 @@ void DaWorldGasGiant::FillTerrainAltInfo(const AuGlobeLL& ll, AuGlobeTerrainAltI
 
 	// Calculate vegetation density.
 	// Paved vertices near a pavement edge keep their natural density, so grass stops at the edge the shader draws.
+	// Cleared grass (m_HideGrass == 1) and defoliant (irrigated == 2) set bit 7 (0x80) plus natural biome density
+	// so the terrain shader hides grass and reveals bare dirt without triggering desert sand/rock remapping.
 	bool paveEdge = t.m_PavementType != WORLDTEX_Count && t.m_PavementCover < 1;
-	if(t.m_HideGrass == 1 && !paveEdge)
-		t.m_Veg = 0;	// No grass at all.
-	else if(t.m_HideGrass == 3)
+	if(t.m_HideGrass == 3)
 		t.m_Veg = 100;	// Grassy lawn.
 	else if(t.m_TerAltMSL < 0 && inEnclosure != 2)
 		t.m_Veg = 0;
+	else if((t.m_HideGrass == 1 && !paveEdge) || irrigated == 2)
+		t.m_Veg = (quint8)(0x80 | VegetationAt(ll, t.m_TerAltMSL, inEnclosure, 0));	// Hide grass, preserve natural biome.
 	else
 		t.m_Veg = VegetationAt(ll, t.m_TerAltMSL, inEnclosure, irrigated);
 
@@ -5321,12 +5323,15 @@ void DaWorldGasGiant::CreateAtTerrainSurfaceTriangle(QList<AuGlobeTriAltVegNPave
 quint8 DaWorldGasGiant::VegetationAt(const AuGlobeLL& ll, float terAltMSL, int inEnclosure, int irrigated) const
 {
 	Q_UNUSED(terAltMSL);
+	// Defoliant clears all vegetation, even inside enclosures.
+	if(irrigated == 2)
+		return 0;
 	// No foliage unless there is an enclosure there.
 	if(!inEnclosure)
 		return 0;
 	// In undersea enclosure or in harsh environment enclosure.
 	unsigned char avgFoliage;
-	if(irrigated)
+	if(irrigated == 1)
 		avgFoliage = 60;
 	else
 		avgFoliage = 50;
@@ -5357,7 +5362,7 @@ quint8 DaWorldGasGiant::VegetationAt(const AuGlobeLL& ll, float terAltMSL, int i
 	m_GasGiantLock.unlock();
 
 	// Nobody expects deserts in their Enclosures or irrigated areas.
-	if((inEnclosure || irrigated) && vegFactor < .25f)
+	if((inEnclosure || irrigated == 1) && vegFactor < .25f)
 		vegFactor = .25f;
 
 	// Calculate the amount based on overall plant density attributed to water and atmosphere.
@@ -9527,7 +9532,7 @@ void DaWorldGasGiant::CreateGrassTexture(AuGLEffects& re, AuGLModelMaker& mm)
 		DePlanetFlora::PaintGroundTexture(grass, m_pFlora, ResourceZones(), GenSeed(), m_tmFloraChange);
 
 	QString texName = QString("%1GHigh").arg(Id().StringId());
-	m_glTexGrass = re.CreateTextureFromBitmap(Id().GetID(), texName, grass, GL_NEAREST, GL_NEAREST, true);
+	m_glTexGrass = re.CreateTextureFromBitmap(Id().GetID(), texName, grass, GL_LINEAR, GL_LINEAR, true);
 	re.SetTextureAnisotropy(m_glTexGrass);
 	if(m_glTexGrass) mm.DeleteGrassImages(Id());
 }
