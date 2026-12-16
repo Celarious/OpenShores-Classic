@@ -3205,6 +3205,7 @@ void DaWorldGlobe::RenderAtmosphere(const AuMatrix4x4& projection, const AuMatri
 			{
 				const AuGLSun& sun0 = re.Sun(0);
 				AuPoint sunDir = model.UnProject(sun0.m_LocX, sun0.m_LocY, sun0.m_LocZ);
+				re.glDepthMask(GL_FALSE);
 				re.GLSL().AuroraShader().Select();
 				re.GLSL().AuroraShader().SetProjectionModelView(projection * model);
 				re.GLSL().AuroraShader().SetAtmosphereRadius((float)AtmosphereRadius()*.995f);
@@ -3214,6 +3215,7 @@ void DaWorldGlobe::RenderAtmosphere(const AuMatrix4x4& projection, const AuMatri
 				m_Atmosphere.SelectGL();
 				m_Atmosphere.DrawGL();
 				re.GLSL().AuroraShader().Deselect();
+				re.glDepthMask(GL_TRUE);
 			}
 
 			// Restore normal clockwise triangle facing.
@@ -3372,7 +3374,7 @@ void DaWorldGlobe::RenderAtmosphere(const AuMatrix4x4& projection, const AuMatri
 				re.GLSL().AtmosphereShader().Select();
 				re.GLSL().AtmosphereShader().SetProjectionModelView(projection * model);
 				re.GLSL().AtmosphereShader().SetScattering(model.UnProject(0,0,0), 0.f);
-				re.GLSL().AtmosphereShader().SetAtmosphereRadius(AtmosphereRadius() - 10.0);
+				re.GLSL().AtmosphereShader().SetAtmosphereRadius(AtmosphereRadius());
 				re.GLSL().AtmosphereShader().SetFogVeil(fogVeilR, fogVeilG, fogVeilB, fogVeilIntensity);
 				m_Atmosphere.SelectGL();
 				m_Atmosphere.DrawGL();
