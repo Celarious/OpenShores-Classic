@@ -9175,8 +9175,8 @@ void DaWorldGlobe::CreateGrass(QMap<AuResKey, AuGlobeFlora>& grass, QMap<AuResKe
 			WORLDTEX_TYPE pavementType;
 			COMMODITYID farmShrub, orchardTree;
 			double farmShrubMSL, orchardTreeMSL;
-			plantLoc = plantLL.GlobeLocation(radius + TerrainAltitudeMSLPave(plantLL, hideRocks, hideGrass, hideShrubs, hideTrees,
-						pavementType, farmShrub, farmShrubMSL, orchardTree, orchardTreeMSL));
+			double plantMSL = TerrainAltitudeMSLPave(plantLL, hideRocks, hideGrass, hideShrubs, hideTrees,
+						pavementType, farmShrub, farmShrubMSL, orchardTree, orchardTreeMSL);
 			if(hideGrass == 1)
 				continue;				// No grass at all.
 			else if(hideGrass != 3)
@@ -9189,7 +9189,7 @@ void DaWorldGlobe::CreateGrass(QMap<AuResKey, AuGlobeFlora>& grass, QMap<AuResKe
 				// 3 = Light forest and shrubs
 				// 4-7 = Increasing forest, decreasing shrubs.
 				float vegPercent;	// veg density present in the range of 0 to 1
-				double plantAltMSL = TerrainAltitudeMSL(plantLL);
+				double plantAltMSL = plantMSL;
 				int irrigated = IsIrrigated(plantLL);
 				if(HasEnclosure())
 				{
@@ -9240,7 +9240,9 @@ void DaWorldGlobe::CreateGrass(QMap<AuResKey, AuGlobeFlora>& grass, QMap<AuResKe
 				scale = .25f + intN/20.f;	// Shorten the grass to a uniform mowed length; don't remove it entirely.
 			else
 				scale = 1 + intN/5.f;
-			plant.SetPosition(plantLoc, -GravityDir(plantLoc), rotZ, 1, 1, scale);
+			AuPoint plantUp;
+			PlantGroundPlacement(plantLL, plantMSL, vx, vy, 1.0, 1.25 * scale, 0.6, plantLoc, plantUp);
+			plant.SetPosition(plantLoc, plantUp, rotZ, 1, 1, scale);
 			int plantVAOIndex = (int)((intN + 1.f) * PLANT_VAOS) % PLANT_VAOS;		// Range is 0 to (PLANT_VAOS-1)
 			plant.m_VAOIndex = FloraVAOIndex(plant.m_ResourceZone, latRegion, 0, plantVAOIndex);
 			plant.m_WindIndex = (int)((intN + 1.f) * 10) % 10;	// Range is 0 to 9
@@ -9335,7 +9337,12 @@ void DaWorldGlobe::CreateShrubs(QMap<AuResKey, AuGlobeFlora>& shrubs, QMap<AuRes
 				scale = .75f;
 			else
 				scale = 1.3f + intN/2.f;
-			plant.SetPosition(plantLoc, -GravityDir(plantLoc), rotZ, scale, scale, scale);
+			AuPoint plantUp;
+			if(farmShrubMSL != 0)
+				plantUp = -GravityDir(plantLoc);
+			else
+				PlantGroundPlacement(plantLL, plantMSL, vx, vy, 1.8 * scale, 2.5 * scale, 0.25, plantLoc, plantUp);
+			plant.SetPosition(plantLoc, plantUp, rotZ, scale, scale, scale);
 			int plantVAOIndex = (int)((intN + 1.f) * PLANT_VAOS) % PLANT_VAOS;		// Range is 0 to (PLANT_VAOS-1)
 			plant.m_VAOIndex = FloraVAOIndex(plant.m_ResourceZone, latRegion, plantType, plantVAOIndex);
 			plant.m_WindIndex = (int)((intN + 1.f) * 10) % 10;	// Range is 0 to 9
@@ -9429,7 +9436,12 @@ void DaWorldGlobe::CreateTrees(QMap<AuResKey, AuGlobeTree>& trees, const AuPoint
 				scale = .75f;
 			else
 				scale = 1.2f + intN/5.f;
-			plant.SetPosition(plantLoc, -GravityDir(plantLoc), rotZ, scale, scale, scale);
+			AuPoint plantUp;
+			if(orchardTreeMSL != 0)
+				plantUp = -GravityDir(plantLoc);
+			else
+				PlantGroundPlacement(plantLL, plantMSL, vx, vy, 2.5 * scale, 5.0 * scale, 0.0, plantLoc, plantUp);
+			plant.SetPosition(plantLoc, plantUp, rotZ, scale, scale, scale);
 			QueryTreeTrunkSize(plant.CommodityId(), plant.m_ResourceZone, latRegion, plant.m_TrunkLength, plant.m_TrunkRadius);
 			int plantVAOIndex = (int)((intN + 1.f) * PLANT_VAOS) % PLANT_VAOS;		// Range is 0 to (PLANT_VAOS-1)
 			plant.m_VAOIndex = FloraVAOIndex(plant.m_ResourceZone, latRegion, plantType, plantVAOIndex);

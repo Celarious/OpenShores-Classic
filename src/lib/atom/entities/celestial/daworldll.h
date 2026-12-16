@@ -2135,6 +2135,10 @@ public:
 	static float BiomeNoise(float fx, float fy);
 	static quint8 BiomeVegetationDensity(float rawNoise, unsigned char avgFoliage, bool keepGreen);
 
+	// Grounds a plant against rendered terrain triangles and steep slopes (convex chord sag + downhill overhang).
+	void PlantGroundPlacement(const AuGlobeLL& plantLL, double plantMSL, const AuPoint& vx, const AuPoint& vy,
+			double baseRadius, double maxSink, double normalTilt, AuPoint& plantLoc, AuPoint& plantUp) const;
+
 	// True if military buildings exist that are not the HQ.
 	bool BaseHere() const;
 

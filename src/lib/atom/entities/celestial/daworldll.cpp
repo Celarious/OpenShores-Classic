@@ -5013,6 +5013,41 @@ quint8 DaWorldLL::BiomeVegetationDensity(float rawNoise, unsigned char avgFoliag
 	return (quint8)(vegFactor * 100.f);
 }
 
+void DaWorldLL::PlantGroundPlacement(const AuGlobeLL& plantLL, double plantMSL, const AuPoint& vx, const AuPoint& vy,
+		double baseRadius, double maxSink, double normalTilt, AuPoint& plantLoc, AuPoint& plantUp) const
+{
+	AuPoint baseLoc = LocOfLL(plantLL, plantMSL);
+	AuPoint vup = -GravityDir(baseLoc);
+	const double d = 6.0;	// Half near-terrain triangle step (~6 ft) captures both convex chord sag and local slope.
+	AuGlobeLL llPX, llNX, llPY, llNY;
+	double hPX = LLOfLoc(llPX, baseLoc + vx * d) ? TerrainAltitudeMSL(llPX) : plantMSL;
+	double hNX = LLOfLoc(llNX, baseLoc - vx * d) ? TerrainAltitudeMSL(llNX) : plantMSL;
+	double hPY = LLOfLoc(llPY, baseLoc + vy * d) ? TerrainAltitudeMSL(llPY) : plantMSL;
+	double hNY = LLOfLoc(llNY, baseLoc - vy * d) ? TerrainAltitudeMSL(llNY) : plantMSL;
+
+	double avgNeighbor = 0.25 * (hPX + hNX + hPY + hNY);
+	double convexDrop = plantMSL > avgNeighbor ? (plantMSL - avgNeighbor) : 0.0;
+	double gx = (hPX - hNX) / (2.0 * d);
+	double gy = (hPY - hNY) / (2.0 * d);
+	double slope = sqrt(gx * gx + gy * gy);
+
+	// Account for FillTerrainAltInfo's -2/12 ft vertex offset, convex triangle chord sag, and downhill base overhang.
+	double sink = (2.0 / 12.0) + convexDrop + baseRadius * slope;
+	if(sink > maxSink)
+		sink = maxSink;
+
+	plantLoc = LocOfLL(plantLL, plantMSL - sink);
+	if(normalTilt > 0.0 && slope > 1e-4)
+	{
+		AuPoint terNormal = vup - vx * gx - vy * gy;
+		terNormal.Unit();
+		plantUp = vup * (1.0 - normalTilt) + terNormal * normalTilt;
+		plantUp.Unit();
+	}
+	else
+		plantUp = vup;
+}
+
 // static
 QColor DaWorldLL::AtmosphereColor(unsigned char byAtmType, unsigned char byAtmDensity, quint32 genSeed)
 {
