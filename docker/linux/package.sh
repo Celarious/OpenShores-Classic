@@ -80,18 +80,18 @@ write_manifest() {
 write_manifest "$game"
 write_manifest "$launcher"
 
-rm -f "$packages/$game_name.tar.gz" "$packages/$launcher_name.tar.gz"
+rm -f "$packages/$game_name.zip" "$packages/$launcher_name.zip"
 tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
-    -C "$stage" -czf "$packages/$game_name.tar.gz" "$game_name"
+    -C "$stage" -czf "$packages/$game_name.zip" "$game_name"
 tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
-    -C "$stage" -czf "$packages/$launcher_name.tar.gz" "$launcher_name"
+    -C "$stage" -czf "$packages/$launcher_name.zip" "$launcher_name"
 (
     cd "$packages"
     sha256sum \
-        "$game_name.tar.gz" \
-        "$launcher_name.tar.gz" \
+        "$game_name.zip" \
+        "$launcher_name.zip" \
         > linux-x64.sha256
 )
 
-printf 'Linux game package: %s\n' "$packages/$game_name.tar.gz"
-printf 'Linux launcher package: %s\n' "$packages/$launcher_name.tar.gz"
+printf 'Linux game package: %s\n' "$packages/$game_name.zip"
+printf 'Linux launcher package: %s\n' "$packages/$launcher_name.zip"
