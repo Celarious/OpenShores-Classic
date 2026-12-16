@@ -4,13 +4,14 @@ Pick any star in the night sky and fly to it. Build cities, design your own star
 
 OpenShores Classic is a nostalgic fork of a community volunteer project continuing development of **Shores of Hazeron**, with the goal of keeping the game alive and free to play. This repository is dedicated to recreating a classic experience of the game, defined as 2016 and previously, with improvements to remove bugs that existed during that period.
 
-The original game was created by **David Hoeft (“Haxus”)**. David’s passion for the project over more than two decades shaped a remarkably ambitious game, bringing together interstellar exploration, city building, and starships you can design and walk aboard. We’re grateful for the work he put into it and for sharing the source code so its development can continue.
+Please also check out the main OpenShores server [here!](https://github.com/Open-Shores/OpenShoresMain)
 
-Support David by purchasing [Hazeron Starship on Steam](https://store.steampowered.com/app/2239520/Hazeron_Starship/), the official single-player version of the game.
+The original game was created by **David (“Haxus”) Hoeft**. Haxus' passion for the project over more than two decades shaped a remarkably ambitious game, bringing together interstellar exploration, city building, and starships you can design and walk aboard. We’re grateful for the work he put into it and for sharing the source code so its development can continue.
+
+Support Haxus by purchasing [Hazeron Starship on Steam](https://store.steampowered.com/app/2239520/Hazeron_Starship/), the official single-player version of the game.
 
 Shores of Hazeron is copyright © 2026 **Hazeron Freehold LLC**. See [LICENSE](LICENSE) for usage and distribution terms. You can find the original source repository provided by David [here](https://github.com/Hazeron-Freehold-LLC/Shores-of-Hazeron).
 
-Please check out the main OpenShores server [here!](https://github.com/Open-Shores/OpenShoresMain)
 
 Original project notes: [README-legacy.md](README-legacy.md).
 
@@ -90,6 +91,8 @@ Archives and checksums go to `build/packages/`.
 Install the recommended C/C++ extension, select a Linux or Windows launch configuration, and press `F5`. Docker builds the client; GDB runs it locally.
 
 Use Debug for easier debugging or RelWithDebInfo for better performance. Disable CMake Tools for this workspace if installed.
+
+Note: If debugging the Windows client with the src stored in WSL, even with RelWithDebInfo debugging, the client will be very slow to open and login.
 
 ### Windows
 

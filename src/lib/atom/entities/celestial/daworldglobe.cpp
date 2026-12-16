@@ -4136,7 +4136,7 @@ void DaWorldGlobe::CreateGrassTexture(AuGLEffects& re, AuGLModelMaker& mm)
 	else
 		DePlanetFlora::PaintGroundTexture(grass, m_pFlora, ResourceZones(), GenSeed(), m_tmFloraChange);
 
-	m_glTexGrass = re.CreateTextureFromBitmap(Id().GetID(), texName, grass, GL_NEAREST, GL_NEAREST, true);
+	m_glTexGrass = re.CreateTextureFromBitmap(Id().GetID(), texName, grass, GL_LINEAR, GL_LINEAR, true);
 	re.SetTextureAnisotropy(m_glTexGrass);
 	if(m_glTexGrass) mm.DeleteGrassImages(Id());
 }
@@ -7925,43 +7925,37 @@ quint8 DaWorldGlobe::VegetationAt(const AuGlobeLL& ll, float terAltMSL, int inEn
 	//return (int)(6.5f/8.f * 100);	// Dense forest
 	//return (int)(7.5f/8.f * 100);	// Heart of the forest
 
-	// Calculate max noise due to persistence value at 7 octaves.
+	// Sample signed 4-octave Perlin noise from a decoupled origin so deserts span continents independently
+	// of ocean basins, without altering elevation's m_TerrainFrequency or m_TerrainPersistence.
 	m_GlobeLock.lockForRead();
-	float vegPersFactor = 1.f + m_TerrainPersistence + m_TerrainPersistence*m_TerrainPersistence + powf(m_TerrainPersistence,3) +
-		powf(m_TerrainPersistence,4) + powf(m_TerrainPersistence,5) + powf(m_TerrainPersistence,6);
+	const float biomeNoiseFreq = MIN(MAX(m_TerrainFrequency * 0.55f, 2.2f), 5.0f);
+	const float biomeXOff = m_TerrainYOff + 1371.7f;
+	const float biomeYOff = m_TerrainXOff + 2917.3f;
 
 	//const float xfact = cosf(ll.Latitude());
 	const float xfact = cosf(ll.Latitude()) * .999999f + .000001f;
-	float fx = m_TerrainXOff - ll.Longitude()/PIf * xfact * m_TerrainFrequency;	// X noise offset
+	float fx = biomeXOff - ll.Longitude()/PIf * xfact * biomeNoiseFreq;	// X noise offset
 	if(underwater)
 		fx = -fx;
-	const float fy = m_TerrainYOff - ll.Latitude()/PIf * m_TerrainFrequency;	// Y noise offset
-	float vegFactor = fabs(AuNoiseF::CubicPerlinNoise(7, m_TerrainPersistence, fx, fy)/vegPersFactor);	// scale result to 0 to 1
+	const float fy = biomeYOff - ll.Latitude()/PIf * biomeNoiseFreq;	// Y noise offset
+	float rawNoise = BiomeNoise(fx, fy);
 
 	// Blend the seam in the last few degrees of arc on the positive side.
 	const float blendArc = 10*DEG2RADf;							// Number of degrees of arc angle to blend.
 	if(ll.Longitude() > PI - blendArc)
 	{
 		float blendLongitude = ll.Longitude() - PIf*2;			// Angle to longitude from the negative side.
-		float fx = m_TerrainXOff - blendLongitude/PIf * xfact * m_TerrainFrequency;	// X noise offset
+		float blendFx = biomeXOff - blendLongitude/PIf * xfact * biomeNoiseFreq;	// X noise offset
 		if(underwater)
-			fx = -fx;
-		float blendVegFactor = fabs(AuNoiseF::CubicPerlinNoise(7, m_TerrainPersistence, fx, fy)/vegPersFactor);	// 0 to 1
+			blendFx = -blendFx;
+		float blendNoise = BiomeNoise(blendFx, fy);
 
 		float blendAmt = (PIf - ll.Longitude()) / blendArc;		// 1 at start of blend (170 degrees) down to 0 at 180 degrees.
-		vegFactor = AuNoiseF::Cosine_Interpolate(blendVegFactor, vegFactor, blendAmt);
+		rawNoise = AuNoiseF::Cosine_Interpolate(blendNoise, rawNoise, blendAmt);
 	}
 	m_GlobeLock.unlock();
 
-	// Nobody expects deserts in their Enclosures or irrigated areas.
-	if((inEnclosure || irrigated) && vegFactor < .25f)
-		vegFactor = .25f;
-
-	// Calculate the amount based on overall plant density attributed to water and atmosphere.
-	float vegAt = vegFactor * avgFoliage * 2;
-	if(vegAt > 100)
-		vegAt = 100;
-	return (quint8)(vegAt);
+	return BiomeVegetationDensity(rawNoise, avgFoliage, inEnclosure || irrigated);
 }
 
 unsigned int DaWorldGlobe::SunShadowFamilies() const

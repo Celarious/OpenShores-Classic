@@ -18,6 +18,7 @@
 #include "aulegacybuildinggeometry.h"
 #include "aulegacycitycatalogue.h"
 #include "aulegacycityspacecraft.h"
+#include "aunoise.h"
 #include "auqueryenvironment.h"
 #include "auroadmap.h"
 #include "auscparts.h"
@@ -2791,7 +2792,7 @@ GLuint DaWorldLL::CreateTerrainTexture(AuGLEffects& re, WORLDTEX_TYPE worldTexTy
 	{
 		texId = re.PrepareSceneTexture(STATIC_TEXTURE_ID, texName, [textureFile, tileSize]() {
 			return QImage(textureFile).scaled(tileSize, tileSize, Qt::IgnoreAspectRatio, Qt::FastTransformation);
-		}, GL_NEAREST, GL_NEAREST, true);
+		}, GL_LINEAR, GL_LINEAR, true);
 		re.SetTextureAnisotropy(texId);
 		return texId;
 	}
@@ -2801,7 +2802,7 @@ GLuint DaWorldLL::CreateTerrainTexture(AuGLEffects& re, WORLDTEX_TYPE worldTexTy
 		QImage imgSized = imgTile.scaled(tileSize,tileSize, Qt::IgnoreAspectRatio, Qt::FastTransformation);
 		if(!imgSized.isNull())
 		{
-			texId = re.CreateTextureFromBitmap(STATIC_TEXTURE_ID, texName, imgSized, GL_NEAREST, GL_NEAREST, true);
+			texId = re.CreateTextureFromBitmap(STATIC_TEXTURE_ID, texName, imgSized, GL_LINEAR, GL_LINEAR, true);
 			re.SetTextureAnisotropy(texId);
 			if(!texId)
 				qWarning() << "DaWorldLL::CreateTerrainTexture ERROR Failed to create texture" << textureFile;
@@ -4966,16 +4967,44 @@ unsigned char DaWorldLL::AverageFoliage() const
 	if(!CanHaveFlora())
 		return 0;
 
-	unsigned int lPlantPercent = (unsigned int)((MSLAtmosphereDensity()*100.f * Hydrographics()) * 100.f / 50.f);
+	unsigned int lPlantPercent = (unsigned int)((MSLAtmosphereDensity() * Hydrographics()) * 100.f / 50.f);
 	if(OrbitZone() == OZONE_Inner)
 		lPlantPercent = lPlantPercent * 3/4;					// Few plants in the inner zone.
 	else if(OrbitZone() == OZONE_Outer)
 		lPlantPercent = lPlantPercent * 2/3;					// Rare plants in the outer zone.
 
+	if(Hydrographics() > 0 && lPlantPercent == 0)
+		lPlantPercent = 1;
 	if(lPlantPercent > 100)
 		lPlantPercent = 100;
 
 	return lPlantPercent;
+}
+
+// static
+float DaWorldLL::BiomeNoise(float fx, float fy)
+{
+	// 4 octaves with moderate persistence keeps biome boundaries organic while forming broad regions.
+	return AuNoiseF::CubicPerlinNoise(4, 0.45f, fx, fy);
+}
+
+// static
+quint8 DaWorldLL::BiomeVegetationDensity(float rawNoise, unsigned char avgFoliage, bool keepGreen)
+{
+	// CubicPerlinNoise(4, 0.45f) is zero-mean with std dev ~0.53 and practical range ~[-1.4, +1.4].
+	// Map signed basins directly into wide deserts (< 12.5) and forests (>= 37.5), shifted by planet-wide avgFoliage.
+	const float avgF = (float)avgFoliage / 100.f;
+	float vegFactor = avgF * 0.55f - 0.02f + rawNoise * 0.85f;
+	if(vegFactor < 0.f)
+		vegFactor = 0.f;
+	else if(vegFactor > 1.f)
+		vegFactor = 1.f;
+
+	// Nobody expects deserts in their Enclosures or irrigated areas.
+	if(keepGreen && vegFactor < .25f)
+		vegFactor = .25f;
+
+	return (quint8)(vegFactor * 100.f);
 }
 
 // static

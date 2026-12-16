@@ -2131,6 +2131,10 @@ public:
 	// Returns a number from 0 to 100.
 	unsigned char AverageFoliage() const;
 
+	// Shared low-frequency 4-octave biome noise and density mapping for VegetationAt().
+	static float BiomeNoise(float fx, float fy);
+	static quint8 BiomeVegetationDensity(float rawNoise, unsigned char avgFoliage, bool keepGreen);
+
 	// True if military buildings exist that are not the HQ.
 	bool BaseHere() const;
 

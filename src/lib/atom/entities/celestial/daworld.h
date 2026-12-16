@@ -10,7 +10,7 @@
 #include "auspecies.h"
 #include "daatom.h"
 
-#define WORLD_TEXTURE_FAR_VER			0x16					// WTF12345 far world texture files in temporary cache
+#define WORLD_TEXTURE_FAR_VER			0x1B					// WTF12345 far world texture files in temporary cache
 
 class AuCityIndustry;
 class AuStation;

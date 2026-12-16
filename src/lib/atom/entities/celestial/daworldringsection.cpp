@@ -4281,7 +4281,7 @@ void DaWorldRingSection::CreateGrassTexture(AuGLEffects& re, AuGLModelMaker& mm)
 	else
 		DePlanetFlora::PaintGroundTexture(grass, m_pFlora, ResourceZones(), GenSeed(), m_tmFloraChange);
 
-	m_glTexGrass = re.CreateTextureFromBitmap(Id().GetID(), texName, grass, GL_NEAREST, GL_NEAREST, true);
+	m_glTexGrass = re.CreateTextureFromBitmap(Id().GetID(), texName, grass, GL_LINEAR, GL_LINEAR, true);
 	re.SetTextureAnisotropy(m_glTexGrass);
 	if(m_glTexGrass) mm.DeleteGrassImages(Id());
 }
@@ -8638,26 +8638,19 @@ quint8 DaWorldRingSection::VegetationAt(const AuGlobeLL& ll, float terAltMSL, in
 
 	double aspectYX = TerrainYSize() / TerrainXSize();
 
-	// Calculate max noise due to persistence value at 7 octaves.
+	// Sample signed 4-octave Perlin noise from a decoupled origin so biomes form broad, contiguous deserts and forests.
 	m_RingSectionLock.lockForRead();
-	float vegPersFactor = 1.f + m_TerrainPersistence + m_TerrainPersistence*m_TerrainPersistence + powf(m_TerrainPersistence,3) +
-		powf(m_TerrainPersistence,4) + powf(m_TerrainPersistence,5) + powf(m_TerrainPersistence,6);
-	float fx = m_TerrainXOff - ll.Longitude()/PIf * m_TerrainFrequency;	// X noise offset
+	const float biomeNoiseFreq = MAX(m_TerrainFrequency * 0.55f, 2.2f);
+	const float biomeXOff = m_TerrainYOff + 1371.7f;
+	const float biomeYOff = m_TerrainXOff + 2917.3f;
+	float fx = biomeXOff - ll.Longitude()/PIf * biomeNoiseFreq;	// X noise offset
 	if(underwater)
 		fx = -fx;
-	const float fy = m_TerrainYOff - ll.Latitude()/PIf * m_TerrainFrequency * aspectYX;	// Y noise offset
-	float vegFactor = fabs(AuNoiseF::CubicPerlinNoise(7, m_TerrainPersistence, fx, fy)/vegPersFactor);	// scale result to 0 to 1
+	const float fy = biomeYOff - ll.Latitude()/PIf * biomeNoiseFreq * aspectYX;	// Y noise offset
+	float rawNoise = BiomeNoise(fx, fy);
 	m_RingSectionLock.unlock();
 
-	// Nobody expects deserts in their Enclosures.
-	if((inEnclosure || irrigated) && vegFactor < .25f)
-		vegFactor = .25f;
-
-	// Calculate the amount based on overall plant density attributed to water and atmosphere.
-	float vegAt = vegFactor * avgFoliage * 2;
-	if(vegAt > 100)
-		vegAt = 100;
-	return (quint8)(vegAt);
+	return BiomeVegetationDensity(rawNoise, avgFoliage, inEnclosure || irrigated);
 }
 
 unsigned int DaWorldRingSection::SunShadowFamilies() const

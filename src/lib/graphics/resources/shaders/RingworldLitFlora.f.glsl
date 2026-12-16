@@ -407,58 +407,70 @@ void main()
 	// Determine the starting terrain subtile texture coordinate based on the altitude of this fragment.
 	float teralt = clamp(vertTexCoordAltVeg.z + noise*altNoiseFactor, 0., 1023./1024.);	// Terrain altitude with noise.
 
-	// Look up the tile index value from the lookup table. It is in the range 0..1 and must be converted to the tile coordinates.
-	float terlu = texture(texLookup, vec2(teralt, 0)).r;		// Index value in the range 0..1
-	int tileIndex = min(int(round(terlu * 5)), 4);				// Terrain texture index 0..4
+	// Center vegetation noise around 0 so the .125 desert cutoff matches CreateGrass and RingworldFlora.
+	// Smoothly blend across both elevation bands (7-tap kernel) and the desert/grass boundary.
+	float vegden = vertTexCoordAltVeg.w + (noise - 0.5)*10./100.;
+	float dryFade = 1.0 - smoothstep(.095, .155, vegden);
+	float grassFade = 1.0 - dryFade;
+
+	float w[5];
+	w[0] = 0.; w[1] = 0.; w[2] = 0.; w[3] = 0.; w[4] = 0.;
+	float blendStep = altNoiseFactor * 0.25;
+	float foothillDrop = altNoiseFactor * (0.5 + noise * 0.3);
+	for(int k = -3; k <= 3; k++)
+	{
+		float a = clamp(teralt + float(k) * blendStep, 0., 1023./1024.);
+		float lu = texture(texLookup, vec2(a, 0.)).r;
+		int idx = min(int(round(lu * 5)), 4);
+		float wt = (4. - abs(float(k))) / 16.;
+		if(dryFade > 0. && idx >= 1 && idx <= 3)
+		{
+			int dryIdx = idx;
+			if(idx == 1)
+			{
+				float lowerAlt = max(a - foothillDrop, 0.);
+				int lowerTile = min(int(round(texture(texLookup, vec2(lowerAlt, 0.)).r * 5)), 4);
+				if(lowerTile <= 1)
+					dryIdx = 0;
+			}
+			else
+				dryIdx = 4;
+			w[idx] += wt * (1. - dryFade);
+			w[dryIdx] += wt * dryFade;
+		}
+		else
+			w[idx] += wt;
+	}
 
 	// Terrain. Incoming texture coordinate is for smallest pattern so we do not have to multiply texture coordinates to get there.
 	// That loses precision. It is much better to divide at this point.
 	vec2 terCoord1 = vertTexCoordAltVeg.xy/30.;			// Bigger pattern size.
 	vec2 terCoord2 = vertTexCoordAltVeg.xy/(30.*30.);	// Biggest pattern size.
 	{
-		// Samples are taken at different frequencies.
-		vec4 terColor1;
-		vec4 terColor2;
-		if(tileIndex == 0)
-		{
-			terColor1 = texture(texTerrain[0], terCoord1);
-			terColor2 = texture(texTerrain[0], terCoord2);
-		}
-		else if(tileIndex == 1)
-		{
-			terColor1 = texture(texTerrain[1], terCoord1);
-			terColor2 = texture(texTerrain[1], terCoord2);
-		}
-		else if(tileIndex == 2)
-		{
-			terColor1 = texture(texTerrain[2], terCoord1);
-			terColor2 = texture(texTerrain[2], terCoord2);
-		}
-		else if(tileIndex == 3)
-		{
-			terColor1 = texture(texTerrain[3], terCoord1);
-			terColor2 = texture(texTerrain[3], terCoord2);
-		}
-		else
-		{
-			terColor1 = texture(texTerrain[4], terCoord1);
-			terColor2 = texture(texTerrain[4], terCoord2);
-		}
-		fragColor = mix(terColor1, terColor2, .5);
+		fragColor = vec4(0.);
+		if(w[0] > .001)
+			fragColor += mix(texture(texTerrain[0], terCoord1), texture(texTerrain[0], terCoord2), .5) * w[0];
+		if(w[1] > .001)
+			fragColor += mix(texture(texTerrain[1], terCoord1), texture(texTerrain[1], terCoord2), .5) * w[1];
+		if(w[2] > .001)
+			fragColor += mix(texture(texTerrain[2], terCoord1), texture(texTerrain[2], terCoord2), .5) * w[2];
+		if(w[3] > .001)
+			fragColor += mix(texture(texTerrain[3], terCoord1), texture(texTerrain[3], terCoord2), .5) * w[3];
+		if(w[4] > .001)
+			fragColor += mix(texture(texTerrain[4], terCoord1), texture(texTerrain[4], terCoord2), .5) * w[4];
 	}
 
 	// Vegetation
 	{
-		// The .125 here matches the 1/8 in DaWorldGlobe::CreateGrass.
-		float vegden = vertTexCoordAltVeg.w + noise*10./100.;
-		if(vegden >= .125f)
+		// The .125 center matches the 1/8 in DaWorldGlobe::CreateGrass.
+		if(grassFade > 0.)
 		{
 			vec2 grassCoord1 = vertTexCoordAltVeg.xy/(17*30);
 			vec2 grassCoord2 = vertTexCoordAltVeg.xy/30;
 			vec4 grassColor1 = texture(texGrass, grassCoord1);
 			vec4 grassColor2 = texture(texGrass, grassCoord2);
 			vec4 grassColor = mix(grassColor1, grassColor2, .5);
-			fragColor = vec4(mix(fragColor.rgb, grassColor.rgb, min(grassColor.a*1.5,1)), 1);
+			fragColor = vec4(mix(fragColor.rgb, grassColor.rgb, min(grassColor.a*1.5,1)*grassFade), 1);
 		}
 	}
 

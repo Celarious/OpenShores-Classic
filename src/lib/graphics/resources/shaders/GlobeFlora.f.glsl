@@ -27,6 +27,13 @@ void main()
 	// Look up the tile index value from the lookup table. It is in the range 0..1 and must be converted to the tile coordinates.
 	float terlu = texture(texLookup, vec2(teralt, 0)).r;		// Index value in the range 0..1
 	int tileIndex = min(int(round(terlu * 5)), 4);				// Terrain texture index 0..4
+	if(tileIndex == 1 && vertTexCoordAltVeg.w < .125f)
+	{
+		float lowerAlt = max(teralt - 0.015, 0.);
+		int lowerTile = min(int(round(texture(texLookup, vec2(lowerAlt, 0.)).r * 5)), 4);
+		if(lowerTile <= 1)
+			tileIndex = 0;										// Upper dry midlands render as RockGrayHeavy; foothills keep DirtModerate.
+	}
 
 	// Terrain. Incoming texture coordinate is for smallest pattern so we do not have to multiply texture coordinates to get there.
 	// That loses precision. It is much better to divide at this point.
@@ -74,6 +81,12 @@ void main()
 		vec4 grassColor2 = texture(texGrass, grassCoord2);
 		vec4 grassColor = mix(grassColor1, grassColor2, .5);
 		fragColor = vec4(mix(fragColor.rgb, grassColor.rgb, min(grassColor.a*1.5,1)), 1);
+	}
+	else if(tileIndex >= 2 && tileIndex <= 3)
+	{
+		// Dry coastal/lowland plains render as desert sand on the far globe / locator map (slot 4 is SeaWater here).
+		float luma = dot(fragColor.rgb, vec3(0.299, 0.587, 0.114));
+		fragColor.rgb = mix(fragColor.rgb, vec3(0.76, 0.64, 0.46) * clamp(luma * 2.1, 0.55, 1.25), 0.85);
 	}
 
 	// Snow
