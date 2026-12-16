@@ -14273,6 +14273,19 @@ bool DaPerson::TestStoryCatalyst(const AuScript& script, const AuStories& storie
 		QVariant>& vars)
 {
 	//qDebug() << "DaPerson::TestStoryCatalyst" << Id() << Name();
+	if(g_Au.IsLegacyGeneration())
+	{
+		switch(script.Id())
+		{
+		case 4:	// 4.RocketTraining (Gagarin tutorial)
+		case 6:	// 6.Relic (Relic storyline start)
+		case 9:	// 9.ReachForTheStars (Targoss tutorial)
+			return false;
+		default:
+			break;
+		}
+	}
+
 	if(IsStoryOpen(script.Id(), stories))
 	{
 		//qDebug("DaPerson::TestStoryCatalyst script %d is already open", script.Id());

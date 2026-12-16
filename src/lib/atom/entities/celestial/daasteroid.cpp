@@ -14,6 +14,7 @@
 #include "daatomlist.h"
 #include "dabd.h"
 #include "daeffect.h"
+#include "dalegacycity.h"
 #include "daperson.h"
 #include "dasolarsystem.h"
 #include "dastar.h"
@@ -1401,6 +1402,20 @@ void DaAsteroid::NotifyObservers(ASTEROID_OBSERVATION obs, BODY_TYPE bodyType, c
 	const DaSolarSystem* system = FindParentSolarSystemInEnv();
 	if(!system)
 		return;	// wut?
+
+	if(g_Au.IsLegacyGeneration())
+	{
+		DaAtomList cities;
+		system->FindLegacyCitiesRecursive(cities);
+		for(DaAtomList::const_iterator ci = cities.cbegin(); ci != cities.cend(); ci++)
+		{
+			DaLegacyCity* city = dynamic_cast<DaLegacyCity*>(*ci);
+			if(!city || !city->IsNormal())
+				continue;
+			city->LogEvent(quint8(le.m_Type), le.m_Text);
+		}
+		return;
+	}
 
 	DaAtomList bds;
 	system->FindBdRecursive(bds);

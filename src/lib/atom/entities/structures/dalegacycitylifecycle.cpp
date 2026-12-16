@@ -385,6 +385,16 @@ void DaLegacyCity::LogReceivedCommunication(const AuCommPacket* message)
 	if(event.m_Type != AuEventLogEntry::Invalid) LogEvent(quint8(event.m_Type), event.m_Text);
 }
 
+void DaLegacyCity::DestroyCity()
+{
+	if(IsDead()) return;
+	const quint32 controllingEmpire = EmpireId();
+	g_Au.StopMonitoringChannels(Id());
+	emit CityDecayed(controllingEmpire, Id());
+	if(DaWorldLL* world = dynamic_cast<DaWorldLL*>(Parent())) world->InvalidateEnvironmentRecursive();
+	Kill();
+}
+
 void DaLegacyCity::TockLifecycle(qint64 previous, qint64 now)
 {
 	Q_UNUSED(previous);
@@ -395,10 +405,7 @@ void DaLegacyCity::TockLifecycle(qint64 previous, qint64 now)
 	// Tock 0x2d3100 gives a new city four minutes before missing-square
 	// cleanup. Removing the final site also removes the empire registry entry.
 	if(now - CreatedTime().MSecsSinceEpoch() < 4 * 60000) return;
-	g_Au.StopMonitoringChannels(Id());
-	emit CityDecayed(state.controllingEmpire, Id());
-	if(DaWorldLL* world = dynamic_cast<DaWorldLL*>(Parent())) world->InvalidateEnvironmentRecursive();
-	Kill();
+	DestroyCity();
 }
 
 void DaLegacyCity::AddCrisis(quint8 type, quint8 strength, quint8 contagion, quint8 quality, const QByteArray& species)

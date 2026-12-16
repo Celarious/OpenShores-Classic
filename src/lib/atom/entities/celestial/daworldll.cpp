@@ -14502,6 +14502,20 @@ void DaWorldLL::operator<<(QDataStream& in)
 
 void DaWorldLL::DestroyCities()
 {
+	if(g_Au.IsLegacyGeneration())
+	{
+		DaAtomList subs;
+		ListNormalSubatoms(subs);
+		for(DaAtomList::const_iterator ai = subs.begin(); ai != subs.end(); ai++)
+		{
+			DaLegacyCity* city = dynamic_cast<DaLegacyCity*>(*ai);
+			if(!city || !city->IsNormal())
+				continue;
+			city->DestroyCity();
+		}
+		m_BdBits = 0;
+		return;
+	}
  	DaAtomList bds;
 	FindBds(bds);
 	QString reason(tr("world destroyed by asteroid"));
