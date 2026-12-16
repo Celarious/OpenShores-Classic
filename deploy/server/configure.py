@@ -35,6 +35,9 @@ COMMON_DEFAULTS = {
     "CREATE_LOCAL_PLAYER": "true",
     "LOCAL_PLAYER_NAME": "local",
     "LOCAL_PLAYER_PASSWORD": "local",
+    "GAME_GENERATION": "legacy",
+    "GALAXY_GEN": "1galaxy",
+    "MAIL_REPORTS": "true",
 }
 
 PRODUCTION_DEFAULTS = {
@@ -51,6 +54,9 @@ PRODUCTION_DEFAULTS = {
     "CREATE_LOCAL_PLAYER": "false",
     "LOCAL_PLAYER_NAME": "",
     "LOCAL_PLAYER_PASSWORD": "",
+    "GAME_GENERATION": "modern",
+    "GALAXY_GEN": "all",
+    "MAIL_REPORTS": "false",
 }
 
 
@@ -137,6 +143,15 @@ def main() -> None:
     web_port = integer(settings, "WEB_PORT", 1, 65535)
     settings["REPORT_INTERVAL_MINUTES"] = str(integer(settings, "REPORT_INTERVAL_MINUTES", 1, 525600))
     create_local_player = boolean(settings, "CREATE_LOCAL_PLAYER")
+    mail_reports = boolean(settings, "MAIL_REPORTS")
+
+    game_generation = settings["GAME_GENERATION"].lower()
+    if game_generation not in {"legacy", "modern"}:
+        raise SystemExit("GAME_GENERATION must be legacy or modern")
+
+    galaxy_gen = settings["GALAXY_GEN"].lower()
+    if galaxy_gen not in {"all", "1galaxy"}:
+        raise SystemExit("GALAXY_GEN must be all or 1galaxy")
 
     config = settings["SERVER_BUILD_CONFIG"].lower()
     if config not in {"debug", "release", "relwithdebinfo"}:
@@ -202,6 +217,9 @@ def main() -> None:
             "SCENE_WORKERS": str(workers),
             "ATOM_MANAGERS": str(atom_managers),
             "CREATE_LOCAL_PLAYER": "true" if create_local_player else "false",
+            "GAME_GENERATION": game_generation,
+            "GALAXY_GEN": galaxy_gen,
+            "MAIL_REPORTS": "true" if mail_reports else "false",
         }
     )
 

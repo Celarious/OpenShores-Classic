@@ -213,7 +213,9 @@ services:
       dockerfile: scene-master.Dockerfile
       args:
         SERVER_IMAGE: ${SERVER_IMAGE}
-        DEPLOY_ENVIRONMENT: ${DEPLOY_ENVIRONMENT:?DEPLOY_ENVIRONMENT must be local or production}
+        GAME_GENERATION: ${GAME_GENERATION:-modern}
+        GALAXY_GEN: ${GALAXY_GEN:-all}
+        MAIL_REPORTS: ${MAIL_REPORTS:-false}
     command:
       - /opt/openshores/bin/AuSceneServer
       - =/etc/openshores/scene-master

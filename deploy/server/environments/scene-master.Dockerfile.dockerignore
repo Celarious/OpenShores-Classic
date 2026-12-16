@@ -1,6 +1,5 @@
-# Only INI configuration is needed; exclude deployment credentials.
+# Only scene-master build files are needed; exclude deployment credentials.
 **
-!*.ini
 !scene-master.Dockerfile
 !scene-master.Dockerfile.dockerignore
 !shutdown.conf
