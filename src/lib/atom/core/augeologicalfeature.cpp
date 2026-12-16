@@ -2239,7 +2239,7 @@ double AuGeoRiverPath::Carve(const DaWorldLL& llworld, const AuGlobeLL& ll, doub
 	double w = m_SpringWidth + (m_Width - m_SpringWidth)*bestS;
 	if(best <= w)
 		return floor;
-	double bank = MIN(w*3, w*.5 + (altMSL - floor)*2.5);
+	double bank = MIN(w*2., w*.5 + (altMSL - floor)*1.5);
 	if(best >= w + bank)
 		return altMSL;
 	double f = (best - w)/bank;
@@ -2372,11 +2372,10 @@ void AuGeoRiverPath::RandomInit(const DaWorldLL& llworld, const AuDice& Cdice, c
 		return;
 	}
 	m_LL = ring ? AuGlobeLLF(m_Path.last().Longitude(), (float)(m_Path.last().Latitude()/latScale)) : m_Path.last();
-	double width = dice.Roll(1, 221, 79)*FeetPerMeter();
-	m_Width = (float)MAX(width, cell*.45);
-	m_SpringWidth = (float)MAX(m_Width*.5, cell*.35);
-	m_SpringMSL = (float)(-A*.06);
-	m_MouthMSL = (float)(-A*(.25 + dice.Roll(1, 25, -1)/100.));
+	m_Width = (float)(dice.Roll(1, 41, 19)*FeetPerMeter());		// 20..60 m half-width (40..120 m floor at mouth)
+	m_SpringWidth = m_Width*.5f;								// 10..30 m half-width (20..60 m floor at spring)
+	m_SpringMSL = (float)(-A*.05);
+	m_MouthMSL = (float)(-A*(.15 + dice.Roll(1, 15, -1)/100.));
 	Prepare();
 }
 
