@@ -67,9 +67,9 @@ docker run --rm \
 
         mkdir -p "$game" "$launcher" "$packages"
 
-        install -m 755 /output/bin/AuSceneClient.exe "$game/Shores of Hazeron.exe"
-        install -m 755 /output/bin/AuChatClient.exe "$game/Hazeron Commander.exe"
-        install -m 755 /output/bin/AuMailClient.exe "$game/Hazeron Mail.exe"
+        install -m 755 /output/bin/AuSceneClient.exe "$game/OS_Classic.exe"
+        install -m 755 /output/bin/AuChatClient.exe "$game/OSC_Commander.exe"
+        install -m 755 /output/bin/AuMailClient.exe "$game/OSC_Mail.exe"
         install -m 644 /output/bin/GD "$game/GD"
         install -m 644 /output/bin/sfx.har "$game/sfx.har"
         cp -a /output/bin/tex "$game/tex"
