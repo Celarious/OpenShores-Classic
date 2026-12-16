@@ -3364,6 +3364,7 @@ void DaWorldGlobe::RenderAtmosphere(const AuMatrix4x4& projection, const AuMatri
 
 			if(fogVeilIntensity > 0.f)
 			{
+				re.glEnable(GL_BLEND);
 				re.glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 				re.glDepthFunc(GL_LEQUAL);
 				re.glDepthMask(GL_FALSE);
@@ -3371,8 +3372,9 @@ void DaWorldGlobe::RenderAtmosphere(const AuMatrix4x4& projection, const AuMatri
 				re.GLSL().AtmosphereShader().Select();
 				re.GLSL().AtmosphereShader().SetProjectionModelView(projection * model);
 				re.GLSL().AtmosphereShader().SetScattering(model.UnProject(0,0,0), 0.f);
-				re.GLSL().AtmosphereShader().SetAtmosphereRadius(AtmosphereRadius());
+				re.GLSL().AtmosphereShader().SetAtmosphereRadius(AtmosphereRadius() - 10.0);
 				re.GLSL().AtmosphereShader().SetFogVeil(fogVeilR, fogVeilG, fogVeilB, fogVeilIntensity);
+				m_Atmosphere.SelectGL();
 				m_Atmosphere.DrawGL();
 				re.GLSL().AtmosphereShader().SetFogVeil(0, 0, 0, 0);
 				re.GLSL().AtmosphereShader().Deselect();
