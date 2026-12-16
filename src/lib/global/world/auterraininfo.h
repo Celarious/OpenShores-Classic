@@ -128,14 +128,15 @@ public:	// Methods
 		if(m_ElevType >= TER_ContinentalShelf)
 			return Underwater;
 
-		const int treechance = m_byFoliage * m_byWater/100;
-		const int trees = m_byFoliage * treechance / 100;	// number of trees probable
+		// Match the visual/gameplay foliage bands: < 1/8 (13) is desert, >= 3/8 (38) is forest, in between is savanna.
+		const bool isDesert = m_byFoliage < 13;
+		const bool isForest = m_byFoliage >= 38;
 		if(m_ElevType == TER_Coastal)
 		{
 			// Sea Level
-			if(m_byFoliage < 15)
+			if(isDesert)
 				return SeaLevelDesert;
-			else if(trees > 15)
+			else if(isForest)
 				return SeaLevelForest;
 			else
 				return SeaLevelSavanna;
@@ -143,9 +144,9 @@ public:	// Methods
 		else if(m_ElevType == TER_Lowlands)
 		{
 			// Lowland
-			if(m_byFoliage < 15)
+			if(isDesert)
 				return LowlandDesert;
-			else if(trees > 15)
+			else if(isForest)
 				return LowlandForest;
 			else
 				return LowlandSavanna;
@@ -153,9 +154,9 @@ public:	// Methods
 		else
 		{
 			// Highland
-			if(m_byFoliage < 15)
+			if(isDesert)
 				return HighlandDesert;
-			else if(trees > 15)
+			else if(isForest)
 				return HighlandForest;
 			else
 				return HighlandSavanna;

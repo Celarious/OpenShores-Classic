@@ -3735,21 +3735,18 @@ AuQueryEnvironment* DaAtom::CreateEnvironmentQuery() const
 		if(qe->m_FallDist < d_GroundTolerance)
 		{
 			// Unit is touching the ground, possibly under water.
-			// Foliage takes precedence for establishing ground contact type, which drives the sound effect and friction.
-			if(terQ.m_byFoliage >= 50)
+			// Snow takes precedence (QueryTerrain sets TER_Alpine when snow coverage > 30%),
+			// followed by foliage (matching the 1/8 grass and 3/8 forest visual cutoffs), then bare ground type.
+			if(terQ.m_ElevType == TER_Peak || terQ.m_ElevType == TER_Alpine)
+				qe->m_OnGround = OG_Snow;
+			else if(terQ.m_byFoliage >= 38)
 				qe->m_OnGround = OG_Forest;
-			else if(terQ.m_byFoliage >= 25)
+			else if(terQ.m_byFoliage >= 13)
 				qe->m_OnGround = OG_Savanna;
+			else if(terQ.m_ElevType == TER_Highlands || terQ.m_ElevType == TER_Midlands)
+				qe->m_OnGround = OG_Rock;		// Rocky highlands and dry desert mountains.
 			else
-			{
-				// No significant foliage.
-				if(terQ.m_ElevType == TER_Peak || terQ.m_ElevType == TER_Alpine)
-					qe->m_OnGround = OG_Snow;		// No plants in this area.
-				else if(terQ.m_ElevType == TER_Highlands)
-					qe->m_OnGround = OG_Rock;		// No plants in this area.
-				else
-					qe->m_OnGround = OG_Sand;
-			}
+				qe->m_OnGround = OG_Sand;
 		}
 	}
 

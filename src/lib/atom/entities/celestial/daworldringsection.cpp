@@ -8416,7 +8416,7 @@ void DaWorldRingSection::FillTerrainAltInfo(const AuGlobeLL& ll, AuGlobeTerrainA
 	bool paveEdge = t.m_PavementType != WORLDTEX_Count && t.m_PavementCover < 1;
 	if(t.m_HideGrass == 3)
 		t.m_Veg = 100;	// Grassy lawn.
-	else if(t.m_TerAltMSL < 0 && inEnclosure != 2)
+	else if(m_byWater && t.m_TerAltMSL < 0 && inEnclosure != 2)
 		t.m_Veg = 0;
 	else if((t.m_HideGrass == 1 && !paveEdge) || irrigated == 2)
 		t.m_Veg = (quint8)(0x80 | VegetationAt(ll, t.m_TerAltMSL, inEnclosure, 0));	// Hide grass, preserve natural biome.
@@ -9680,7 +9680,7 @@ void DaWorldRingSection::CreateGrass(QMap<AuResKey, AuGlobeFlora>& grass, QMap<A
 					int inEnclosure = InEnclosure(plantLL, plantAltMSL);
 					if(inEnclosure < 0)
 						inEnclosure = 0;
-					if(plantAltMSL < 0 && inEnclosure != 2)
+					if(m_byWater && plantAltMSL < 0 && inEnclosure != 2)
 						aquaticPlant = true;	// Undersea enclosures have no water.
 					else
 						aquaticPlant = false;
@@ -9688,7 +9688,7 @@ void DaWorldRingSection::CreateGrass(QMap<AuResKey, AuGlobeFlora>& grass, QMap<A
 				}
 				else
 				{
-					if(plantAltMSL < 0)
+					if(m_byWater && plantAltMSL < 0)
 						aquaticPlant = true;
 					else
 						aquaticPlant = false;
@@ -10369,7 +10369,7 @@ COMMODITYID DaWorldRingSection::SpotShrubAt(const AuGlobeLL& ll, quint32 worldGe
 		int inEnclosure = InEnclosure(plantLL, plantAltMSL);
 		if(inEnclosure < 0)
 			inEnclosure = 0;
-		if(plantAltMSL < 0 && inEnclosure != 2)
+		if(m_byWater && plantAltMSL < 0 && inEnclosure != 2)
 			aquaticPlant = true;	// Undersea enclosures have no water.
 		else
 			aquaticPlant = false;
@@ -10377,7 +10377,7 @@ COMMODITYID DaWorldRingSection::SpotShrubAt(const AuGlobeLL& ll, quint32 worldGe
 	}
 	else
 	{
-		if(plantAltMSL < 0)
+		if(m_byWater && plantAltMSL < 0)
 			aquaticPlant = true;
 		else
 			aquaticPlant = false;
@@ -10439,7 +10439,7 @@ COMMODITYID DaWorldRingSection::SpotTreeAt(const AuGlobeLL& ll, quint32 worldGen
 		if(inEnclosure < 0)
 			inEnclosure = 0;
 		// Don't grow trees underwater unless in an undersea enclosure.
-		if(plantAltMSL < 0 && inEnclosure != 2)
+		if(m_byWater && plantAltMSL < 0 && inEnclosure != 2)
 			vegPercent = 0;	// Underwater and not in an undersea enclosure.
 		else
 			vegPercent = VegetationAt(plantLL, plantAltMSL, inEnclosure, irrigated)/100.f;
@@ -10447,7 +10447,7 @@ COMMODITYID DaWorldRingSection::SpotTreeAt(const AuGlobeLL& ll, quint32 worldGen
 	else
 	{
 		// Don't grow trees underwater outside of an undersea enclosure.
-		if(plantAltMSL < 0)
+		if(m_byWater && plantAltMSL < 0)
 			vegPercent = 0;
 		else
 			vegPercent = VegetationAt(plantLL, plantAltMSL, false, irrigated)/100.f;

@@ -89,7 +89,7 @@ void computeSunLight(SunLight sun,
 		oDiffuse *= oSunlight;
 	}
 	else
-		oSunlight = 0;
+		oSunlight = 1.;
 }
 
 void computePointLight(PointLight light,

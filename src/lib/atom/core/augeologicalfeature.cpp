@@ -19,6 +19,24 @@
 #include "deconstructionprocess.h"
 #include <QDebug>
 
+namespace
+{
+	// Reflect a latitude that stepped past a pole back across the pole onto the opposite meridian.
+	void WrapPolarStep(float& lon, float& lat)
+	{
+		if(lat > PIf/2.f)
+		{
+			lat = PIf - lat;
+			lon += PIf;
+		}
+		else if(lat < -PIf/2.f)
+		{
+			lat = -PIf - lat;
+			lon += PIf;
+		}
+	}
+}
+
 AuGeologicalFeature::AuGeologicalFeature(const AuGlobeLLF& ll)
 {
 	m_LL = ll;
@@ -605,11 +623,8 @@ void AuGeoValley::RandomInit(const DaWorldLL& llworld, const AuDice& Cdice, cons
 
 	// Choose a random end location.
 	float lat = m_LL.Latitude() + dice.Roll(1,91,-46) * DEG2RADf;
-	if(lat > PIf/2)
-		lat -= PIf/2;	// Bounce off the north pole.
-	else if(lat < -PIf/2)
-		lat += PIf/2;	// Bounce off the south pole.
 	float lon = m_LL.Longitude() + dice.Roll(1,181,-91) * DEG2RADf;
+	WrapPolarStep(lon, lat);
 	m_EndLL = AuGlobeLLF(lon, lat);								// Normalizes longitude into proper range.
 
 	// Choose an altitude for the low end of the valley.
@@ -1410,6 +1425,8 @@ void AuGeoVolcano::RandomInit(const DaWorldLL& llworld, const AuDice& Cdice, con
 			AuWeather::LayerAltitude(llworld, AuWeather::MiddleClouds))/2.f;
 	coneAlt -= dice.Roll(1, coneAlt/2);
 	m_Rise = coneAlt - altMSL;
+	if(m_Rise < 50*FeetPerMeter())
+		m_Rise = 50*FeetPerMeter();
 }
 
 // Adjusts 'altMSL' at 'll' on 'llworld' based on this geological feature.
@@ -1424,6 +1441,8 @@ double AuGeoVolcano::AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll,
 	Q_UNUSED(pavementType);
 	Q_UNUSED(onRoadOrGrader);
 	Q_UNUSED(newest);
+	if(m_Rise <= 0)
+		return altMSL;
 	AuPoint myloc = llworld.LocOfLL(m_LL, altMSL);
 	AuPoint loc = llworld.LocOfLL(ll, altMSL);
 	float dist = loc.Distance(myloc);
@@ -1455,6 +1474,8 @@ double AuGeoVolcano::AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll,
 	Q_UNUSED(pavementType);
 	Q_UNUSED(onRoadOrGrader);
 	Q_UNUSED(newest);
+	if(m_Rise <= 0)
+		return altMSL;
 	AuPoint myloc = llworld.LocOfLL(m_LL, altMSL);
 	AuPoint loc = llworld.LocOfLL(ll, altMSL);
 	float dist = loc.Distance(myloc);
@@ -1482,6 +1503,8 @@ double AuGeoVolcano::AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll,
 
 double AuGeoVolcano::AdjustAltMSLUndeveloped(const DaWorldLL& llworld, const AuGlobeLL& ll, double altMSL) const
 {
+	if(m_Rise <= 0)
+		return altMSL;
 	AuPoint myloc = llworld.LocOfLL(m_LL, altMSL);
 	AuPoint loc = llworld.LocOfLL(ll, altMSL);
 	float dist = loc.Distance(myloc);
@@ -1647,23 +1670,12 @@ void AuGeoRiver::RandomInit(const DaWorldLL& llworld, const AuDice& Cdice, const
 		// Walk in that direction up to 1/4 of the globe until we find water.
 		float lonPerStep = (PIf/2.f)/100.f * cd;
 		float latPerStep = (PIf/4.f)/100.f * sd;
-		for(int step=0; step<100; step++)
+		for(int step=1; step<100; step++)
 		{
 			// Calculate LL at next step.
 			float stepLon = m_SpringLL.Longitude() + step * lonPerStep;
 			float stepLat = m_SpringLL.Latitude() + step * latPerStep;
-			if(stepLat > PIf/2)
-			{
-				// Wrap over the north pole.
-				stepLat -= PIf/2;
-				stepLon += PIf;
-			}
-			else if(stepLat < -PIf/2)
-			{
-				// Wrap over the south pole.
-				stepLat += PIf/2;
-				stepLon += PIf;
-			}
+			WrapPolarStep(stepLon, stepLat);
 			AuGlobeLL stepLL(stepLon, stepLat);
 			float stepAltMSL = llworld.GeologicalTerrainAltitudeMSL(stepLL);
 			if(stepAltMSL <= m_MouthMSL)
@@ -1675,6 +1687,8 @@ void AuGeoRiver::RandomInit(const DaWorldLL& llworld, const AuDice& Cdice, const
 		}
 	}
 	while(!inWater && tries--);
+	if(!inWater)
+		m_LL = m_SpringLL;
 }
 
 // Adjusts 'altMSL' at 'll' on 'llworld' based on this geological feature.
@@ -1689,6 +1703,8 @@ double AuGeoRiver::AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll, d
 	Q_UNUSED(pavementType);
 	Q_UNUSED(onRoadOrGrader);
 	Q_UNUSED(newest);
+	if(m_LL == m_SpringLL)
+		return altMSL;
 	AuPoint loc = llworld.LocOfLL(ll, m_MouthMSL);								// Location of 'll' at start altitude.
 
 	float segDot;
@@ -1749,6 +1765,8 @@ double AuGeoRiver::AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll, d
 		AuPoint vG = llworld.GravityDir(valleyloc);
 		AuPoint vR = mouthloc - springloc;
 		double lenR = vR.Length();												// River vector length
+		if(lenR <= 1e-6)
+			return altMSL;
 		vR /= lenR;																// River unit vector
 		AuPoint vP = vG.Cross(vR);												// Unit vector perpendicular to the river's course.
 		vP.Unit();
@@ -1798,6 +1816,8 @@ double AuGeoRiver::AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll, d
 	Q_UNUSED(pavementType);
 	Q_UNUSED(onRoadOrGrader);
 	Q_UNUSED(newest);
+	if(m_LL == m_SpringLL)
+		return altMSL;
 	AuPoint loc = llworld.LocOfLL(ll, m_MouthMSL);								// Location of 'll' at start altitude.
 
 	float segDot;
@@ -1858,6 +1878,8 @@ double AuGeoRiver::AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll, d
 		AuPoint vG = llworld.GravityDir(valleyloc);
 		AuPoint vR = mouthloc - springloc;
 		double lenR = vR.Length();												// River vector length
+		if(lenR <= 1e-6)
+			return altMSL;
 		vR /= lenR;																// River unit vector
 		AuPoint vP = vG.Cross(vR);												// Unit vector perpendicular to the river's course.
 		vP.Unit();
@@ -1903,6 +1925,8 @@ double AuGeoRiver::AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll, d
 
 double AuGeoRiver::AdjustAltMSLUndeveloped(const DaWorldLL& llworld, const AuGlobeLL& ll, double altMSL) const
 {
+	if(m_LL == m_SpringLL)
+		return altMSL;
 	AuPoint loc = llworld.LocOfLL(ll, m_MouthMSL);								// Location of 'll' at start altitude.
 
 	float segDot;
@@ -1963,6 +1987,8 @@ double AuGeoRiver::AdjustAltMSLUndeveloped(const DaWorldLL& llworld, const AuGlo
 		AuPoint vG = llworld.GravityDir(valleyloc);
 		AuPoint vR = mouthloc - springloc;
 		double lenR = vR.Length();												// River vector length
+		if(lenR <= 1e-6)
+			return altMSL;
 		vR /= lenR;																// River unit vector
 		AuPoint vP = vG.Cross(vR);												// Unit vector perpendicular to the river's course.
 		vP.Unit();
@@ -2162,23 +2188,12 @@ void AuGeoChasm::RandomInit(const DaWorldLL& llworld, const AuDice& Cdice, const
 		// Walk in that direction up to 1/4 of the globe until we find shallower dirt.
 		float lonPerStep = (PIf/2.f)/100.f * cd;
 		float latPerStep = (PIf/4.f)/100.f * sd;
-		for(int step=0; step<100; step++)
+		for(int step=1; step<100; step++)
 		{
 			// Calculate LL at next step.
 			float stepLon = m_LL.Longitude() + step * lonPerStep;
 			float stepLat = m_LL.Latitude() + step * latPerStep;
-			if(stepLat > PIf/2)
-			{
-				// Wrap over the north pole.
-				stepLat -= PIf/2;
-				stepLon += PIf;
-			}
-			else if(stepLat < -PIf/2)
-			{
-				// Wrap over the south pole.
-				stepLat += PIf/2;
-				stepLon += PIf;
-			}
+			WrapPolarStep(stepLon, stepLat);
 			AuGlobeLL stepLL(stepLon, stepLat);
 			float stepAltMSL = llworld.GeologicalTerrainAltitudeMSL(stepLL);
 			if(stepAltMSL <= minDirtMSL)
@@ -2191,6 +2206,8 @@ void AuGeoChasm::RandomInit(const DaWorldLL& llworld, const AuDice& Cdice, const
 		}
 	}
 	while(!brokeOut && tries--);
+	if(!brokeOut)
+		m_EndLL = m_LL;
 }
 
 // Adjusts 'altMSL' at 'll' on 'llworld' based on this geological feature.
@@ -2206,7 +2223,7 @@ double AuGeoChasm::AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll, d
 	Q_UNUSED(onRoadOrGrader);
 	Q_UNUSED(newest);
 	// Chasm only pulls points down, not up.
-	if(altMSL < m_BottomMSL)
+	if(m_LL == m_EndLL || altMSL < m_BottomMSL)
 		return altMSL;
 
 	AuPoint loc = llworld.LocOfLL(ll, m_BottomMSL);								// Location of 'll' at start altitude.
@@ -2251,6 +2268,8 @@ double AuGeoChasm::AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll, d
 		AuPoint vG = llworld.GravityDir(valleyloc);
 		AuPoint vR = endloc - startloc;
 		double lenR = vR.Length();												// Chasm vector length
+		if(lenR <= 1e-6)
+			return altMSL;
 		vR /= lenR;																// Chasm unit vector
 		AuPoint vP = vG.Cross(vR);												// Unit vector perpendicular to the river's course.
 		vP.Unit();
@@ -2286,7 +2305,7 @@ double AuGeoChasm::AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll, d
 	Q_UNUSED(onRoadOrGrader);
 	Q_UNUSED(newest);
 	// Chasm only pulls points down, not up.
-	if(altMSL < m_BottomMSL)
+	if(m_LL == m_EndLL || altMSL < m_BottomMSL)
 		return altMSL;
 
 	AuPoint loc = llworld.LocOfLL(ll, m_BottomMSL);								// Location of 'll' at start altitude.
@@ -2331,6 +2350,8 @@ double AuGeoChasm::AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll, d
 		AuPoint vG = llworld.GravityDir(valleyloc);
 		AuPoint vR = endloc - startloc;
 		double lenR = vR.Length();												// Chasm vector length
+		if(lenR <= 1e-6)
+			return altMSL;
 		vR /= lenR;																// Chasm unit vector
 		AuPoint vP = vG.Cross(vR);												// Unit vector perpendicular to the river's course.
 		vP.Unit();
@@ -2362,7 +2383,7 @@ double AuGeoChasm::AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll, d
 double AuGeoChasm::AdjustAltMSLUndeveloped(const DaWorldLL& llworld, const AuGlobeLL& ll, double altMSL) const
 {
 	// Chasm only pulls points down, not up.
-	if(altMSL < m_BottomMSL)
+	if(m_LL == m_EndLL || altMSL < m_BottomMSL)
 		return altMSL;
 
 	AuPoint loc = llworld.LocOfLL(ll, m_BottomMSL);								// Location of 'll' at start altitude.
@@ -2407,6 +2428,8 @@ double AuGeoChasm::AdjustAltMSLUndeveloped(const DaWorldLL& llworld, const AuGlo
 		AuPoint vG = llworld.GravityDir(valleyloc);
 		AuPoint vR = endloc - startloc;
 		double lenR = vR.Length();												// Chasm vector length
+		if(lenR <= 1e-6)
+			return altMSL;
 		vR /= lenR;																// Chasm unit vector
 		AuPoint vP = vG.Cross(vR);												// Unit vector perpendicular to the river's course.
 		vP.Unit();
@@ -3036,7 +3059,7 @@ double AuGeoFissure::AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll,
 	Q_UNUSED(onRoadOrGrader);
 	Q_UNUSED(newest);
 	// Fissure only pulls points down, not up.
-	if(altMSL < m_BottomMSL)
+	if(m_LL == m_EndLL || altMSL < m_BottomMSL)
 		return altMSL;
 
 	AuPoint loc = llworld.LocOfLL(ll, m_BottomMSL);								// Location of 'll' at start altitude.
@@ -3081,6 +3104,8 @@ double AuGeoFissure::AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll,
 		AuPoint vG = llworld.GravityDir(valleyloc);
 		AuPoint vR = endloc - startloc;
 		double lenR = vR.Length();												// Fissure vector length
+		if(lenR <= 1e-6)
+			return altMSL;
 		vR /= lenR;																// Fissure unit vector
 		AuPoint vP = vG.Cross(vR);												// Unit vector perpendicular to the river's course.
 		vP.Unit();
@@ -3116,7 +3141,7 @@ double AuGeoFissure::AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll,
 	Q_UNUSED(onRoadOrGrader);
 	Q_UNUSED(newest);
 	// Fissure only pulls points down, not up.
-	if(altMSL < m_BottomMSL)
+	if(m_LL == m_EndLL || altMSL < m_BottomMSL)
 		return altMSL;
 
 	AuPoint loc = llworld.LocOfLL(ll, m_BottomMSL);								// Location of 'll' at start altitude.
@@ -3161,6 +3186,8 @@ double AuGeoFissure::AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll,
 		AuPoint vG = llworld.GravityDir(valleyloc);
 		AuPoint vR = endloc - startloc;
 		double lenR = vR.Length();												// Fissure vector length
+		if(lenR <= 1e-6)
+			return altMSL;
 		vR /= lenR;																// Fissure unit vector
 		AuPoint vP = vG.Cross(vR);												// Unit vector perpendicular to the river's course.
 		vP.Unit();
@@ -3192,7 +3219,7 @@ double AuGeoFissure::AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll,
 double AuGeoFissure::AdjustAltMSLUndeveloped(const DaWorldLL& llworld, const AuGlobeLL& ll, double altMSL) const
 {
 	// Fissure only pulls points down, not up.
-	if(altMSL < m_BottomMSL)
+	if(m_LL == m_EndLL || altMSL < m_BottomMSL)
 		return altMSL;
 
 	AuPoint loc = llworld.LocOfLL(ll, m_BottomMSL);								// Location of 'll' at start altitude.
@@ -3237,6 +3264,8 @@ double AuGeoFissure::AdjustAltMSLUndeveloped(const DaWorldLL& llworld, const AuG
 		AuPoint vG = llworld.GravityDir(valleyloc);
 		AuPoint vR = endloc - startloc;
 		double lenR = vR.Length();												// Fissure vector length
+		if(lenR <= 1e-6)
+			return altMSL;
 		vR /= lenR;																// Fissure unit vector
 		AuPoint vP = vG.Cross(vR);												// Unit vector perpendicular to the river's course.
 		vP.Unit();
