@@ -15,6 +15,7 @@
 #include "auzoneresource.h"
 #include "dasolarsystem.h"
 #include "daworldll.h"
+#include "daworldringsection.h"
 #include "dbindustry.h"
 #include "deconstructionprocess.h"
 #include <QDebug>
@@ -90,6 +91,8 @@ AuGeologicalFeature* AuGeologicalFeature::Create(quint8 type)
 		return new AuGeoMesa;
 	else if(type == AuGeoRiver::GeoType())
 		return new AuGeoRiver;
+	else if(type == AuGeoRiverPath::GeoType())
+		return new AuGeoRiverPath;
 	else if(type == AuGeoRoadAsphalt::GeoType())
 		return new AuGeoRoadAsphalt;
 	else if(type == AuGeoRoadConcrete::GeoType())
@@ -2032,30 +2035,24 @@ double AuGeoRiver::AdjustAltMSLUndeveloped(const DaWorldLL& llworld, const AuGlo
 	return altMSL;
 }
 
-// 'worldGenSeed' is the GenSeed for this feature's world, in case we want to consistently generate a name.
-// Returns the name to fit into these sentences:
-//   "Nearby is %1."
-//   "You should see %1."
-//   "Visitors from afar tell about %1."
-QString AuGeoRiver::IndigenousName(HYDROGRAPHIC_LIQUID hliq, quint32 worldGenSeed) const
+static QString RiverIndigenousName(const AuGlobeLLF& ll, float width, quint32 worldGenSeed)
 {
-	Q_UNUSED(hliq);
 	AuDice dice;
-	dice.Seed(worldGenSeed + LL().Longitude()*RAD2DEGf + LL().Latitude()*RAD2DEGf*1000 + 20000);
+	dice.Seed(worldGenSeed + ll.Longitude()*RAD2DEGf + ll.Latitude()*RAD2DEGf*1000 + 20000);
 	QString name = dice.RandomGeoName();
 
 	// Width/radius is 100m to 1000m.
-	if(m_Width < 200*FeetPerMeter())
+	if(width < 200*FeetPerMeter())
 		return QObject::tr("the mouth of %1, a narrow river").arg(name);
-	else if(m_Width < 500*FeetPerMeter())
+	else if(width < 500*FeetPerMeter())
 		return QObject::tr("the mouth of the %1 river").arg(name);
-	else if(m_Width < 750*FeetPerMeter())
+	else if(width < 750*FeetPerMeter())
 		return QObject::tr("the mouth of the wide river %1").arg(name);
 	else
 		return QObject::tr("the mouth of %1, a mighty river").arg(name);
 }
 
-QString AuGeoRiver::TransporterName(HYDROGRAPHIC_LIQUID hliq) const
+static QString RiverTransporterName(HYDROGRAPHIC_LIQUID hliq)
 {
 	switch(hliq)
 	{
@@ -2071,10 +2068,332 @@ QString AuGeoRiver::TransporterName(HYDROGRAPHIC_LIQUID hliq) const
 	}
 }
 
+// 'worldGenSeed' is the GenSeed for this feature's world, in case we want to consistently generate a name.
+// Returns the name to fit into these sentences:
+//   "Nearby is %1."
+//   "You should see %1."
+//   "Visitors from afar tell about %1."
+QString AuGeoRiver::IndigenousName(HYDROGRAPHIC_LIQUID hliq, quint32 worldGenSeed) const
+{
+	Q_UNUSED(hliq);
+	return RiverIndigenousName(LL(), m_Width, worldGenSeed);
+}
+
+QString AuGeoRiver::TransporterName(HYDROGRAPHIC_LIQUID hliq) const
+{
+	return RiverTransporterName(hliq);
+}
+
 quint64 AuGeoRiver::MemoryUsage() const
 {
 	quint64 mem = sizeof(AuGeoRiver);
 	return mem;
+}
+
+//-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
+
+AuGeoRiverPath::AuGeoRiverPath()
+{
+	m_MouthMSL = 0;
+	m_SpringMSL = 0;
+	m_Width = 0;
+	m_SpringWidth = 0;
+	m_CapCos = 2;
+}
+
+AuGeoRiverPath::AuGeoRiverPath(const AuGeoRiverPath& c) : AuGeologicalFeature(c)
+{
+	m_MouthMSL = c.m_MouthMSL;
+	m_SpringMSL = c.m_SpringMSL;
+	m_Width = c.m_Width;
+	m_SpringWidth = c.m_SpringWidth;
+	m_Path = c.m_Path;
+	m_Unit = c.m_Unit;
+	m_Center = c.m_Center;
+	m_CapCos = c.m_CapCos;
+}
+
+bool AuGeoRiverPath::operator==(const AuGeologicalFeature& b) const
+{
+	const AuGeoRiverPath* c = dynamic_cast<const AuGeoRiverPath*>(&b);
+	if(!c)
+		return false;
+	if(m_MouthMSL != c->m_MouthMSL || m_SpringMSL != c->m_SpringMSL || m_Width != c->m_Width || m_SpringWidth != c->m_SpringWidth)
+		return false;
+	if(m_Path != c->m_Path)
+		return false;
+	return AuGeologicalFeature::operator==(*c);
+}
+
+AuGeologicalFeature* AuGeoRiverPath::Clone() const
+{
+	return new AuGeoRiverPath(*this);
+}
+
+void AuGeoRiverPath::operator<<(QDataStream& in)
+{
+	AuGeologicalFeature::operator<<(in);
+	in >> m_MouthMSL;
+	in >> m_SpringMSL;
+	in >> m_Width;
+	in >> m_SpringWidth;
+	quint16 count = 0;
+	in >> count;
+	m_Path.clear();
+	for(int i=0; i<count; i++)
+	{
+		AuGlobeLLF ll;
+		in >> ll;
+		m_Path.append(ll);
+	}
+	Prepare();
+}
+
+void AuGeoRiverPath::operator>>(QDataStream& out) const
+{
+	AuGeologicalFeature::operator>>(out);
+	out << m_MouthMSL;
+	out << m_SpringMSL;
+	out << m_Width;
+	out << m_SpringWidth;
+	out << (quint16)m_Path.count();
+	for(int i=0; i<m_Path.count(); i++)
+		out << m_Path[i];
+}
+
+static AuPoint RiverUnit(double lon, double lat)
+{
+	return AuPoint(cos(lat)*cos(lon), cos(lat)*sin(lon), sin(lat));
+}
+
+static bool RiverStrip(const DaWorldLL& llworld, double& radius, double& latScale)
+{
+	const DaWorldRingSection* rs = llworld.LLShape() == LL_Cylinder ? dynamic_cast<const DaWorldRingSection*>(&llworld) : 0;
+	if(!rs)
+		return false;
+	radius = rs->TerrainXSize()/(PI*2);
+	latScale = DaWorldRingSection::TerrainYSize()/PI/radius;
+	return true;
+}
+
+void AuGeoRiverPath::Prepare()
+{
+	m_Unit.clear();
+	m_CapCos = 2;
+	if(m_Path.count() < 2)
+		return;
+	AuPoint sum(0, 0, 0);
+	for(int i=0; i<m_Path.count(); i++)
+	{
+		AuPoint u = RiverUnit(m_Path[i].Longitude(), m_Path[i].Latitude());
+		m_Unit.append(u);
+		sum += u;
+	}
+	if(sum.Length2() <= 1e-12)
+	{
+		m_Center = m_Unit.first();
+		m_CapCos = -1;
+		return;
+	}
+	m_Center = sum;
+	m_Center.Unit();
+	double minCos = 1;
+	for(int i=0; i<m_Unit.count(); i++)
+		minCos = MIN(minCos, m_Unit[i].Dot(m_Center));
+	m_CapCos = minCos;
+}
+
+double AuGeoRiverPath::Carve(const DaWorldLL& llworld, const AuGlobeLL& ll, double altMSL) const
+{
+	if(m_Unit.count() < 2)
+		return altMSL;
+	double R = llworld.AltitudeIncrement()*100;
+	double latScale = 1;
+	bool ring = RiverStrip(llworld, R, latScale);
+	double maxBank = m_Width*3;
+	AuPoint p = RiverUnit(ll.Longitude(), ring ? ll.Latitude()*latScale : ll.Latitude());
+	double reach = acos(MAX(MIN(1., m_CapCos), -1.)) + maxBank/R;
+	if(p.Dot(m_Center) < cos(MIN(reach, PI)))
+		return altMSL;
+
+	double best = 1e30, bestS = 0;
+	int n = m_Unit.count();
+	for(int i=0; i<n - 1; i++)
+	{
+		AuPoint a = m_Unit[i];
+		AuPoint ab = m_Unit[i + 1] - a;
+		double len2 = ab.Dot(ab);
+		double t = len2 > 0 ? (p - a).Dot(ab)/len2 : 0;
+		t = MAX(MIN(1., t), 0.);
+		AuPoint q = a + ab*t;
+		double d = (p - q).Length()*R;
+		if(d < best)
+		{
+			best = d;
+			bestS = (i + t)/(n - 1);
+		}
+	}
+	double floor = m_SpringMSL + (m_MouthMSL - m_SpringMSL)*bestS;
+	if(altMSL <= floor)
+		return altMSL;
+	double w = m_SpringWidth + (m_Width - m_SpringWidth)*bestS;
+	if(best <= w)
+		return floor;
+	double bank = MIN(w*3, w*.5 + (altMSL - floor)*2.5);
+	if(best >= w + bank)
+		return altMSL;
+	double f = (best - w)/bank;
+	return MIN(altMSL, (double)AuNoiseF::Cosine_Interpolate((float)floor, (float)altMSL, (float)f));
+}
+
+double AuGeoRiverPath::AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll, double altMSL, bool& hideRocks,
+		int& hideGrass, bool& hideShrubs, bool& hideTrees, WORLDTEX_TYPE& pavementType, int& onRoadOrGrader, AuTime& newest) const
+{
+	Q_UNUSED(hideRocks);
+	Q_UNUSED(hideGrass);
+	Q_UNUSED(hideShrubs);
+	Q_UNUSED(hideTrees);
+	Q_UNUSED(pavementType);
+	Q_UNUSED(onRoadOrGrader);
+	Q_UNUSED(newest);
+	return Carve(llworld, ll, altMSL);
+}
+
+double AuGeoRiverPath::AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll, double altMSL, WORLDTEX_TYPE& pavementType,
+		int& onRoadOrGrader, AuTime& newest) const
+{
+	Q_UNUSED(pavementType);
+	Q_UNUSED(onRoadOrGrader);
+	Q_UNUSED(newest);
+	return Carve(llworld, ll, altMSL);
+}
+
+double AuGeoRiverPath::AdjustAltMSLUndeveloped(const DaWorldLL& llworld, const AuGlobeLL& ll, double altMSL) const
+{
+	return Carve(llworld, ll, altMSL);
+}
+
+static double RiverAlt(const DaWorldLL& llworld, bool ring, double A, double latScale, double lon, double lat)
+{
+	if(ring)
+		return fabs(lon) > 168*DEG2RAD ? A*50
+				: llworld.GeologicalTerrainAltitudeMSL(AuGlobeLL(lon, MAX(MIN(PI/2, lat/latScale), -PI/2)));
+	if(lon > PI)
+		lon -= PI*2;
+	else if(lon < -PI)
+		lon += PI*2;
+	return llworld.GeologicalTerrainAltitudeMSL(AuGlobeLL(lon, MAX(MIN(PI/2 - .01, lat), -PI/2 + .01)));
+}
+
+void AuGeoRiverPath::RandomInit(const DaWorldLL& llworld, const AuDice& Cdice, const AuGeologicalFeatures& existing)
+{
+	AuDice dice(Cdice);
+	AuGeologicalFeature::RandomInit(llworld, dice, existing);
+	m_Path.clear();
+
+	double A = llworld.AltitudeIncrement();
+	double R = A*100;
+	double latScale = 1;
+	bool ring = RiverStrip(llworld, R, latScale);
+	double latMax = ring ? PI/2*latScale : PI/2 - .01;
+	double cell = PI*2*R/MAX(llworld.SeaLevelEquatorDivisions(), 1);
+	double stepArc = cell*.5/R;
+	int maxSteps = MIN(900, (int)(PI*.6/stepArc));
+
+	for(int attempt=0; attempt<16; attempt++)
+	{
+		const AuGlobeLLF spring = llworld.RandomLandLocation(dice, A*.3);
+		dice.Random();
+		if(spring == AuGlobeLLF() || existing.Find(spring) || (ring && fabs(spring.Longitude()) > 160*DEG2RAD))
+			continue;
+		double lon = spring.Longitude(), lat = ring ? spring.Latitude()*latScale : spring.Latitude();
+		double here = RiverAlt(llworld, ring, A, latScale, lon, lat);
+		if(here > A*1.6)
+			continue;
+
+		double phase = dice.Roll(1, 628, -1)/100.;
+		dice.Random();
+		QVector<AuGlobeLLF> path;
+		path.append(ring ? AuGlobeLLF((float)lon, (float)lat) : spring);
+		double heading = -1;
+		int climbs = 0;
+		bool sea = false;
+		for(int step=0; step<maxSteps && !sea && climbs<30; step++)
+		{
+			double lonScale = 1./MAX(cos(lat), .15);
+			double prefer = heading + .55*sin(step*.22 + phase);
+			double bestScore = 1e30, bestDir = 0, bestAlt = 0;
+			for(int d=0; d<24; d++)
+			{
+				double dir = d*(PI*2/24);
+				if(heading >= 0 && cos(dir - heading) < .2)
+					continue;
+				double a1 = RiverAlt(llworld, ring, A, latScale, lon + stepArc*cos(dir)*lonScale, lat + stepArc*sin(dir));
+				double a2 = RiverAlt(llworld, ring, A, latScale, lon + 2*stepArc*cos(dir)*lonScale, lat + 2*stepArc*sin(dir));
+				double score = a1 + .5*a2;
+				if(heading >= 0)
+					score += A*.04*(1 - cos(dir - prefer));
+				if(score < bestScore)
+				{
+					bestScore = score;
+					bestDir = dir;
+					bestAlt = a1;
+				}
+			}
+			if(bestAlt >= here)
+				climbs++;
+			heading = bestDir;
+			lon += stepArc*cos(bestDir)*lonScale;
+			lat = MAX(MIN(latMax, lat + stepArc*sin(bestDir)), -latMax);
+			if(lon > PI)
+				lon -= PI*2;
+			else if(lon < -PI)
+				lon += PI*2;
+			here = bestAlt;
+			AuPoint u = RiverUnit(lon, lat);
+			bool loop = false;
+			for(int i=0; i<path.count() - 3 && !loop; i++)
+				loop = (RiverUnit(path[i].Longitude(), path[i].Latitude()) - u).Length() < stepArc*.7;
+			if(loop)
+				break;
+			path.append(AuGlobeLLF((float)lon, (float)lat));
+			if(here < -A*.2)
+				sea = true;
+		}
+		if(sea && path.count() >= 8 && path.count() > m_Path.count())
+			m_Path = path;
+	}
+
+	if(m_Path.isEmpty())
+	{
+		m_Width = 0;
+		m_SpringWidth = 0;
+		Prepare();
+		return;
+	}
+	m_LL = ring ? AuGlobeLLF(m_Path.last().Longitude(), (float)(m_Path.last().Latitude()/latScale)) : m_Path.last();
+	double width = dice.Roll(1, 221, 79)*FeetPerMeter();
+	m_Width = (float)MAX(width, cell*.45);
+	m_SpringWidth = (float)MAX(m_Width*.5, cell*.35);
+	m_SpringMSL = (float)(-A*.06);
+	m_MouthMSL = (float)(-A*(.25 + dice.Roll(1, 25, -1)/100.));
+	Prepare();
+}
+
+QString AuGeoRiverPath::IndigenousName(HYDROGRAPHIC_LIQUID hliq, quint32 worldGenSeed) const
+{
+	Q_UNUSED(hliq);
+	return RiverIndigenousName(LL(), m_Width, worldGenSeed);
+}
+
+QString AuGeoRiverPath::TransporterName(HYDROGRAPHIC_LIQUID hliq) const
+{
+	return RiverTransporterName(hliq);
+}
+
+quint64 AuGeoRiverPath::MemoryUsage() const
+{
+	return sizeof(AuGeoRiverPath) + m_Path.count()*(sizeof(AuGlobeLLF) + sizeof(AuPoint));
 }
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|

@@ -13,6 +13,7 @@
 #include "autime.h"
 #include "dbindustry.h"
 #include <QList>
+#include <QVector>
 
 class AuDice;
 class AuGear;
@@ -836,6 +837,70 @@ public:
 	virtual QString TransporterName(HYDROGRAPHIC_LIQUID hliq) const;
 
 	// Returns a number that is unique to each derived situation class.
+	virtual quint8 Type() const
+	{
+		return GeoType();
+	}
+};
+
+//-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
+
+class AuGeoRiverPath : public AuGeologicalFeature
+{
+private:
+	float								m_MouthMSL;
+	float								m_SpringMSL;
+	float								m_Width;
+	float								m_SpringWidth;
+	QVector<AuGlobeLLF>					m_Path;
+	QVector<AuPoint>					m_Unit;
+	AuPoint								m_Center;
+	double								m_CapCos;
+
+	void Prepare();
+	double Carve(const DaWorldLL& llworld, const AuGlobeLL& ll, double altMSL) const;
+
+public:
+	AuGeoRiverPath();
+	AuGeoRiverPath(const AuGeoRiverPath& c);
+
+	virtual double AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll, double altMSL, bool& hideRocks, int& hideGrass,
+			bool& hideShrubs, bool& hideTrees, WORLDTEX_TYPE& pavementType, int& onRoadOrGrader, AuTime& newest) const;
+
+	virtual double AdjustAltMSL(const DaWorldLL& llworld, const AuGlobeLL& ll, double altMSL, WORLDTEX_TYPE& pavementType,
+			int& onRoadOrGrader, AuTime& newest) const;
+
+	virtual double AdjustAltMSLUndeveloped(const DaWorldLL& llworld, const AuGlobeLL& ll, double altMSL) const;
+
+	virtual AuGeologicalFeature* Clone() const;
+
+public:
+	virtual bool operator==(const AuGeologicalFeature& c) const;
+	virtual void operator<<(QDataStream& in);
+	virtual void operator>>(QDataStream& out) const;
+
+	static quint8 GeoType()
+	{
+		return 17;
+	}
+
+	virtual QString IndigenousName(HYDROGRAPHIC_LIQUID hliq, quint32 worldGenSeed) const;
+
+	virtual quint64 MemoryUsage() const;
+
+	virtual QString Name() const
+	{
+		return QObject::tr("River along %1 points from %2 to %3, width %4m")
+			.arg(m_Path.count())
+			.arg(m_Path.isEmpty() ? QString() : m_Path.first().ToString())
+			.arg(m_LL.ToString())
+			.arg(m_Width / FeetPerMeter());
+	}
+
+	virtual void RandomInit(const DaWorldLL& llworld, const AuDice& dice, const AuGeologicalFeatures& existing);
+
+	virtual QString TransporterName(HYDROGRAPHIC_LIQUID hliq) const;
+
 	virtual quint8 Type() const
 	{
 		return GeoType();
