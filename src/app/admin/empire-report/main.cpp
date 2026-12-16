@@ -1627,11 +1627,11 @@ void AuEmpireReport::EmpireReport(QSqlDatabase& dbUniverse, bool reportPlayers, 
 		if(qroid.first())
 			roidCount = qroid.value(0).toUInt();
 
-		QSqlQuery qss("SELECT count(id) FROM a_SolarSystem WHERE idp > 0;", dbUniverse);
+		QSqlQuery qss("SELECT count(id) FROM a_SolarSystem WHERE idp > 0 AND final IS TRUE;", dbUniverse);
 		if(qss.first())
 			systemCount = qss.value(0).toUInt();
 
-		QSqlQuery qsec("SELECT count(id) FROM a_Sector WHERE idp > 0 AND id IN (SELECT idp FROM a_Atom);", dbUniverse);
+		QSqlQuery qsec("SELECT count(id) FROM a_Sector WHERE idp > 0 AND id IN (SELECT idp FROM a_SolarSystem WHERE idp > 0 AND final IS TRUE);", dbUniverse);
 		if(qsec.first())
 			sectorCount = qsec.value(0).toUInt();
 
