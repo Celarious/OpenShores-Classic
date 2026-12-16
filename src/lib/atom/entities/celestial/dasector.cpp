@@ -141,13 +141,22 @@ bool DaSector::IsNameVisible(quint32 empireId) const
 	return false;
 }
 
-int DaSector::SolarSystemsInSector() const
+int DaSector::PredictSolarSystemsInSector(const DaGalaxy& galaxy, const AuPoint& sectorLoc)
 {
-	double rStarDensity = StarDensity();		// Density value range is 0.0 to 1.0.
-	int stars = (int)(rStarDensity * 50.0);		// Maximum is 50 stars in a sector.
-	if(!stars && IsCore())
+	double rStarDensity = galaxy.StarDensity(sectorLoc);	// Density value range is 0.0 to 1.0.
+	int stars = (int)(rStarDensity * 50.0);					// Maximum is 50 stars in a sector.
+	if(!stars && sectorLoc == DaGalaxy::CoreSectorLoc())
 		return 1;
 	return stars;
+}
+
+int DaSector::SolarSystemsInSector() const
+{
+	const DaGalaxy* galaxy = FindParentGalaxy();
+	Q_ASSERT(galaxy);
+	if(!galaxy)
+		return 0;
+	return PredictSolarSystemsInSector(*galaxy, Location());
 }
 
 // Public cosmetic seed for client-side nebula and skybox visuals based on this sector's position in the galaxy.
@@ -186,18 +195,22 @@ quint32 DaSector::VisualSeed() const
 
 // Derives a 256-bit HMAC-SHA256 key for this sector from the server-only universe secret and canonical sector coordinates.
 // Deterministic so a decayed unexplored sector regenerates identically on the server, while completely unrecoverable by clients.
-QByteArray DaSector::SectorKey() const
+QByteArray DaSector::SectorKeyFor(const DaGalaxy* galaxy, const AuPoint& sectorLoc)
 {
-	const DaGalaxy* galaxy = FindParentGalaxy();
-	Q_ASSERT(galaxy);
 	const QByteArray secret = g_Au.UniverseSecret();
 	if(secret.size() != AuUniversePrf::SecretSize)
 		qFatal("DaSector::SectorKey called without a valid 256-bit universe secret");
 
-	const AuPoint loc = Location();
 	const quint32 galaxyId = galaxy ? static_cast<quint32>(galaxy->Galaxy()) : static_cast<quint32>(GALAXY_Count);
 	return AuUniversePrf::DeriveSectorKey(secret, galaxyId,
-			qRound64(loc.x * 10.0), qRound64(loc.y * 10.0), qRound64(loc.z * 10.0));
+			qRound64(sectorLoc.x * 10.0), qRound64(sectorLoc.y * 10.0), qRound64(sectorLoc.z * 10.0));
+}
+
+QByteArray DaSector::SectorKey() const
+{
+	const DaGalaxy* galaxy = FindParentGalaxy();
+	Q_ASSERT(galaxy);
+	return SectorKeyFor(galaxy, Location());
 }
 
 bool DaSector::IsCore() const
@@ -1573,18 +1586,10 @@ int DaSector::HomeWorldSystems() const
 	return HomeWorldSystems(SectorKey());
 }
 
-int DaSector::HomeWorldSystems(const QByteArray& sectorKey) const
+int DaSector::HomeWorldSystemsFor(int systems, const QByteArray& sectorKey)
 {
-	const DaGalaxy* galaxy = FindParentGalaxy();
-	if(!galaxy)
-	{
-		qWarning() << "error: DaSector::HomeWorldSystems called with no parent galaxy" << Id() << Name();
-		return 0;
-	}
-
 	// DaGalaxy::CreateNewHomeWorldSector looks for a sector with at least 10 systems.
 	// Because of that, we will guarantee that sectors with 10 systems have at least one home world system.
-	const int systems = SolarSystemsInSector();	// Range is 0 to 50.
 	if(systems == 0)
 		return 0;
 	int homeSystems = (systems + 6)/16;		// Range is 0 to 3.
@@ -1606,6 +1611,29 @@ int DaSector::HomeWorldSystems(const QByteArray& sectorKey) const
 			homeSystems--;
 	}
 	return homeSystems;
+}
+
+int DaSector::PredictHomeWorldSystems(const DaGalaxy& galaxy, const AuPoint& sectorLoc)
+{
+	const int systems = PredictSolarSystemsInSector(galaxy, sectorLoc);
+	if(systems == 0)
+		return 0;
+	int homeSystems = HomeWorldSystemsFor(systems, SectorKeyFor(&galaxy, sectorLoc));
+	if(sectorLoc == DaGalaxy::CoreSectorLoc() && homeSystems >= systems)
+		homeSystems = systems - 1;	// Core sector reserves its first system for the central black hole.
+	return homeSystems;
+}
+
+int DaSector::HomeWorldSystems(const QByteArray& sectorKey) const
+{
+	const DaGalaxy* galaxy = FindParentGalaxy();
+	if(!galaxy)
+	{
+		qWarning() << "error: DaSector::HomeWorldSystems called with no parent galaxy" << Id() << Name();
+		return 0;
+	}
+
+	return HomeWorldSystemsFor(SolarSystemsInSector(), sectorKey);
 }
 
 bool DaSector::HasPirateBase() const

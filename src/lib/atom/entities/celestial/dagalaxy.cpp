@@ -226,6 +226,19 @@ double DaGalaxy::CoreRadius(GALAXY galaxy)
 	return s_Galaxy[galaxy].CoreRadius();
 }
 
+static AuPoint RandomSectorWalkVec()
+{
+	double dX = 0.0;
+	double dY = 0.0;
+	do
+	{
+		dX = (3.0 - g_Au.Dice().Roll(1, 5)) * 10.0;
+		dY = (3.0 - g_Au.Dice().Roll(1, 5)) * 10.0;
+	}
+	while(dX == 0.0 && dY == 0.0);
+	return AuPoint(dX, dY, 0.0);	// Walk parallel to the XY plane.
+}
+
 DaSector* DaGalaxy::CreateJoinEmpireHomeWorldSector(const AuId& joinSectorId, AuIdList& idNewSectors)
 {
 	if(g_Au.m_LogMessages & LOG_AtomCreate)
@@ -253,12 +266,9 @@ DaSector* DaGalaxy::CreateJoinEmpireHomeWorldSector(const AuId& joinSectorId, Au
 		// Starting at a sector location near sectorLoc, walk in a straight line until we find a sector location that's available.
 		// Sector locations are 10 parsecs apart.
 		// Calculate a random walk vector to step in one-sector increments away from the start point.
-		double dX = (3.0 - g_Au.Dice().Roll(1,5)) * 10.0;
-		double dY = (3.0 - g_Au.Dice().Roll(1,5)) * 10.0;
-		double dZ = 0;	//(3.0 - g_Au.Dice().Roll(1,5)) * 10.0;			// Walk parallel to the XY plane.
-		AuPoint walkVec(dX, dY, dZ);
+		AuPoint walkVec = RandomSectorWalkVec();
 
-		// Walk up to 50 sectors in the walkVec direction to find a good sector with at least 10 systems, one of them unexplored.
+		// Walk up to 50 sectors in the walkVec direction to find a good sector with an available homeworld system.
 		int steps = 50 + (40 - directions*2);	// Go farther and farther as we try more directions.
 		do
 		{
@@ -267,7 +277,11 @@ DaSector* DaGalaxy::CreateJoinEmpireHomeWorldSector(const AuId& joinSectorId, Au
 			// Check to see if the sector location is ok based on the proximity desired.
 			bool sectorLocOk = false;
 			if(!sector)
-				sectorLocOk = true;
+			{
+				if(DaSector::PredictSolarSystemsInSector(*this, sectorLoc) > 0 &&
+						DaSector::PredictHomeWorldSystems(*this, sectorLoc) > 0)
+					sectorLocOk = true;
+			}
 			else if(sector->HasAvailableHomeWorldSystem())
 				sectorLocOk = true;
 
@@ -278,9 +292,7 @@ DaSector* DaGalaxy::CreateJoinEmpireHomeWorldSector(const AuId& joinSectorId, Au
 				if(g_Au.Dice().Roll(1,100) <= 10)
 				{
 					// Change direction every now and then.
-					dX = (3.0 - g_Au.Dice().Roll(1,5)) * 10.0;
-					dY = (3.0 - g_Au.Dice().Roll(1,5)) * 10.0;
-					//dZ = (3.0 - g_Au.Dice().Roll(1,5)) * 10.0;
+					walkVec = RandomSectorWalkVec();
 				}
 			}
 			else
@@ -293,12 +305,13 @@ DaSector* DaGalaxy::CreateJoinEmpireHomeWorldSector(const AuId& joinSectorId, Au
 						.arg(sectorLoc.x).arg(sectorLoc.y).arg(sectorLoc.z);
 					g_Au.Log(logmsg);
 				}
-				DaSector* sector = CreateSectorCubeAt(sectorLoc, idNewSectors);
-				if(sector && sector->HasAvailableHomeWorldSystem())
+				DaSector* created = CreateSectorCubeAt(sectorLoc, idNewSectors);
+				if(created && created->HasAvailableHomeWorldSystem())
 				{
 					// When creating sector cubes, return the first one that works, regardless of proximity requirement.
-					return sector;
+					return created;
 				}
+				sectorLoc += walkVec;
 			}
 		}
 		while(steps--);
@@ -350,15 +363,18 @@ DaSector* DaGalaxy::CreateNewHomeWorldSector(int proximity, AuIdList& idNewSecto
 			sectorLoc *= 10;
 			sectorLoc.Round(10);
 
-			// Check star density at that sector loc.
-			double starDensity = StarDensity(sectorLoc);
-			int stars = (int)(starDensity * 50.0);		// Maximum is 50 stars in a sector.
-			if(stars < 10)
-				continue;	// Home sector must have at least 10 solar systems, to guarantee at least one is a home world system.
+			// Check star density and deterministic homeworld count before creating any sectors.
+			if(DaSector::PredictSolarSystemsInSector(*this, sectorLoc) < 10)
+				continue;	// Home sector must have at least 10 solar systems.
 
 			const DaSector* sector = FindSectorAt(sectorLoc);
-			if(sector && (sector->HasName() || !sector->HasAvailableHomeWorldSystem()))
-				continue;	// Sector exists. It is named or it has no available home world systems.
+			if(sector)
+			{
+				if(sector->HasName() || !sector->HasAvailableHomeWorldSystem())
+					continue;	// Sector exists. It is named or it has no available home world systems.
+			}
+			else if(DaSector::PredictHomeWorldSystems(*this, sectorLoc) <= 0)
+				continue;	// Sector would have 0 home world systems (1-in-16 roll on 10..25 star sectors).
 
 			// Check for neighbor sectors.
 			if(!HasNamedNeighborSector(sectorLoc))
@@ -374,7 +390,9 @@ DaSector* DaGalaxy::CreateNewHomeWorldSector(int proximity, AuIdList& idNewSecto
 						.arg(sectorLoc.z);
 					g_Au.Log(logmsg);
 				}
-				return CreateSectorCubeAt(sectorLoc, idNewSectors);
+				DaSector* created = CreateSectorCubeAt(sectorLoc, idNewSectors);
+				if(created && created->HasAvailableHomeWorldSystem())
+					return created;
 			}
 		}
 		while(tries--);
@@ -435,10 +453,7 @@ DaSector* DaGalaxy::CreateNewHomeWorldSector(int proximity, AuIdList& idNewSecto
 		sectorLoc += AuPoint(dX, dY, dZ);						// Initial bump away from start point.
 
 		// Calculate a random walk vector to step in one-sector increments away from the start point.
-		dX = (3.0 - g_Au.Dice().Roll(1,5)) * 10.0;
-		dY = (3.0 - g_Au.Dice().Roll(1,5)) * 10.0;
-		dZ = 0;	//(3.0 - g_Au.Dice().Roll(1,5)) * 10.0;			// Walk parallel to the XY plane.
-		AuPoint walkVec(dX, dY, dZ);
+		AuPoint walkVec = RandomSectorWalkVec();
 
 		// Walk up to 50 sectors in the walkVec direction to find a good sector with at least 10 systems, one of them unexplored.
 		int steps = 50 + (40 - directions*2);	// Go farther and farther as we try more directions.
@@ -451,9 +466,13 @@ DaSector* DaGalaxy::CreateNewHomeWorldSector(int proximity, AuIdList& idNewSecto
 			if(proximity < 4)
 			{
 				// Looking for a sector in the cluster; close to people is ok.
-				// A location with no sector is ok.
+				// A location with no sector is ok only if it will generate >= 10 stars and >= 1 home world system.
 				if(!sector)
-					sectorLocOk = true;
+				{
+					if(DaSector::PredictSolarSystemsInSector(*this, sectorLoc) >= 10 &&
+							DaSector::PredictHomeWorldSystems(*this, sectorLoc) > 0)
+						sectorLocOk = true;
+				}
 				else if(sector->SubatomCount() >= 10 && sector->HasAvailableHomeWorldSystem())
 					sectorLocOk = true;
 			}
@@ -472,9 +491,7 @@ DaSector* DaGalaxy::CreateNewHomeWorldSector(int proximity, AuIdList& idNewSecto
 				if(g_Au.Dice().Roll(1,100) <= 10)
 				{
 					// Change direction every now and then.
-					dX = (3.0 - g_Au.Dice().Roll(1,5)) * 10.0;
-					dY = (3.0 - g_Au.Dice().Roll(1,5)) * 10.0;
-					//dZ = (3.0 - g_Au.Dice().Roll(1,5)) * 10.0;
+					walkVec = RandomSectorWalkVec();
 				}
 			}
 			else
@@ -487,12 +504,13 @@ DaSector* DaGalaxy::CreateNewHomeWorldSector(int proximity, AuIdList& idNewSecto
 						.arg(sectorLoc.x).arg(sectorLoc.y).arg(sectorLoc.z);
 					g_Au.Log(logmsg);
 				}
-				DaSector* sector = CreateSectorCubeAt(sectorLoc, idNewSectors);
-				if(sector && sector->SubatomCount() >= 10 && sector->HasAvailableHomeWorldSystem())
+				DaSector* created = CreateSectorCubeAt(sectorLoc, idNewSectors);
+				if(created && created->SubatomCount() >= 10 && created->HasAvailableHomeWorldSystem())
 				{
 					// When creating sector cubes, return the first one that works, regardless of proximity requirement.
-					return sector;
+					return created;
 				}
+				sectorLoc += walkVec;
 			}
 		}
 		while(steps--);

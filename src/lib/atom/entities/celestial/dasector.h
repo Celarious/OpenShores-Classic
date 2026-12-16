@@ -12,6 +12,7 @@
 #include <memory>
 
 class auNebula;
+class DaGalaxy;
 class DaSolarSystem;
 class AuGLEffects;
 class AuSceneSkyBox;
@@ -157,7 +158,9 @@ public:
 private:
 	bool ListStarFieldSubs(const DaAtom *pSceneAtom, DaAtomList &sceneAtoms) const;
 	QByteArray SectorKey() const;
+	static QByteArray SectorKeyFor(const DaGalaxy* galaxy, const AuPoint& sectorLoc);
 	int HomeWorldSystems(const QByteArray& sectorKey) const;
+	static int HomeWorldSystemsFor(int systems, const QByteArray& sectorKey);
 	
 public:
 	void ListAssignableSolarSystems(DaAtomList& systems) const;		// Not recursive.
@@ -269,6 +272,10 @@ public:
 	}
 
 	int HomeWorldSystems() const;	// Number of HABITABLE_HomeWorld solar systems based on SolarSystemsInSector.
+
+	// Deterministic pre-check helpers that mirror SolarSystemsInSector() and HomeWorldSystems() without creating a DaSector.
+	static int PredictSolarSystemsInSector(const DaGalaxy& galaxy, const AuPoint& sectorLoc);
+	static int PredictHomeWorldSystems(const DaGalaxy& galaxy, const AuPoint& sectorLoc);
 
 	// Query if this sector is one sector of a supersector centered at 'centerSectorId'. A supersector is a 3x3x3 cube of sectors.
 	// Returns:
