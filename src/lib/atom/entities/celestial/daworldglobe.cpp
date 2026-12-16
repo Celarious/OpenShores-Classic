@@ -7385,7 +7385,14 @@ float DaWorldGlobe::SeaLevelTempAt(const AuGlobeLLF& longLat, float solarOrbitRa
 	case OZONE_Frigid:
 		// Determine solar intensity at this orbit range. Intensity will be 1 in the
 		// habitable zone. This gives us a way to attenuate the equatorial temperature.
-		equatorTemp /= (sunLightAtten * solarOrbitRadius * solarOrbitRadius);
+		if(sunLightAtten <= 0.f)
+			equatorTemp = 0.f;
+		else if(solarOrbitRadius > 0.f)
+		{
+			const float denom = sunLightAtten * solarOrbitRadius * solarOrbitRadius;
+			if(denom > 0.f)
+				equatorTemp /= denom;
+		}
 		break;
 	case OZONE_Inner:
 		// Inner zone is a few degrees hotter than the Habitable zone.

@@ -278,6 +278,8 @@ AuWeather::AuWeather()
 	m_LonDivs = 0;
 	m_Moisture = 0;
 	m_Pressures = 0;
+	m_SolarOrbitRadius = 1.f;
+	m_SunLightAtten = 1.f;
 }
 
 AuWeather::~AuWeather()
@@ -298,6 +300,8 @@ AuWeather::AuWeather(const AuWeather& c)
 {
 	m_LatDivs = c.m_LatDivs;
 	m_LonDivs = c.m_LonDivs;
+	m_SolarOrbitRadius = c.m_SolarOrbitRadius;
+	m_SunLightAtten = c.m_SunLightAtten;
 	if(c.m_Moisture)
 	{
 		unsigned int latDivs = c.m_LatDivs;
@@ -358,6 +362,8 @@ AuWeather AuWeather::operator=(const AuWeather& c)
 	}
 	m_LatDivs = c.m_LatDivs;
 	m_LonDivs = c.m_LonDivs;
+	m_SolarOrbitRadius = c.m_SolarOrbitRadius;
+	m_SunLightAtten = c.m_SunLightAtten;
 	
 	return *this;
 }
