@@ -318,7 +318,7 @@ QString AuLauncherDialog::FileDir() const
 {
 	QString sohPath = m_Settings.value("Settings/BaseDir").toString();
 	if(sohPath.isEmpty())
-		sohPath = QDir::home().absoluteFilePath("Shores of Hazeron");
+		sohPath = QDir::home().absoluteFilePath("OpenShores Classic");
 	return sohPath + "/Programs";
 }
 
@@ -891,13 +891,13 @@ void AuLauncherDialog::InitInstall()
 void AuLauncherDialog::LoadRandomBackdrop()
 {
 	// Load a random backdrop.
-	// Check for screen shots in the Shores of Hazeron/Pictures folder.
+	// Check for screen shots in the OpenShores Classic/Pictures folder.
 	QString picPath = m_Settings.value("Settings/PictureDir").toString();
 	if(picPath.isEmpty())
 	{
 		QString sohPath = m_Settings.value("Settings/BaseDir").toString();
 		if(sohPath.isEmpty())
-			sohPath = QDir::home().absoluteFilePath("Shores of Hazeron");
+			sohPath = QDir::home().absoluteFilePath("OpenShores Classic");
 		picPath = sohPath + "/Pictures";
 	}
 
@@ -1198,7 +1198,7 @@ void AuLauncherDialog::Settings()
 
 	QString sohPath = m_Settings.value("Settings/BaseDir").toString();
 	if(sohPath.isEmpty())
-		sohPath = QDir::home().absoluteFilePath("Shores of Hazeron");
+		sohPath = QDir::home().absoluteFilePath("OpenShores Classic");
 
 	QString picPath = m_Settings.value("Settings/PictureDir").toString();
 	if(picPath.isEmpty())

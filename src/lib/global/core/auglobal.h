@@ -536,12 +536,12 @@ public:
 
 private:
 	QString								m_AppName;
-	QString								m_BaseDir;				// e.g. ~/Shores of Hazeron
+	QString								m_BaseDir;				// e.g. ~/OpenShores Classic
 	int									m_BuildingViewRange;	// Meters range that buildings are visible.
 	int									m_BuildingViewRangeFt;	// Feet range that buildings are visible.
 	quint64								m_BuildingViewRangeFt2;	// Feet squared range that buildings are visible.
 	bool								m_BumpMapSeas;			// True to use bump mapping on seas.
-	QString								m_CacheDir;				// e.g. /home/daveh/Shores of Hazeron/Temporary
+	QString								m_CacheDir;				// e.g. /home/daveh/OpenShores Classic/Temporary
 	QString								m_ClientChannelServer;	// Name of boss server.
 	quint16								m_ChatPort;				// Only used on the scene worker server, for chat traffic.
 	QString								m_Company;
@@ -552,7 +552,7 @@ private:
 	int									m_DetailedTerrainRangeFt;	// Feet range to generate detailed terrain.
 	int									m_DetailedTerrainRangeFt2;	// Feet squared range to generate detailed terrain.
 	AuEmojiList							m_Emojis;
-	QString								m_GameSaveDir;			// e.g. ~/Shores of Hazeron/Saved Games
+	QString								m_GameSaveDir;			// e.g. ~/OpenShores Classic/Saved Games
 	int									m_GrassViewRange;		// Meters range that grass is visible.
 	int									m_GrassViewRangeFt;		// Feet range that grass is visible.
 	int									m_GrassViewRangeFt2;	// Feet squared range that grass is visible.
@@ -565,7 +565,7 @@ private:
 	int									m_MailNotificationMode;			// 0=off, 1=startup, 2=intervals
 	bool								m_MailOfficerReportAutoDelete;	// true to autodelete old officer reports
 	int									m_MailOfficerReportOldAge;		// age to autodelete old city reports, in hours
-	QString								m_PictureDir;			// e.g. ~/Shores of Hazeron/Pictures
+	QString								m_PictureDir;			// e.g. ~/OpenShores Classic/Pictures
 	RATING								m_Rating;
 	int									m_RockViewRange;		// Meters range that grass is visible.
 	int									m_RockViewRangeFt;		// Feet range that grass is visible.
@@ -2876,7 +2876,7 @@ public:
 
 	void SetSceneServer(const QString& serverName, quint16 serverPort, unsigned int serverMode);
 
-	// E.g. /home/daveh/Shores of Hazeron/Temporary
+	// E.g. /home/daveh/OpenShores Classic/Temporary
 	void SetCacheApp(const QString& dir);
 
 	void SetGameSaveDir(const QString& dir);

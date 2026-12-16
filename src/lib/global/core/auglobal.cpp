@@ -324,7 +324,10 @@ void AuGlobal::Init(MODE mode, const QString& appName, const QString& company, D
 			m_Rating = Adult;
 	}
 
-	m_BaseDir = QDir::home().absoluteFilePath(QString("%1").arg(ApplicationName()));
+	QString defaultBaseDirName = ApplicationName();
+	if(defaultBaseDirName == QStringLiteral("Shores of Hazeron"))
+		defaultBaseDirName = QStringLiteral("OpenShores Classic");
+	m_BaseDir = QDir::home().absoluteFilePath(defaultBaseDirName);
 	m_BaseDir = m_Settings.readEntry("/Settings/BaseDir", m_BaseDir);
 
 	m_CacheDir = m_BaseDir + "/Temporary";
@@ -3111,7 +3114,7 @@ QString AuGlobal::CacheMail() const
         mailPath = QDir::homePath() + "/Hazeron Starship/Mail";		// There is only one solo app that caches mail.
     else
 	{
-        mailPath = QDir::homePath() + "/Shores of Hazeron/Mail";	// Can't use ApplicationName() because SoH and SoH Mail apps.
+        mailPath = QDir::homePath() + "/OpenShores Classic/Mail";	// Can't use ApplicationName() because SoH and SoH Mail apps.
 		if(MailMasterName() != AuUtil::MailMasterName())
 			mailPath += "Alt";										// Debug servers in use.
 	}
