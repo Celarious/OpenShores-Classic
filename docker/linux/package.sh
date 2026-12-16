@@ -40,16 +40,16 @@ create_staging_directory "$output" package-stage
 stage=$staging_dir
 game="$stage/$game_name"
 launcher="$stage/$launcher_name"
-mkdir -p "$game/bin" "$game/lib" "$launcher/bin" "$launcher/lib" "$packages"
+mkdir -p "$game" "$launcher/bin" "$launcher/lib" "$packages"
 
-install -m 755 "$output/bin/AuSceneClient" "$game/bin/OS_Classic"
-install -m 755 "$output/bin/AuChatClient" "$game/bin/OSC_Commander"
-install -m 755 "$output/bin/AuMailClient" "$game/bin/OSC_Mail"
-install -m 644 "$output/bin/GD" "$game/bin/GD"
-install -m 644 "$output/bin/sfx.har" "$game/bin/sfx.har"
-cp -a "$output/bin/tex" "$game/bin/tex"
+install -m 755 "$output/bin/AuSceneClient" "$game/OS_Classic"
+install -m 755 "$output/bin/AuChatClient" "$game/OSC_Commander"
+install -m 755 "$output/bin/AuMailClient" "$game/OSC_Mail"
+install -m 644 "$output/bin/GD" "$game/GD"
+install -m 644 "$output/bin/sfx.har" "$game/sfx.har"
+cp -a "$output/bin/tex" "$game/tex"
 
-cp -a "$output/bin/Blueprints" "$game/bin/Blueprints"
+cp -a "$output/bin/Blueprints" "$game/Blueprints"
 
 # Package only project libraries imported by the clients. System Qt, SDL,
 # OpenAL, and OpenGL libraries remain distribution-provided dependencies.
@@ -62,19 +62,11 @@ mapfile -t project_libraries < <(
 )
 for library in "${project_libraries[@]}"; do
     require_file "$output/lib/$library"
-    cp -L --preserve=mode,timestamps "$output/lib/$library" "$game/lib/$library"
+    cp -L --preserve=mode,timestamps "$output/lib/$library" "$game/$library"
 done
 
 install -m 755 "$output/bin/AuLauncher" "$launcher/bin/HazeronLauncher"
 printf '%s\n' "$game_name" > "$launcher/bin/data.bin"
-
-cat > "$game/OS_Classic" <<'EOF'
-#!/bin/sh
-dir="$(cd "$(dirname "$0")" && pwd)"
-cd "$dir/bin" || exit 1
-exec ./OS_Classic "$@"
-EOF
-chmod 755 "$game/OS_Classic"
 
 write_manifest() {
     local root=$1

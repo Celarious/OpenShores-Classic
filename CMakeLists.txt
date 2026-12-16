@@ -33,7 +33,7 @@ endforeach()
 
 if(UNIX AND NOT APPLE)
     set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)
-    set(CMAKE_BUILD_RPATH "$ORIGIN/../lib")
+    set(CMAKE_BUILD_RPATH "$ORIGIN;$ORIGIN/../lib")
 endif()
 
 if(WIN32)
