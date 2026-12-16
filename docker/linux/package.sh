@@ -68,6 +68,14 @@ done
 install -m 755 "$output/bin/AuLauncher" "$launcher/bin/HazeronLauncher"
 printf '%s\n' "$game_name" > "$launcher/bin/data.bin"
 
+cat > "$game/OS_Classic" <<'EOF'
+#!/bin/sh
+dir="$(cd "$(dirname "$0")" && pwd)"
+cd "$dir/bin" || exit 1
+exec ./OS_Classic "$@"
+EOF
+chmod 755 "$game/OS_Classic"
+
 write_manifest() {
     local root=$1
     (
@@ -81,10 +89,8 @@ write_manifest "$game"
 write_manifest "$launcher"
 
 rm -f "$packages/$game_name.zip" "$packages/$launcher_name.zip"
-tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
-    -C "$stage" -czf "$packages/$game_name.zip" "$game_name"
-tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
-    -C "$stage" -czf "$packages/$launcher_name.zip" "$launcher_name"
+(cd "$stage" && cmake -E tar cf "$packages/$game_name.zip" --format=zip "$game_name")
+(cd "$stage" && cmake -E tar cf "$packages/$launcher_name.zip" --format=zip "$launcher_name")
 (
     cd "$packages"
     sha256sum \
