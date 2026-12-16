@@ -843,6 +843,11 @@ void AuIntroChooseAvatar::SetAccountInfo()
 	m_FirstFramePending = true;
 }
 
+bool AuIntroChooseAvatar::WillCompileShaders() const
+{
+	return !m_AvatarSample->isHidden() && m_AvatarSample->NeedsShaderCompile();
+}
+
 void AuIntroChooseAvatar::paintEvent(QPaintEvent* event)
 {
 	QWidget::paintEvent(event);
@@ -917,6 +922,13 @@ void AuIntroChooseAvatar::AvatarSelected(int index)
 		AuPose pose((AuPose::POSE)m_Pose->currentData().toInt());
 		AuPose mouth((AuPose::POSE)m_Mouth->currentData().toInt());
 		m_AvatarSample->SetPose(pose, true, mouth);
+	}
+	else
+	{
+		m_AvatarSample->hide();
+		m_Pose->hide();
+		m_Mouth->hide();
+		m_NewAvatarImage->show();
 	}
 
 	// Update unit selection buttons.

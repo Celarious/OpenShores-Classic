@@ -171,6 +171,8 @@ public:
 
 	void SetAccountInfo();
 
+	bool WillCompileShaders() const;
+
 protected:
 	virtual void paintEvent(QPaintEvent* event);
 	void NotifyFirstFrameDisplayed();

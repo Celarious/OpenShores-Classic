@@ -7,8 +7,10 @@
 #ifndef DtTrash_H
 #define DtTrash_H
 
+#include <QMutex>
+#include <QMutexLocker>
 #include <QThread>
-#include <QSemaphore>
+#include <QWaitCondition>
 
 class DaAtom;
 
@@ -21,19 +23,24 @@ public:
 
 	inline bool Alive() const
 	{
-		return !m_semAlive.available();
+		QMutexLocker locker(&m_Mutex);
+		return m_Alive;
 	}
 
 	inline void Kill()
 	{
-		m_semAlive.release(1);
+		QMutexLocker locker(&m_Mutex);
+		m_Alive = false;
+		m_Wake.wakeAll();
 	}
 
 protected:
 	virtual void run();
 
 private:
-	QSemaphore		m_semAlive;			// Used to know when I'm supposed to die.
+	mutable QMutex	m_Mutex;
+	QWaitCondition	m_Wake;
+	bool			m_Alive;			// Used to know when I'm supposed to die.
 };
 
 #endif // DtTrash_H

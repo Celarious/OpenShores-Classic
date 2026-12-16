@@ -13,9 +13,8 @@
 #include "dasolarsystem.h"
 #include "dauniverse.h"
 
-DtTrash::DtTrash(QObject* parent) : QThread(parent), m_semAlive(1)
+DtTrash::DtTrash(QObject* parent) : QThread(parent), m_Alive(true)
 {
-	m_semAlive.acquire(1);	// I live...
 }
 
 DtTrash::~DtTrash()
@@ -26,11 +25,14 @@ void DtTrash::run()
 {
 	while(Alive())
 	{
-		// Calculate a sleep time before deleting another atom, based on the number of atoms left to delet.
+		// Calculate a sleep time before deleting another atom, based on the number of atoms left to delete.
 		size_t trashAtoms = g_Au.DeleteEtheriumTrashAtom();
-		if(trashAtoms < 10000)
-			msleep(10000/((unsigned long)trashAtoms+1));	// Distribute the deletions over a 10 second period.
-		else
-			msleep(1);										// Minimal yield when we have lots of work to do.
+		unsigned long sleepMs = (trashAtoms < 10000)
+			? (10000 / ((unsigned long)trashAtoms + 1))	// Distribute the deletions over a 10 second period.
+			: 1;										// Minimal yield when we have lots of work to do.
+		QMutexLocker locker(&m_Mutex);
+		if(!m_Alive)
+			break;
+		m_Wake.wait(&m_Mutex, sleepMs);
 	}
 }

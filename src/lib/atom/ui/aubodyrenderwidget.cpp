@@ -863,6 +863,11 @@ void AuBodyRenderWidget::ResetView()
     m_fTranslation = AuPoint(0,0,0);
 }
 
+bool AuBodyRenderWidget::NeedsShaderCompile() const
+{
+	return !m_pRE || m_pRE->GLSL().IsStale();
+}
+
 const DhDNA& AuBodyRenderWidget::DNA3() const
 {
 	Q_ASSERT(m_pBody);

@@ -166,6 +166,8 @@ public:	// Methods
 
 	int MaxHitPoints() const;
 
+	bool NeedsShaderCompile() const;
+
 	void ResetView();
 
 	void SetAnimalia(const AuDNA& dna, AuDNABase::CHROMATID chroma, HANDEDNESS hand, COMMODITYID clothing, COMMODITYID armor,

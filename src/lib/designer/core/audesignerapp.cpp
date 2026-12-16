@@ -79,21 +79,10 @@ AuDesignerApp::~AuDesignerApp()
 		qDebug("D AuDesignerApp::~AuDesignerApp - Stopping Trash");
 #endif
 
-        m_tTrash->deleteLater();
-        m_tTrash->Kill();
-
-		AuElapsedTimer t;
-		t.restart();
-		while(m_tTrash->isRunning())
-		{
-			if(t.elapsed() > 1000)
-			{
-#if !defined(QT_NO_DEBUG)
-				qDebug() << "D Waiting for the Trash thread to die.";
-#endif
-				t.restart();
-			}
-		}
+		m_tTrash->Kill();
+		m_tTrash->wait();
+		delete m_tTrash;
+		m_tTrash = 0;
 #if !defined(QT_NO_DEBUG)
 		qDebug("D AuDesignerApp::~AuDesignerApp - Trash stopped");
 #endif

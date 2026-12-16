@@ -1914,9 +1914,14 @@ void AuGLSL::ClearLightShadowMaps()
 	m_LightShadowSerial++;
 }
 
+bool AuGLSL::IsStale() const
+{
+	return m_GLf && m_VariantSerial != AuGLSLShader::VariantSerial();
+}
+
 bool AuGLSL::RebuildIfStale()
 {
-	if(!m_GLf || m_VariantSerial == AuGLSLShader::VariantSerial())
+	if(!IsStale())
 		return false;
 
 	QGuiApplication::setOverrideCursor(QCursor(Qt::WaitCursor));

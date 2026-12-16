@@ -69,7 +69,7 @@ public:
 
 protected:
 	virtual void keyPressEvent(QKeyEvent* event);
-	void ShowWaitMessage(const QString& message);
+	void ShowWaitMessage(const QString& message, bool paintNow=false);
 
 public slots:
 	virtual void EmpireDataReceived();

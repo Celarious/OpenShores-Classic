@@ -475,6 +475,8 @@ void AuIntro::SetAccountInfo()
 
 	// Make the avatar selection page current.
 	m_ChooseAvatarPage->SetAccountInfo();
+	if(m_ChooseAvatarPage->WillCompileShaders())
+		ShowWaitMessage(tr("Compiling Shaders"), true);
 	m_Pages->setCurrentIndex(m_ChooseAvatarIdx);
 }
 
@@ -532,20 +534,24 @@ void AuIntro::ShowWaitInfoMsg()
 		ShowWaitMessage(tr("Getting Game Data"));
 }
 
-void AuIntro::ShowWaitMessage(const QString& message)
+void AuIntro::ShowWaitMessage(const QString& message, bool paintNow)
 {
 	if(!m_msgDialog)
 		m_msgDialog = new AuMsgDialog(this);
 	m_msgDialog->SetMessage(0, message);
 	m_msgDialog->show();
+	if(paintNow)
+	{
+		// Paint the message before synchronous work blocks the UI thread.
+		auApp->processEvents(QEventLoop::ExcludeUserInputEvents);
+		if(m_msgDialog)
+			m_msgDialog->repaint();
+	}
 }
 
 void AuIntro::ShowLoginMsg()
 {
-	ShowWaitMessage(tr("Logging In"));
-	// Paint the message before synchronous authentication blocks the UI thread.
-	auApp->processEvents(QEventLoop::ExcludeUserInputEvents);
-	m_msgDialog->repaint();
+	ShowWaitMessage(tr("Logging In"), true);
 }
 
 void AuIntro::HideWaitInfoMsg()

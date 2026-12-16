@@ -3233,7 +3233,11 @@ void AuApp::PrepareToQuit()
 	// Give threads a chance to die before destroying them.
 	StopThreads();
 
-	m_Model->Kill();
+	if(m_Model)
+	{
+		m_Model->Kill();
+		m_Model->wait();
+	}
 	if(saveSolo)
 	{
 		// Wait for model thread to finish so we can save the game.

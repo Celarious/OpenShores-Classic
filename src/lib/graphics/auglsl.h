@@ -23602,6 +23602,8 @@ public:
 	AuGLSL();
 	virtual ~AuGLSL();
 
+	bool IsStale() const;
+
 	bool RebuildIfStale();
 
 	void SetShadowBodies(int count, const float* centersAndRadii);
