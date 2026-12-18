@@ -750,7 +750,8 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 	//qDebug() << "DtSceneServer::ReadPacket type" << DtSceneServerPacket::PacketName((DtSceneServerPacket::PACKET)type);
 	if(g_Au.IsLegacyGeneration() && !m_GenerationNegotiated
 		&& type != DtSceneServerPacket::PL_Generation && type != DtSceneServerPacket::PL_Login
-		&& type != DtSceneServerPacket::PL_KeepAlive && type != DtSceneServerPacket::PZ_StatusQuery)
+		&& type != DtSceneServerPacket::PL_KeepAlive && type != DtSceneServerPacket::PZ_StatusQuery
+		&& type != DtSceneServerPacket::PZ_PlayersQuery)
 	{
 		Disconnect();
 		return;
