@@ -22,6 +22,7 @@ CREATE TABLE g_Player
   timeCreate   timestamp,                  -- Time this account was created.
   isLoggedIn   boolean default false,      -- true while logged-in.
   confirm      integer default 0,          -- Login confirmation number
+  session_token bytea,                     -- SHA-256 hash of 256-bit CSPRNG session token
   status       integer default 0,          -- Status/type of this account. 0=emperor, 1=closed, 2=server, 3=agent, 4=programmer, 5=architect, 6=minion, 7=trial
   activated    timestamp,                  -- Time this account was activated. i.e. status set to 0 from 1.
   days         smallint default 0,         -- Days from activation that this account will stop being active. i.e. status will be set to 1 from 0.
@@ -37,7 +38,7 @@ GRANT ALL ON g_Player TO audog;
 GRANT ALL ON g_Player_id_seq TO audog;
 CREATE INDEX g_Player_id_index ON g_Player USING btree (id);
 CREATE INDEX g_Player_confirm_index ON g_Player USING btree (confirm);
-CREATE INDEX g_Player_name_index ON g_Player USING btree (name);
+CREATE UNIQUE INDEX g_Player_name_index ON g_Player USING btree (name);
 CREATE INDEX g_Player_idu1_index ON g_Player USING btree (idu1);
 CREATE INDEX g_Player_idu2_index ON g_Player USING btree (idu2);
 CREATE INDEX g_Player_idu3_index ON g_Player USING btree (idu3);

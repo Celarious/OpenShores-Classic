@@ -74,15 +74,16 @@ void PrintVersion()
 void ExpireAccounts(bool verbose)
 {
 	QTextStream out(stdout);
-	// auLogin database
-	//   Owner: aumaster
-	//   Password: Light
-	//   User: audog
-	//   Password: Gold
+	const QString dbPass = AuUtil::DatabasePassword();
+	if(dbPass.isEmpty())
+	{
+		qWarning("AU_DB_PASSWORD is not set; refusing to open auLogin database.");
+		return;
+	}
 	QSqlDatabase db = QSqlDatabase::addDatabase("QPSQL7", "AuLogin");
 	db.setDatabaseName("auLogin");			// NOTE: Name is case sensitive.
-	db.setHostName("LoginDb.Hazeron.net");
-	if(db.open("audog","Gold"))
+	db.setHostName(qEnvironmentVariable("AU_LOGIN_DB_HOST", "LoginDb.Hazeron.net"));
+	if(db.open("audog", dbPass))
 	{
 		QSet<quint32> expiredAccounts;
 		QSqlQuery qry(QString(), db);
@@ -142,15 +143,16 @@ void ExpireAccounts(bool verbose)
 
 void ActivateAccounts()
 {
-	// auLogin database
-	//   Owner: aumaster
-	//   Password: Light
-	//   User: audog
-	//   Password: Gold
+	const QString dbPass = AuUtil::DatabasePassword();
+	if(dbPass.isEmpty())
+	{
+		qWarning("AU_DB_PASSWORD is not set; refusing to open auLogin database.");
+		return;
+	}
 	QSqlDatabase db = QSqlDatabase::addDatabase("QPSQL7", "AuLogin");
 	db.setDatabaseName("auLogin");			// NOTE: Name is case sensitive.
-	db.setHostName("LoginDb.Hazeron.net");
-	if(db.open("audog","Gold"))
+	db.setHostName(qEnvironmentVariable("AU_LOGIN_DB_HOST", "LoginDb.Hazeron.net"));
+	if(db.open("audog", dbPass))
 	{
 		// Activate all accounts that are inactive.
 		QString squ = QString("UPDATE g_Player SET status=%1 WHERE status=%2 OR status=%3;")

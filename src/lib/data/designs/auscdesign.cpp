@@ -1050,6 +1050,8 @@ void AuScDesign::operator<<(QDataStream& in)
 	m_LegacyStats.clear();
 	m_LegacyDeckPlan.clear();
 	AuDesign::operator<<(in);
+	if(in.status() != QDataStream::Ok)
+		return;
 
 	quint8 ver;
 	in >> ver;

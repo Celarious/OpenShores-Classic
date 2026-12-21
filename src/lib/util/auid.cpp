@@ -162,12 +162,25 @@ bool AuIdList::AddIfUnique(const AuId &id)
 void AuIdList::operator<<(QDataStream& inStream)
 {
 	clear();
-	quint32 cnt;
+	quint32 cnt = 0;
 	inStream >> cnt;
-	AuId id;
-	for(; cnt; cnt--)
+	static const quint32 c_MaxIdListCount = 1000000;
+	if(inStream.status() != QDataStream::Ok || cnt > c_MaxIdListCount)
 	{
+		inStream.setStatus(QDataStream::ReadCorruptData);
+		return;
+	}
+	AuId id;
+	for(quint32 i = 0; i < cnt; ++i)
+	{
+		if(inStream.status() != QDataStream::Ok || inStream.atEnd())
+		{
+			inStream.setStatus(QDataStream::ReadCorruptData);
+			break;
+		}
 		id << inStream;
+		if(inStream.status() != QDataStream::Ok)
+			break;
 		append(id);
 	}
 }

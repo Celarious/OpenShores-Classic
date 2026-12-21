@@ -2955,7 +2955,29 @@ public:
 	// 'numToRelease' of 0xffff results in all workers at 'atBdId' being released from every building.
 	void WorkersReleased(const AuId& atBdId, quint16 numToRelease);
 
+	// Validates that 'person' can legitimately forage 'cid' at their current position on this world.
+	bool CanForageAt(const DaPerson& person, COMMODITYID cid, bool isTree) const;
+
 protected:
+	// Shared server-side forage handler used by DaWorldGlobe, DaWorldGasGiant, and DaWorldRingSection.
+	// Returns true if a valid forage action was dispatched.
+	bool ProcessForageInput(DaPerson* pSceneAtom, qint16 panelId, int what);
+
+	// Horizontal scatter span in feet used to compute procedural resource grid divisions.
+	virtual double SurfaceScatterSpan() const { return 0.0; }
+
+	// Gas giants do not expose surface water foraging.
+	virtual bool SupportsWaterForaging() const { return true; }
+
+	virtual quint8 VegetationAt(const AuGlobeLL& ll, float terAltMSL, int inEnclosure, int irrigated) const
+	{
+		Q_UNUSED(ll);
+		Q_UNUSED(terAltMSL);
+		Q_UNUSED(inEnclosure);
+		Q_UNUSED(irrigated);
+		return 0;
+	}
+
 	// Returns an iterator to a map location rounded near 'll'.
 	// Always returns a valid iterator which may point to an empty list.
 	// Builds data in mutable m_BuildingMap when needed.

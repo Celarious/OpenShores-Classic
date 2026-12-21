@@ -10,16 +10,29 @@
 #include "ausceneserverapp.h"
 #include "dtchatchannel.h"
 
-AuChatChannel::AuChatChannel(QObject* parent) : QTcpServer(parent)
+AuChatChannel::AuChatChannel(QObject* parent) :
+	QTcpServer(parent),
+	m_ConnLimiter(512, 16, 128)
 {
 }
 
 void AuChatChannel::incomingConnection(qintptr socketDescriptor)
 {
 	//qDebug("AuChatChannel::incomingConnection socketDesc %d", socketDescriptor);
+	QString peerKey;
+	QString limitReason;
+	if(!m_ConnLimiter.TryAcquire(socketDescriptor, peerKey, &limitReason))
+	{
+		const QString msg = QString("CHAT: Rejected connection from %1 (%2).").arg(peerKey).arg(limitReason);
+		qWarning().noquote() << msg;
+		g_Au.LogConnect(auSceneServerApp->LoginName(), msg);
+		AuConnectionLimiter::CloseDescriptor(socketDescriptor);
+		return;
+	}
 
 	// Create a thread to handle the client connection.
 	DtChatChannel* tserver = new DtChatChannel(socketDescriptor, this);
+	connect(tserver, &QThread::finished, this, [this, peerKey]() { m_ConnLimiter.Release(peerKey); });
 	connect(tserver, SIGNAL(AdminGoTo(AuId, AuId, quint8, bool, AuId)),
 			auSceneServerApp, SLOT(AdminGoTo(AuId, AuId, quint8, bool, AuId)));
 	connect(tserver, SIGNAL(AdminGoToGalaxyLoc(AuId, AuId, AuId, AuPoint)),

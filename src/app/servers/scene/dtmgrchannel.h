@@ -10,6 +10,7 @@
 #include "auid.h"
 #include "autime.h"
 #include "dgempire.h"
+#include <QAtomicInt>
 #include <QMutex>
 #include <QTcpSocket>
 #include <QThread>
@@ -53,7 +54,8 @@ protected:
 	void RxData(QTcpSocket& tcpSocket);
 
 private:
-	bool			m_HasConnected;		// true if we've received a valid P_Connect packet.
+	QAtomicInt		m_HasConnected;		// 1 once we've completed HMAC P_Connect auth.
+	QByteArray		m_AuthNonce;		// Per-connection 32-byte server challenge nonce.
 	Qt::HANDLE		m_ThreadId;
 
 	// Comm

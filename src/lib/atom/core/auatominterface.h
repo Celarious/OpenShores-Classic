@@ -852,7 +852,7 @@ public:	// Methods
 
 	void TransferSendMoney(const AuId& otherShipId, double amount);
 
-	bool TransferSetup(const AuId& otherShipId, DaVessel** ship, DaVessel** otherShip);
+	bool TransferSetup(DaPerson* person, const AuId& otherShipId, DaVessel** ship, DaVessel** otherShip);
 
 	void TransferSwapCitizens(DaCitizen* citizen, DaCitizen* swap, DaVessel* fromShip, DaVessel* toShip,
 			AuRosterEntry::TYPE berthType);

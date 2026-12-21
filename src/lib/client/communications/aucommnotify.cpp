@@ -29,11 +29,11 @@ AuCommNotify::AuCommNotify(const QString& avatarName, const AuCommPacket& msg, Q
 					"<br>"
 					"From: <b>%3</b> <i>%4</i> "
 					"</html>")
-				.arg(msg.ChannelName())
-				.arg(when.UTC().toLocalTime().toString())
-				.arg(msg.FromName())
-				.arg(msg.FromId().StringId())
-				.arg(avatarName),
+				.arg(msg.ChannelName().toHtmlEscaped())
+				.arg(when.UTC().toLocalTime().toString().toHtmlEscaped())
+				.arg(msg.FromName().toHtmlEscaped())
+				.arg(msg.FromId().StringId().toHtmlEscaped())
+				.arg(avatarName.toHtmlEscaped()),
 				this);
 	lb->setWordWrap(true);
 
@@ -45,8 +45,9 @@ AuCommNotify::AuCommNotify(const QString& avatarName, const AuCommPacket& msg, Q
 	if(!msg.Icon2().isEmpty())
 		lbico2->setPixmap(QPixmap(msg.Icon2()).scaled(32,32, Qt::KeepAspectRatio, Qt::SmoothTransformation));
 
-	QTextEdit* tetext = new QTextEdit(msg.Text(), this);
+	QTextEdit* tetext = new QTextEdit(this);
 	tetext->setReadOnly(true);
+	tetext->setPlainText(msg.Text());
 
 	QHBoxLayout* icolay = new QHBoxLayout;
 	icolay->addWidget(lbico);

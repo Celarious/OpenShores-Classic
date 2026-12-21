@@ -31,9 +31,9 @@ public:
 		return m_AccountId;
 	}
 
-	void ChangeEmail(const QString& acctName, const QByteArray& password, const QString& email) const;
+	bool ChangeEmail(const QString& acctName, const QByteArray& password, const QString& email);
 
-	void ChangePassword(const QString& acctName, const QByteArray& password, const QByteArray& newPassword);
+	bool ChangePassword(const QString& acctName, const QByteArray& password, const QByteArray& newPassword);
 
 	// 'acctType' must be ACCT_LockedOut or ACCT_Trial (ACCT_Active when Free2Play).
 	// returns 0=ok, 1=error, 5=duplicate name

@@ -168,10 +168,43 @@ void DtMailClient::TxMail()
 		{
 			g_Au.SetNet4Uploading(100);
 			// The connection attempt succeeded.
-			int written = tcpSocket.write(tba);
+			QByteArray outgoing;
+			if(g_Au.IsSceneMaster() || g_Au.IsSceneManager() || g_Au.IsSceneWorker())
+			{
+				QDataStream in(tba);
+				in.setVersion(QDataStream::Qt_4_1);
+				while(!in.atEnd() && in.status() == QDataStream::Ok)
+				{
+					quint32 pktSize = 0;
+					int bytesLeft = 0;
+					AuUtil::ReadPacketSize(in, pktSize, bytesLeft);
+					if(bytesLeft > 0 && in.status() == QDataStream::Ok && !in.atEnd())
+						AuUtil::ReadPacketSize(in, pktSize, bytesLeft);
+					if(bytesLeft != 0 || in.status() != QDataStream::Ok || pktSize == 0 || pktSize > 4 * 1024 * 1024)
+						break;
+					QByteArray inner(int(pktSize), Qt::Uninitialized);
+					if(in.readRawData(inner.data(), int(pktSize)) != int(pktSize))
+						break;
+					const QByteArray wrapped = AuUtil::WrapInternalPacket(
+						DtMailServer::P_InternalPacket, QByteArrayLiteral("mail"), inner);
+					if(!wrapped.isEmpty())
+					{
+						AuUtil::WritePacketSize(outgoing, wrapped.size());
+						outgoing.append(wrapped);
+					}
+				}
+			}
+			else
+			{
+				outgoing = tba;
+			}
 			tba.clear();
 			g_Au.UnlockMailBuffer("DtMailClient::TxMail");
-			m_BytesTx += written;
+			if(!outgoing.isEmpty())
+			{
+				int written = tcpSocket.write(outgoing);
+				m_BytesTx += written;
+			}
 
 			// Finish sending mail already removed from the shared queue, even if shutdown starts.
 			while (tcpSocket.state() == QAbstractSocket::ConnectedState &&
@@ -210,10 +243,11 @@ void DtMailClient::TxDeletions()
 	// This is also how we notify the server to delete messages that have been successfully cached locally.
 	if (m_DeleteQueue.count())
 	{
-		// Get player id and confirmation number for identity.
+		// Get player id, confirmation number, and session token for identity.
 		const DgData &gd = g_Au.LockDataForRead();
 		quint32 idPlayer = gd.PlayerId();
 		quint32 confirmNum = gd.ConfirmationNumber();
+		QByteArray sessionToken = gd.SessionToken();
 		g_Au.UnlockData();
 
 		// Make a packet of the message id's to delete.
@@ -234,6 +268,7 @@ void DtMailClient::TxDeletions()
 			out << ver;
 			out << idPlayer;
 			out << confirmNum;
+			out << sessionToken;
 			out << m_idPerson;
 			quint32 numids = m_DeleteQueue.count();
 			out << numids;
@@ -281,10 +316,11 @@ void DtMailClient::RxMail(const AuId &personId)
 		if (tcpSocket.state() == QAbstractSocket::ConnectedState)
 		{
 			g_Au.SetNet4Uploading(100);
-			// Get player id and confirmation number for identity.
+			// Get player id, confirmation number, and session token for identity.
 			const DgData &gd = g_Au.LockDataForRead();
 			quint32 idPlayer = gd.PlayerId();
 			quint32 confirmNum = gd.ConfirmationNumber();
+			QByteArray sessionToken = gd.SessionToken();
 			g_Au.UnlockData();
 			// qDebug() << "idPlayer" << idPlayer << "personId" << personId;
 
@@ -313,6 +349,7 @@ void DtMailClient::RxMail(const AuId &personId)
 			out << ver;
 			out << idPlayer;
 			out << confirmNum;
+			out << sessionToken;
 			out << personId;
 			out << unused;
 			SquelchIds >> out;
@@ -586,6 +623,7 @@ int DtMailClient::ReadPacket(const QByteArray &ba)
 	case DtMailServer::P_Delete:	  // Client should never get this.
 	case DtMailServer::P_Request:	  // Client should never get this.
 	case DtMailServer::P_BulkMessage: // Client should never get this.
+	case DtMailServer::P_InternalPacket: // Client should never get this.
 	default:
 		qWarning("ERROR! Unknown mail packet type %d size %d", type, ba.count());
 		break;

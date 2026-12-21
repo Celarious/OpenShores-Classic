@@ -21,6 +21,7 @@ private:
 	unsigned int						m_ActiveDays;
 	AuId								m_Avatar[6];			// Id of each avatar.
 	unsigned int						m_confirm;				// confirmation number for login
+	QByteArray							m_sessionTokenHash;		// SHA-256 hash of 256-bit CSPRNG session token
 	QString								m_email;				// email address
 	unsigned int						m_id;					// Database record id.
 	bool								m_isLoggedIn;			// true while logged in
@@ -66,6 +67,11 @@ public:	// Methods
 		return m_confirm;
 	}
 
+	inline const QByteArray& SessionTokenHash() const
+	{
+		return m_sessionTokenHash;
+	}
+
 	// Creates a new account that is inactive.
 	// Returns
 	//  0 = ok
@@ -100,7 +106,9 @@ public:	// Methods
 		return m_id;
 	}
 
-	void InitConfirmation();
+	// Generates a new confirmation number and 256-bit session token, stores SHA-256(token)
+	// in m_sessionTokenHash, and returns the raw 32-byte token for the login response.
+	QByteArray InitConfirmation();
 
 	inline bool IsLoggedIn() const
 	{
@@ -124,7 +132,7 @@ public:	// Methods
 
 	bool Select(unsigned int playerId);
 
-	bool Select(unsigned int playerId, unsigned int confirmNum);
+	bool Select(unsigned int playerId, unsigned int confirmNum, const QByteArray& sessionToken);
 
 	bool Select(const AuId& unitId);
 

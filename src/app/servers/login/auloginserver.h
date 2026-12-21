@@ -7,6 +7,7 @@
 #ifndef AULOGINSERVER_H
 #define AULOGINSERVER_H
 
+#include <auutil.h>
 #include <QTcpServer>
 #include <QVector>
 
@@ -26,6 +27,7 @@ protected:
 
 private:
 	unsigned int			m_NextId;	// Ids for login server threads
+	AuConnectionLimiter		m_ConnLimiter;
 };
 
 #endif // AULOGINSERVER_H

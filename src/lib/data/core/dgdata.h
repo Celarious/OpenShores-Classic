@@ -1011,6 +1011,17 @@ public:
 		return m_confirmationNumber;
 	}
 
+	inline const QByteArray& SessionToken() const
+	{
+		return m_SessionToken;
+	}
+
+	inline void SetSessionToken(const QByteArray& token)
+	{
+		m_SessionToken = token;
+		g_Au.SetSessionToken(token);
+	}
+
 	inline bool HasClientUnit() const
 	{
 		for(int iu=0; iu<6; iu++)
@@ -1071,7 +1082,8 @@ public:
 			const AuHairStyle::STYLE hair[6],
 			const AuHairStyle::SHAVE shave[6],
 			ACCOUNT acctType,
-			const AuTime& acctExpiry);
+			const AuTime& acctExpiry,
+			const QByteArray& sessionToken = QByteArray());
 
 	// Used in solo play to change the name of an avatar.
 	void SetClientUnitName(const AuId& unitId, const QString& unitName);
@@ -1201,6 +1213,7 @@ private:
 	ACCOUNT								m_AccountType;
 	unsigned int						m_ActiveUnit;			// index of active unit in m_idUnits array.
 	unsigned int						m_confirmationNumber;
+	QByteArray							m_SessionToken;
 	unsigned int						m_idPlayer;				// id of client g_Player record. NOT AN ATOM ID.
 	COMMODITYID							m_UnitArmor[6];
 	AuDNABase::CHROMATID				m_UnitChromatid[6];		// Chromatid of all units controlled by the player.

@@ -1108,7 +1108,8 @@ bool AuGameTexasHoldem::TurnComplete(DaPerson* person, DaPerson* players[MAX_GAM
 			// When all players have shown their hands. we'll move to the fanfare state to announce the winner.
 			// We don't use the normal turn sequence. The showdown sequence started with the player who bet on the river card.
 			int nextPlayerIndex = PlayerIndex(TurnId());
-			if(m_FinalHand[nextPlayerIndex][0].Suit() != AuGamePlayingCard::Joker)
+			if(nextPlayerIndex < 0 || nextPlayerIndex >= MAX_GAME_PLAYERS ||
+					m_FinalHand[nextPlayerIndex][0].Suit() != AuGamePlayingCard::Joker)
 			{
 				//qDebug() << "showdown complete, do Fanfare";
 				SetState(Fanfare);		// We've gone full circle. All players have shown or mucked their hand. Announce the winner.

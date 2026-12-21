@@ -29,6 +29,57 @@ public:
 
 	static const char* CopyrightYear();
 
+	// Constant-time comparison for cryptographic digests and MACs.
+	static bool ConstantTimeEquals(const QByteArray& a, const QByteArray& b);
+
+	// Cryptographically secure random bytes from QRandomGenerator::system().
+	static QByteArray RandomBytes(int count);
+
+	// Generates a fresh 256-bit (32-byte) CSPRNG session token.
+	static QByteArray GenerateSessionToken();
+
+	// Returns SHA-256(token) for a valid 32-byte session token, or empty if invalid.
+	static QByteArray HashSessionToken(const QByteArray& token);
+
+	// Returns true if 'token' is a well-formed 256-bit (32-byte) session token.
+	static bool IsValidSessionToken(const QByteArray& token);
+
+	// Computes the domain-separated HMAC-SHA256 tag for a client-to-server UDP datagram.
+	static QByteArray ComputeUdpPacketMac(const QByteArray& sessionToken, quint32 playerId, const QByteArray& packet);
+
+	// Computes HMAC-SHA256(key, message).
+	static QByteArray HmacSha256(const QByteArray& key, const QByteArray& message);
+
+	// Reads AU_MGR_SECRET from the environment (returns empty if unset).
+	static QByteArray ManagerChannelSecret();
+
+	// Computes the domain-separated HMAC-SHA256 proof for DtMgrChannel authentication.
+	static QByteArray ComputeManagerAuthProof(const QByteArray& secret, const QByteArray& nonce);
+
+	// Reads AU_INTERNAL_SECRET from the environment (returns empty if unset).
+	static QByteArray InternalClusterSecret();
+
+	// Reads AU_DB_PASSWORD from the environment with no default fallback (returns empty if unset).
+	static QString DatabasePassword();
+
+	// Wraps an internal server-to-server packet in a timestamped, nonce-bearing HMAC-SHA256 envelope.
+	// Returns an empty QByteArray if the secret or innerPacket is empty.
+	static QByteArray WrapInternalPacket(quint8 envelopePacketType, const QByteArray& domain,
+			const QByteArray& innerPacket, const QByteArray& secret = QByteArray());
+
+	// Verifies and unwraps an internal packet envelope from 'in' (after envelopePacketType was read).
+	// Checks timestamp window (+/-60s), constant-time HMAC-SHA256, and replay-cache uniqueness.
+	static bool UnwrapInternalPacket(QDataStream& in, const QByteArray& domain,
+			QByteArray& innerPacketOut, const QByteArray& secret = QByteArray());
+
+	// Validates an account email address against a strict ASCII allowlist
+	// (RFC length limits, no whitespace, control characters, or shell/header metacharacters).
+	static bool IsValidEmailAddress(const QString& email);
+
+	// Bounded streaming zlib inflate for Qt qCompress() format (4-byte big-endian length + zlib stream).
+	// Rejects payloads whose declared or actual inflated size exceeds maxOutputBytes.
+	static QByteArray UncompressBounded(const QByteArray& bcomp, int maxOutputBytes);
+
 	static inline const QString LoginMasterName()
 	{
 		return QString("Login.Hazeron.net");
@@ -116,6 +167,32 @@ public:
 	static int WritePacketSize(QTcpSocket& socket, quint32 pktSize);
 
 	static QString VersionFull();
+};
+
+// Thread-safe global + per-IP active TCP connection limiter for server accept paths.
+class AUUTIL_DLL AuConnectionLimiter
+{
+public:
+	AuConnectionLimiter(int maxTotal = 256, int maxPerPublicIp = 16, int maxPerPrivateIp = 128);
+
+	// Attempts to reserve a connection slot for 'socketDescriptor'.
+	// On success, stores the normalized peer key in 'peerKeyOut' and returns true.
+	// On failure, populates 'reasonOut' (when non-null) with which limit was exceeded.
+	bool TryAcquire(qintptr socketDescriptor, QString& peerKeyOut, QString* reasonOut = 0);
+
+	// Releases a previously acquired slot for 'peerKey'.
+	void Release(const QString& peerKey);
+
+	// Closes an accepted socket descriptor that was rejected before creating a worker thread.
+	static void CloseDescriptor(qintptr socketDescriptor);
+
+private:
+	mutable QMutex						m_Mutex;
+	int									m_MaxTotal;
+	int									m_MaxPerPublicIp;
+	int									m_MaxPerPrivateIp;
+	int									m_Total;
+	QHash<QString, int>					m_PerIp;
 };
 
 #endif // AuUtil_H

@@ -39,6 +39,7 @@
 #include "daworldll.h"
 #include "daworldringsection.h"
 #include "dgdata.h"
+#include <cmath>
 
 AuAtomInterface::AuAtomInterface()
 {
@@ -369,17 +370,18 @@ void AuAtomInterface::GovDossierDispatchCourier(quint32 dosEmpire, const QString
 
 void AuAtomInterface::AlertCondition(int condition)
 {
+	if(condition < ConditionGreen || condition > ConditionRed)
+		return;
 	if(g_Au.IsLegacyGeneration())
 	{
-		if(condition >= ConditionGreen && condition <= ConditionRed)
-			GovSetPilotPolicy(2, quint8(condition));
+		GovSetPilotPolicy(2, quint8(condition));
 		return;
 	}
 	DaPerson* person = LockAvatar();
-	if(person)
+	if(person && !person->IsBodyDead())
 	{
 		DaVessel* vessel = person->FindParentVesselInEnv();
-		if(vessel)
+		if(vessel && vessel->InChainOfCommand(person))
 			vessel->SetAlertCondition((ALERT_CONDITION)condition);
 	}
 	UnlockAvatar();
@@ -1638,17 +1640,13 @@ void AuAtomInterface::CallTurboLift(const AuId& shipId, quint16 liftId, const QS
 	AuId personId;
 	QString personName;
 	DaPerson* person = LockAvatar();
-	if(person)
+	if(person && !person->IsBodyDead())
 	{
 		personId = person->Id();
 		personName = person->Name();
-		const DaAtom* env = person->FindEnvironmentAtom();
-		if(env)
-		{
-			DaCapsule* ship = dynamic_cast<DaCapsule*>(env->FindIdRecursive(shipId));
-			if(ship)
-				result = ship->CallTurboLift(liftId, stop);
-		}
+		DaCapsule* ship = person->FindParentCapsuleInEnv();
+		if(ship && ship->Id() == shipId)
+			result = ship->CallTurboLift(liftId, stop);
 	}
 	UnlockAvatar();
 
@@ -1781,48 +1779,60 @@ void AuAtomInterface::DesignerPreviewPeople(const AuSpecies& species)
 
 void AuAtomInterface::DesignerViewPositionLoad(const AuId& avatarId, quint8 number)
 {
+	Q_UNUSED(avatarId);
+	if(g_Au.IsLegacyGeneration())
+		return;
 	DaPerson* person = LockAvatar();
 	if(person)
 	{
 		DaDesigner* pde = person->FindParentDesignerInEnv();
 		if(pde)
-			pde->ViewPositionLoad(avatarId, number);
+			pde->ViewPositionLoad(person->Id(), number);
 	}
 	UnlockAvatar();
 }
 
 void AuAtomInterface::DesignerViewPositionGrid(const AuId& avatarId, const AuDesignPosition& pos)
 {
+	Q_UNUSED(avatarId);
+	if(g_Au.IsLegacyGeneration())
+		return;
 	DaPerson* person = LockAvatar();
 	if(person)
 	{
 		DaDesigner* pde = person->FindParentDesignerInEnv();
 		if(pde)
-			pde->ViewPositionGrid(avatarId, pos);
+			pde->ViewPositionGrid(person->Id(), pos);
 	}
 	UnlockAvatar();
 }
 
 void AuAtomInterface::DesignerViewPositionOrigin(const AuId& avatarId)
 {
+	Q_UNUSED(avatarId);
+	if(g_Au.IsLegacyGeneration())
+		return;
 	DaPerson* person = LockAvatar();
 	if(person)
 	{
 		DaDesigner* pde = person->FindParentDesignerInEnv();
 		if(pde)
-			pde->ViewPositionOrigin(avatarId);
+			pde->ViewPositionOrigin(person->Id());
 	}
 	UnlockAvatar();
 }
 
 void AuAtomInterface::DesignerViewPositionSave(const AuId& avatarId, quint8 number)
 {
+	Q_UNUSED(avatarId);
+	if(g_Au.IsLegacyGeneration())
+		return;
 	DaPerson* person = LockAvatar();
 	if(person)
 	{
 		DaDesigner* pde = person->FindParentDesignerInEnv();
 		if(pde)
-			pde->ViewPositionSave(avatarId, number);
+			pde->ViewPositionSave(person->Id(), number);
 	}
 	UnlockAvatar();
 }
@@ -1890,33 +1900,45 @@ void AuAtomInterface::GearDeleteStoredData(const AuGearPos& srcPos, const QSet<C
 
 void AuAtomInterface::CollectBounty(const AuGearPos& pos)
 {
+	AuId personId;
+	QString personName;
+	AuBountyOnItem bounty;
 	DaPerson* person = LockAvatar();
-	if(person)
+	if(person && !person->IsDead())
 	{
 		const AuGear* pinv = person->LockGearForRead();
-		const AuItem* item = pinv->ItemAt(pos);
-		AuBountyOnItem bounty = item->Bounty();
-		if(!bounty.Id().IsNull() && person->Is(bounty.Id()))
-			bounty = AuBountyOnItem();  // Cannot collect bounty on myself.
+		const AuItem* item = pinv ? pinv->ItemAt(pos) : 0;
+		if(item)
+		{
+			bounty = item->Bounty();
+			if(!bounty.Id().IsNull() && person->Is(bounty.Id()))
+				bounty = AuBountyOnItem();	// Cannot collect bounty on myself.
+		}
 		person->UnlockGear();
 		if(!bounty.Id().IsNull())
-			emit CollectBounty(person->Id(), person->Name(), pos, bounty);
+		{
+			personId = person->Id();
+			personName = person->Name();
+		}
 	}
 	UnlockAvatar();
+	if(!bounty.Id().IsNull() && !personId.IsNull())
+		emit CollectBounty(personId, personName, pos, bounty);
 }
 
 void AuAtomInterface::SendFunds(const AuId& toId, const QString& toName, double amount)
 {
-	// Don't permit amounts less than 1000c.
-	if(amount < 1000)
+	// Don't permit non-finite, null-target, or amounts less than 1000c.
+	if(!std::isfinite(amount) || amount < 1000.0 || toId.IsNull())
 		return;
 	AuId personId;
 	QString fromName;
 	double oldBalance = 0;
 	double nuBalance = 0;
 	GALAXY fromGalaxy = GALAXY_Count;
+	bool authorizedTransfer = false;
 	DaPerson* person = LockAvatar();
-	if(person)
+	if(person && !person->IsDead())
 	{
 		AuLegacyFinanceTransfer transfer(person);
 		// Get info about the sending person.
@@ -1929,23 +1951,29 @@ void AuAtomInterface::SendFunds(const AuId& toId, const QString& toName, double 
 			fromGalaxy = person->Galaxy();
 
 			// Limit the transfer to their current account balance.
-			if(amount > oldBalance)
+			if(!std::isfinite(oldBalance) || oldBalance < 1000.0)
+				amount = 0.0;
+			else if(amount > oldBalance)
 				amount = oldBalance;
 
 			// Take the money from the sender's account.
-			if(amount >= 1000)
+			if(std::isfinite(amount) && amount >= 1000.0)
 			{
 				person->DebitAccount(amount);
 				nuBalance = person->AccountBalance();
+				authorizedTransfer = true;
 			}
 		}
 		else
+		{
 			nuBalance = oldBalance;
+			authorizedTransfer = true;
+		}
 	}
 	UnlockAvatar();
 
-	// Amount must be at least the minimum, to prevent abuse.
-	if(amount >= 1000)
+	// Only emit funds if a live avatar was debited (or has verified programmer power).
+	if(authorizedTransfer && std::isfinite(amount) && amount >= 1000.0)
 	{
 		// Send a receipt to the person who sent the money.
 		// The receiver gets their receipt when their atom is located.
@@ -1986,6 +2014,8 @@ void AuAtomInterface::PutIntoCargo(const AuItem& item)
 
 void AuAtomInterface::WithdrawShipFunds(double amount, const AuId& shipId)
 {
+	if(!std::isfinite(amount) || amount <= 0.0)
+		return;
 	DaPerson* person = LockAvatar();
 	if(person)
 	{
@@ -2008,6 +2038,8 @@ void AuAtomInterface::WithdrawShipFunds(double amount, const AuId& shipId)
 
 void AuAtomInterface::DepositShipFunds(double amount, const AuId& shipId)
 {
+	if(!std::isfinite(amount) || amount <= 0.0)
+		return;
 	DaPerson* person = LockAvatar();
 	if(person)
 	{
@@ -2532,6 +2564,9 @@ void AuAtomInterface::GovSetZoneBuildPolicy(quint8 policy)
 
 void AuAtomInterface::GovSetEmpireFlag(const QImage& imflag)
 {
+	if(imflag.isNull() || imflag.width() < 2 || imflag.height() < 2 ||
+			imflag.width() > DgEmpire::FlagImageMax() || imflag.height() > DgEmpire::FlagImageMax())
+		return;
 	bool hasAuthority = false;
 	quint32 empireId = 0;
 	DaPerson* person = LockAvatar();
@@ -2670,17 +2705,23 @@ void AuAtomInterface::ReconcileRoster()
 
 void AuAtomInterface::KickBerthOccupant(const AuId& kickId)
 {
+	if(kickId.IsNull())
+		return;
+
 	bool hasAuthority = false;
 	DaPerson* person = LockAvatar();
-	if(person)
+	if(person && !person->IsDead())
 	{
 		DaVessel* ship = person->FindParentVesselInEnv();
 		if(ship)
 		{
+			const AuRosterEntry::TYPE occType = ship->BerthTypeOccupied(kickId);
 			// Person is aboard a spacecraft.
 			if(person->HasProgrammerPower())
 				hasAuthority = true;						// Grant authority to programmer to kick anybody from any roster.
-			else if(ship->IsOfficer(kickId))
+			else if(occType == AuRosterEntry::Invalid)
+				hasAuthority = false;						// Target is not on this ship's roster.
+			else if(AuRosterEntry::IsOfficer(occType))
 			{
 				// Kicking an officer, possibly the captain.
 				// Only the captain can kick officers, or themself.
@@ -2698,12 +2739,15 @@ void AuAtomInterface::KickBerthOccupant(const AuId& kickId)
 			}
 			else
 			{
-				// Kicking a non-officer.
+				// Kicking a non-officer on this ship's roster.
 				// Any officer can kick a non-officer.
 				// Agents can kick any non-officer from any roster.
 				if(ship->InChainOfCommand(person) || person->HasAgentPower())
 					hasAuthority = true;
 			}
+
+			if(hasAuthority && occType != AuRosterEntry::Invalid)
+				ship->RemoveBerthOccupant(kickId);
 		}
 	}
 	UnlockAvatar();
@@ -2781,6 +2825,8 @@ void AuAtomInterface::SetAllowPassengerSeaChests(bool allow)
 
 quint8 AuAtomInterface::DesignStudioEnter(quint16 panelIndex, const QString& password)
 {
+	if(g_Au.IsLegacyGeneration())
+		return DaDesignBase::InvalidMode;
 	quint8 designStudioMode = DaDesignBase::InvalidMode;	// Return value
 	DaPerson* person = LockAvatar();
 	if(person)
@@ -2854,7 +2900,7 @@ quint8 AuAtomInterface::DesignStudioEnter(quint16 panelIndex, const QString& pas
 
 						// Check password. A blank password prohibits anyone from entering.
 						QString entryPass = pdbase->EntryPassword();
-						if(password == entryPass)
+						if(!entryPass.isEmpty() && password == entryPass)
 						{
 							// The password matches.
 							person->SetDesignPassword(password);
@@ -2944,99 +2990,77 @@ quint8 AuAtomInterface::DesignStudioEnter(quint16 panelIndex, const QString& pas
 	return designStudioMode;
 }
 
+namespace
+{
+DaCitizen* FindControllableCitizen(DaPerson* person, const AuId& unitId)
+{
+	if(!person || person->IsBodyDead())
+		return 0;
+	const DaSolarSystem* system = person->FindParentSolarSystemInEnv();
+	if(!system)
+		return 0;
+	DaCitizen* troop = dynamic_cast<DaCitizen*>(system->FindIdRecursive(unitId));
+	if(!troop)
+		return 0;
+	if(!troop->UnitCanBeSelected(person, false) && !person->HasAgentPower())
+		return 0;
+	return troop;
+}
+}
+
 void AuAtomInterface::SetUnitAmmo(const AuId& unitId, COMMODITYID ammoCID)
 {
 	DaPerson* person = LockAvatar();
-	if(person)
-	{
-		const DaSolarSystem* system = person->FindParentSolarSystemInEnv();
-		if(system)
-		{
-			DaCitizen* troop = dynamic_cast<DaCitizen*>(system->FindIdRecursive(unitId));
-			if(troop)
-				troop->SetAmmo(ammoCID);
-		}
-	}
+	DaCitizen* troop = FindControllableCitizen(person, unitId);
+	if(troop)
+		troop->SetAmmo(ammoCID);
 	UnlockAvatar();
 }
 
 void AuAtomInterface::SetUnitAmmoCount(const AuId& unitId, quint8 count)
 {
+	if(count > 5)
+		count = 5;
 	DaPerson* person = LockAvatar();
-	if(person)
-	{
-		const DaSolarSystem* system = person->FindParentSolarSystemInEnv();
-		if(system)
-		{
-			DaCitizen* troop = dynamic_cast<DaCitizen*>(system->FindIdRecursive(unitId));
-			if(troop)
-				troop->SetAmmoCount(count);
-		}
-	}
+	DaCitizen* troop = FindControllableCitizen(person, unitId);
+	if(troop)
+		troop->SetAmmoCount(count);
 	UnlockAvatar();
 }
 
 void AuAtomInterface::SetUnitArmor(const AuId& unitId, const AuItem& item)
 {
 	DaPerson* person = LockAvatar();
-	if(person)
-	{
-		const DaSolarSystem* system = person->FindParentSolarSystemInEnv();
-		if(system)
-		{
-			DaCitizen* troop = dynamic_cast<DaCitizen*>(system->FindIdRecursive(unitId));
-			if(troop)
-				troop->SetArmor(item);
-		}
-	}
+	DaCitizen* troop = FindControllableCitizen(person, unitId);
+	if(troop)
+		troop->SetArmor(item);
 	UnlockAvatar();
 }
 
 void AuAtomInterface::SetUnitClothing(const AuId& unitId, const AuItem& item)
 {
 	DaPerson* person = LockAvatar();
-	if(person)
-	{
-		const DaSolarSystem* system = person->FindParentSolarSystemInEnv();
-		if(system)
-		{
-			DaCitizen* troop = dynamic_cast<DaCitizen*>(system->FindIdRecursive(unitId));
-			if(troop)
-				troop->SetClothing(item);
-		}
-	}
+	DaCitizen* troop = FindControllableCitizen(person, unitId);
+	if(troop)
+		troop->SetClothing(item);
 	UnlockAvatar();
 }
 
 void AuAtomInterface::SetUnitHelmet(const AuId& unitId, const AuItem& item)
 {
 	DaPerson* person = LockAvatar();
-	if(person)
-	{
-		const DaSolarSystem* system = person->FindParentSolarSystemInEnv();
-		if(system)
-		{
-			DaCitizen* troop = dynamic_cast<DaCitizen*>(system->FindIdRecursive(unitId));
-			if(troop)
-				troop->SetHelmet(item);
-		}
-	}
+	DaCitizen* troop = FindControllableCitizen(person, unitId);
+	if(troop)
+		troop->SetHelmet(item);
 	UnlockAvatar();
 }
 
 void AuAtomInterface::SetUnitWeapon(const AuId& unitId, const AuItem& item)
 {
 	DaPerson* person = LockAvatar();
-	if(person)
-	{
-		const DaSolarSystem* system = person->FindParentSolarSystemInEnv();
-		if(system)
-		{
-			DaCitizen* troop = dynamic_cast<DaCitizen*>(system->FindIdRecursive(unitId));
-			if(troop)
-				troop->SetWeapon(item);
-		}
-	}
+	DaCitizen* troop = FindControllableCitizen(person, unitId);
+	if(troop)
+		troop->SetWeapon(item);
 	UnlockAvatar();
 }
 
@@ -3368,6 +3392,11 @@ void AuAtomInterface::ToggleShipOwnership()
 
 void AuAtomInterface::GovSetPoliticalStance(quint32 towardEmpire, quint8 stance, quint8 vassalTributePercent)
 {
+	const POLITICAL_STANCE newStance = (POLITICAL_STANCE)stance;
+	if(!towardEmpire || vassalTributePercent > 100 ||
+		(newStance != POL_Enemy && newStance != POL_Neutral && newStance != POL_Friend && newStance != POL_Vassal))
+		return;
+
 	QString unitName;
 	quint8 toStance = 0;
 	AuId toUnit;
@@ -3387,10 +3416,13 @@ void AuAtomInterface::GovSetPoliticalStance(quint32 towardEmpire, quint8 stance,
 		// Insure the person is the president or vice president of their empire.
 		personId = person->Id();
 		empireId = person->EmpireId();
-		const DgData& gd = g_Au.LockDataForRead();
-		hasAuthority = gd.EmpireCitizenCanSetPoliticalStance(empireId, personId);
-		toStance = gd.EmpirePoliticalStance(towardEmpire, empireId);
-		g_Au.UnlockData();
+		if(empireId && empireId != towardEmpire)
+		{
+			const DgData& gd = g_Au.LockDataForRead();
+			hasAuthority = gd.EmpireCitizenCanSetPoliticalStance(empireId, personId);
+			toStance = gd.EmpirePoliticalStance(towardEmpire, empireId);
+			g_Au.UnlockData();
+		}
 
 		unitName = person->TitleName();
 		galaxy = person->Galaxy();
@@ -3413,24 +3445,45 @@ void AuAtomInterface::GovSetPoliticalStance(quint32 towardEmpire, quint8 stance,
 
 void AuAtomInterface::GovLeaveEmpire(const AuId& personId, const QString& personName, quint32 idOldEmpire)
 {
-	// This player is departing their empire
-	emit LeaveEmpire(personId, personName, idOldEmpire);
+	Q_UNUSED(personName);
+	Q_UNUSED(idOldEmpire);
+
+	// Derive identity and current empire from the server-side avatar rather than client fields.
+	AuId myId;
+	QString myName;
+	quint32 myEmpireId = 0;
+	DaPerson* person = LockAvatar();
+	if(person && person->Id() == personId && person->EmpireId())
+	{
+		myId = person->Id();
+		myName = person->Name();
+		myEmpireId = person->EmpireId();
+	}
+	UnlockAvatar();
+
+	if(!myId.IsNull() && myEmpireId)
+		emit LeaveEmpire(myId, myName, myEmpireId);
 }
 
 void AuAtomInterface::GovKick(const AuId& personId, const QString& personName, quint32 idOldEmpire)
 {
+	Q_UNUSED(idOldEmpire);
+
 	// This player is attempting to kick a different player from their empire.
-	// Check for proper authority to assign an office.
+	// Check for proper authority, membership, and chain-of-command against the kicker's actual empire.
 	bool hasAuthority = false;
+	quint32 empireId = 0;
 	AuId sectorId;
 	GALAXY galaxy = GALAXY_Count;
 	AuId kickerId;
 	QString kickerName;
+	QString targetName = personName;
 	DaPerson* person = LockAvatar();
 	if(person)
 	{
 		kickerId = person->Id();
 		kickerName = person->Name();
+		empireId = person->EmpireId();
 		// Get sector id from parent sector.
 		const DaSector* sector = person->FindParentSector();
 		if(sector)
@@ -3439,28 +3492,43 @@ void AuAtomInterface::GovKick(const AuId& personId, const QString& personName, q
 			galaxy = sector->Galaxy();
 		}
 
-		const DgData& gd = g_Au.LockDataForRead();
-		hasAuthority = gd.EmpireCitizenCanKickCitizens(idOldEmpire, person->Id());
-		g_Au.UnlockData();
+		if(empireId && !personId.IsNull() && personId != kickerId)
+		{
+			const DgData& gd = g_Au.LockDataForRead();
+			if(gd.EmpireCitizenCanKickCitizens(empireId, kickerId) &&
+				gd.EmpireHasCitizen(empireId, personId) &&
+				gd.EmpireEmperor(empireId) != personId)
+			{
+				if(!gd.IsEmpireGovernor(empireId, personId) ||
+					gd.EmpireCitizenInChainOfCommand(empireId, kickerId, personId))
+				{
+					hasAuthority = true;
+					QString canonicalName = gd.EmpireCitizenName(empireId, personId);
+					if(!canonicalName.isEmpty())
+						targetName = canonicalName;
+				}
+			}
+			g_Au.UnlockData();
+		}
 	}
 	UnlockAvatar();
 	if(!hasAuthority)
 	{
 		// This is a kick. Report the result.
-		QString resultMsg = tr("%1 cannot be kicked from the empire.").arg(personName);
+		QString resultMsg = tr("%1 cannot be kicked from the empire.").arg(targetName);
 		AuCommThought msg(resultMsg, kickerId, kickerName);
 		g_Au.SendAtomChat(msg);
 		return;
 	}
 
-	emit LeaveEmpire(personId, personName, idOldEmpire);
+	emit LeaveEmpire(personId, targetName, empireId);
 
 	// Report the result.
 	// This message is broadcast on the Empire channel.
-	QString resultMsg = tr("%1 was kicked from the empire.").arg(personName);
+	QString resultMsg = tr("%1 was kicked from the empire.").arg(targetName);
 	AuCommChat empAnnounce(resultMsg, AuCommStdChannel::EmpireChannelName(), kickerId, kickerName, sectorId, galaxy,
 			AuCommStdChannel::Universe, AuCommStdChannel::Empire);
-	empAnnounce.SetScopeData(idOldEmpire);
+	empAnnounce.SetScopeData(empireId);
 	g_Au.SendAtomChat(empAnnounce);
 }
 
@@ -3718,84 +3786,95 @@ void AuAtomInterface::GameTurn(quint8 gameType, const QByteArray& gameTurn)
 	UnlockAvatar();
 }
 
-void AuAtomInterface::TransferSendCargo(const AuId& otherShipId, const AuItem& item)
+namespace
 {
-	DaVessel* ship = 0;
-	DaVessel* otherShip = 0;
-	if(TransferSetup(otherShipId, &ship, &otherShip))
+class AvatarLockGuard
+{
+	AuAtomInterface& m_Iface;
+	DaPerson* m_Person;
+	bool m_Locked;
+	AvatarLockGuard(const AvatarLockGuard&);
+	AvatarLockGuard& operator=(const AvatarLockGuard&);
+public:
+	explicit AvatarLockGuard(AuAtomInterface& iface)
+		: m_Iface(iface), m_Person(iface.LockAvatar()), m_Locked(true)
 	{
-		if(item.CommodityId() == CID_Hydrogen)
+	}
+	~AvatarLockGuard()
+	{
+		Unlock();
+	}
+	DaPerson* Person() const { return m_Person; }
+	void Unlock()
+	{
+		if(m_Locked)
 		{
-			// Fuel is taken from the ship's fuel cells.
-			// If the other ship can accept the fuel, attempt to remove it from my ship.
-			if(otherShip->CanAddCargo(item) && ship->RemoveCargo(item, item.Count()))
-				otherShip->AddCargo(item);	// Add the fuel to the other ship.
-		}
-		else
-		{
-			const AuItemHash& sinv = ship->LockCargoForRead();
-			AuItemHash::const_iterator ci = sinv.Find(item);
-			bool c = ci != sinv.cend();
-			ship->UnlockCargo();
-			if(c)
-			{
-				// The cargo was found in the ship's hold.
-				// If the other ship can accept the cargo, attempt to remove it from my ship.
-				if(otherShip->CanAddCargo(item) && ship->RemoveCargo(item, item.Count()))
-					otherShip->AddCargo(item);	// Add the cargo to the other ship.
-			}
+			m_Locked = false;
+			m_Person = 0;
+			m_Iface.UnlockAvatar();
 		}
 	}
+};
+
+void TransferShipItem(DaVessel* fromShip, DaVessel* toShip, const AuItem& item)
+{
+	if(!fromShip || !toShip || item.Count() == 0)
+		return;
+	if(item.CommodityId() == CID_Hydrogen)
+	{
+		// Fuel is taken from the ship's fuel cells.
+		if(toShip->CanAddCargo(item) && fromShip->RemoveCargo(item, item.Count()))
+			toShip->AddCargo(item);
+		return;
+	}
+	const AuItemHash& sinv = fromShip->LockCargoForRead();
+	AuItemHash::const_iterator ci = sinv.Find(item);
+	bool found = ci != sinv.cend();
+	fromShip->UnlockCargo();
+	if(found && toShip->CanAddCargo(item) && fromShip->RemoveCargo(item, item.Count()))
+		toShip->AddCargo(item);
+}
+}
+
+void AuAtomInterface::TransferSendCargo(const AuId& otherShipId, const AuItem& item)
+{
+	AvatarLockGuard lock(*this);
+	DaVessel* ship = 0;
+	DaVessel* otherShip = 0;
+	if(TransferSetup(lock.Person(), otherShipId, &ship, &otherShip))
+		TransferShipItem(ship, otherShip, item);
 }
 
 void AuAtomInterface::TransferSendCargo(const AuId& otherShipId, const AuItemHash& cargo)
 {
+	AvatarLockGuard lock(*this);
 	DaVessel* ship = 0;
 	DaVessel* otherShip = 0;
-	if(TransferSetup(otherShipId, &ship, &otherShip))
+	if(TransferSetup(lock.Person(), otherShipId, &ship, &otherShip))
 	{
 		for(AuItemHash::const_iterator iii = cargo.cbegin(); iii != cargo.cend(); iii++)
-		{
-			// Locate the item in my ship's hold to determine the count.
-			// This cargo transfer moves all of each commodity, or none.
-			if((*iii).second->CommodityId() == CID_Hydrogen)
-			{
-				// Fuel is taken from the ship's fuel cells.
-				// If the other ship can accept the fuel, attempt to remove it from my ship.
-				if(otherShip->CanAddCargo(*(*iii).second) && ship->RemoveCargo(*(*iii).second, (*iii).second->Count()))
-					otherShip->AddCargo(*(*iii).second);	// Add the fuel to the other ship.
-			}
-			else
-			{
-				const AuItemHash& sinv = ship->LockCargoForRead();
-				AuItemHash::const_iterator ci = sinv.Find(*(*iii).second);
-				bool c = ci != sinv.cend();
-				ship->UnlockCargo();
-				if(c)
-				{
-					// The cargo was found in my ship's hold.
-					// If the other ship can accept the cargo, attempt to remove it from my ship.
-					if(otherShip->CanAddCargo(*(*iii).second) && ship->RemoveCargo(*(*iii).second, (*iii).second->Count()))
-						otherShip->AddCargo(*(*iii).second);	// Add the cargo to the other ship.
-				}
-			}
-		}
+			if((*iii).second)
+				TransferShipItem(ship, otherShip, *(*iii).second);
 	}
 }
 
 void AuAtomInterface::TransferSendCitizens(const AuId& otherShipId, const AuIdList& citizenIds, const AuIdList& swapIds)
 {
+	AvatarLockGuard lock(*this);
 	DaVessel* ship = 0;
 	DaVessel* otherShip = 0;
-	if(TransferSetup(otherShipId, &ship, &otherShip))
+	if(TransferSetup(lock.Person(), otherShipId, &ship, &otherShip))
 		TransferCitizens(ship, otherShip, citizenIds, swapIds);
 }
 
 void AuAtomInterface::TransferSendMoney(const AuId& otherShipId, double amount)
 {
+	if(!std::isfinite(amount) || amount <= 0.0)
+		return;
+	AvatarLockGuard lock(*this);
 	DaVessel* ship = 0;
 	DaVessel* otherShip = 0;
-	if(TransferSetup(otherShipId, &ship, &otherShip))
+	if(TransferSetup(lock.Person(), otherShipId, &ship, &otherShip))
 	{
 		AuLegacyFinanceTransfer transfer(ship, otherShip);
 		if(ship->AccountBalance() >= amount)
@@ -3808,82 +3887,43 @@ void AuAtomInterface::TransferSendMoney(const AuId& otherShipId, double amount)
 
 void AuAtomInterface::TransferTakeCargo(const AuId& otherShipId, const AuItem& item)
 {
+	AvatarLockGuard lock(*this);
 	DaVessel* ship = 0;
 	DaVessel* otherShip = 0;
-	if(TransferSetup(otherShipId, &ship, &otherShip))
-	{
-		if(item.CommodityId() == CID_Hydrogen)
-		{
-			// Fuel is taken from the ship's fuel cells.
-			// If my ship can accept the fuel, attempt to remove it from the other ship.
-			if(ship->CanAddCargo(item) && otherShip->RemoveCargo(item, item.Count()))
-				ship->AddCargo(item);	// Add the fuel to my ship.
-		}
-		else
-		{
-			const AuItemHash& sinv = otherShip->LockCargoForRead();
-			AuItemHash::const_iterator ci = sinv.Find(item);
-			bool c = ci != sinv.cend();
-			otherShip->UnlockCargo();
-			if(c)
-			{
-				// The cargo was found in the other ship's hold.
-				// If my ship can accept the cargo, attempt to remove it from the other ship.
-				if(ship->CanAddCargo(item) && otherShip->RemoveCargo(item, item.Count()))
-					ship->AddCargo(item);	// Add the cargo to my ship.
-			}
-		}
-	}
+	if(TransferSetup(lock.Person(), otherShipId, &ship, &otherShip))
+		TransferShipItem(otherShip, ship, item);
 }
 
 void AuAtomInterface::TransferTakeCargo(const AuId& otherShipId, const AuItemHash& cargo)
 {
+	AvatarLockGuard lock(*this);
 	DaVessel* ship = 0;
 	DaVessel* otherShip = 0;
-	if(TransferSetup(otherShipId, &ship, &otherShip))
+	if(TransferSetup(lock.Person(), otherShipId, &ship, &otherShip))
 	{
 		for(AuItemHash::const_iterator iii = cargo.cbegin(); iii != cargo.cend(); iii++)
-		{
-			// Locate the item in the other ship's hold to determine the count.
-			// This cargo transfer moves all of each commodity, or none.
-			if((*iii).second->CommodityId() == CID_Hydrogen)
-			{
-				// Fuel is taken from the ship's fuel cells.
-				// If my ship can accept the fuel, attempt to remove it from the other ship.
-				if(ship->CanAddCargo(*(*iii).second) && otherShip->RemoveCargo(*(*iii).second, (*iii).second->Count()))
-					ship->AddCargo(*(*iii).second);	// Add the fuel to my ship.
-			}
-			else
-			{
-				const AuItemHash& sinv = otherShip->LockCargoForRead();
-				AuItemHash::const_iterator ci = sinv.Find(*(*iii).second);
-				bool c = ci != sinv.cend();
-				otherShip->UnlockCargo();
-				if(c)
-				{
-					// The cargo was found in the other ship's hold.
-					// If my ship can accept the cargo, attempt to remove it from the other ship.
-					if(ship->CanAddCargo(*(*iii).second) && otherShip->RemoveCargo(*(*iii).second, (*iii).second->Count()))
-						ship->AddCargo(*(*iii).second);	// Add the cargo to my ship.
-				}
-			}
-		}
+			if((*iii).second)
+				TransferShipItem(otherShip, ship, *(*iii).second);
 	}
 }
 
 void AuAtomInterface::TransferTakeCitizens(const AuId& otherShipId, const AuIdList& citizenIds, const AuIdList& swapIds)
 {
+	AvatarLockGuard lock(*this);
 	DaVessel* ship = 0;
 	DaVessel* otherShip = 0;
-	if(TransferSetup(otherShipId, &ship, &otherShip))
+	if(TransferSetup(lock.Person(), otherShipId, &ship, &otherShip))
 		TransferCitizens(otherShip, ship, citizenIds, swapIds);
 }
 
 void AuAtomInterface::TransferTakeMoney(const AuId& otherShipId, double amount)
 {
+	if(!std::isfinite(amount) || amount <= 0.0)
+		return;
+	AvatarLockGuard lock(*this);
 	DaVessel* ship = 0;
 	DaVessel* otherShip = 0;
-	if(TransferSetup(otherShipId, &ship, &otherShip))
+	if(TransferSetup(lock.Person(), otherShipId, &ship, &otherShip))
 	{
 		AuLegacyFinanceTransfer transfer(ship, otherShip);
 		if(otherShip->AccountBalance() >= amount)
@@ -3894,79 +3934,72 @@ void AuAtomInterface::TransferTakeMoney(const AuId& otherShipId, double amount)
 	}
 }
 
-bool AuAtomInterface::TransferSetup(const AuId& otherShipId, DaVessel** ship, DaVessel** otherShip)
+bool AuAtomInterface::TransferSetup(DaPerson* person, const AuId& otherShipId, DaVessel** ship, DaVessel** otherShip)
 {
-	DaPerson* person = LockAvatar();
-	if(person)
+	*ship = 0;
+	*otherShip = 0;
+	if(!person || person->IsDead() || !person->IsInSpacecraft())
+		return false;
+
+	// The person is inside a spacecraft.
+	DaVessel* myShip = person->FindParentVesselInEnv();
+	const DaSolarSystem* system = person->FindParentSolarSystemInEnv();
+	if(!myShip || !myShip->IsNormal() || !myShip->InChainOfCommand(person) || !system)
+		return false;
+
+	*ship = myShip;
+
+	// Locate the other ship.
+	DaVessel* targetShip = dynamic_cast<DaVessel*>(system->FindIdRecursive(otherShipId));
+	if(!targetShip || !targetShip->IsNormal() || targetShip == myShip)
+		return false;
+
+	// Verify the person has the authority to transfer cargo to/from the other ship.
+	bool fuelEmergency = false;
+	if(!targetShip->IsMoored() && targetShip->FuelQuantity() <= 0 &&
+			(targetShip->IsCommandedByAI() || targetShip->IsPilotMannedByAI()))
 	{
-		if(person->IsInSpacecraft())
+		if(targetShip->IsSpaceStation())
+			fuelEmergency = true;
+		else if(targetShip->IsOnGround() && !targetShip->IsMoving())
 		{
-			// The person is inside a spacecraft.
-			(*ship) = person->FindParentVesselInEnv();
-			const DaSolarSystem* system = person->FindParentSolarSystemInEnv();
-			if((*ship) && (*ship)->InChainOfCommand(person) && system)
-			{
-				// The person is in command of the spacecraft they are aboard.
-				// Locate the other ship.
-				*otherShip = dynamic_cast<DaVessel*>(system->FindIdRecursive(otherShipId));
-				if(*otherShip && *otherShip != *ship)
-				{
-					// Located the other ship.
-					// Verify the person has the authority to transfer cargo to/from the other ship.
-					bool fuelEmergency = false;
-					if(!(*otherShip)->IsMoored() && (*otherShip)->FuelQuantity() <= 0 &&
-							((*otherShip)->IsCommandedByAI() || (*otherShip)->IsPilotMannedByAI()))
-					{
-						if((*otherShip)->IsSpaceStation())
-							fuelEmergency = true;
-						else if((*otherShip)->IsOnGround() && !(*otherShip)->IsMoving())
-						{
-							if((*otherShip)->BdId().IsNull())
-								fuelEmergency = true;
-						}
-						else
-							fuelEmergency = true;
-					}
-
-					bool transferAuthority = false;
-					if(fuelEmergency)
-						transferAuthority = true;				// Fuel emergency opens the doors.
-					else if((*otherShip)->InChainOfCommand(person))
-						transferAuthority = true;				// Ships in my chain of command can be looted.
-					else if((*otherShip)->MissionOrderType() == AuMissionOrder::StandDown)
-						transferAuthority = true;				// Ships that are standing down are eligible for looting.
-					else if((*otherShip)->IsNew())
-					{
-						// The other ship is nu. I can only get into it if its empire is friendly to mine.
-						POLITICAL_STANCE stance = PoliticalStance((*otherShip)->EmpireId(), (*ship)->EmpireId());
-						if(stance == POL_Empire || stance == POL_Friend || stance == POL_Vassal)
-							transferAuthority = true;			// Ship's empire is friendly toward mine; person can loot it.
-					}
-					else if((*otherShip)->IsSpaceStation() && !(*otherShip)->IsPrivatelyOwned())
-						transferAuthority = false;				// No transfer with subsidized station if not in chain of command.
-					else if(!(*otherShip)->HasOfficers())
-						transferAuthority = true;				// Ship is not nu and it has no officers; person can loot it.
-
-					if(transferAuthority)
-					{
-						// The person has the authority to transfer cargo to/from the other ship.
-						// Verify the distance to the other ship permits cargo transfer.
-						AuPoint shipLoc = (*ship)->EnvLocation();
-						AuPoint otherShipLoc = (*otherShip)->EnvLocation();
-						if(shipLoc.Distance(otherShipLoc) < (*ship)->TransferRange(*otherShip))
-						{
-							// The other ship is in range. All conditions are ok for the transfer.
-							UnlockAvatar();
-							return true;
-						}
-					}
-				}
-			}
-			else
-				(*ship) = 0;
+			if(targetShip->BdId().IsNull())
+				fuelEmergency = true;
 		}
+		else
+			fuelEmergency = true;
 	}
-	UnlockAvatar();
+
+	bool transferAuthority = false;
+	if(fuelEmergency)
+		transferAuthority = true;				// Fuel emergency opens the doors.
+	else if(targetShip->InChainOfCommand(person))
+		transferAuthority = true;				// Ships in my chain of command can be looted.
+	else if(targetShip->MissionOrderType() == AuMissionOrder::StandDown)
+		transferAuthority = true;				// Ships that are standing down are eligible for looting.
+	else if(targetShip->IsNew())
+	{
+		// The other ship is nu. I can only get into it if its empire is friendly to mine.
+		POLITICAL_STANCE stance = PoliticalStance(targetShip->EmpireId(), myShip->EmpireId());
+		if(stance == POL_Empire || stance == POL_Friend || stance == POL_Vassal)
+			transferAuthority = true;			// Ship's empire is friendly toward mine; person can loot it.
+	}
+	else if(targetShip->IsSpaceStation() && !targetShip->IsPrivatelyOwned())
+		transferAuthority = false;				// No transfer with subsidized station if not in chain of command.
+	else if(!targetShip->HasOfficers())
+		transferAuthority = true;				// Ship is not nu and it has no officers; person can loot it.
+
+	if(!transferAuthority)
+		return false;
+
+	// Verify the distance to the other ship permits cargo transfer.
+	AuPoint shipLoc = myShip->EnvLocation();
+	AuPoint otherShipLoc = targetShip->EnvLocation();
+	if(shipLoc.Distance(otherShipLoc) < myShip->TransferRange(targetShip))
+	{
+		*otherShip = targetShip;
+		return true;
+	}
 	return false;
 }
 
@@ -4034,7 +4067,7 @@ void AuAtomInterface::TransferCitizens(DaVessel* fromShip, DaVessel* toShip, con
 							break;
 					}
 					if(!swap)
-						swap = (DaCitizen*)toShip->FindOfficerRecursive();
+						swap = dynamic_cast<DaCitizen*>(const_cast<DaNpc*>(toShip->FindOfficerRecursive()));
 					if(swap && swap->EmpireId() == fromShip->EmpireId())
 						TransferSwapCitizens(citizen, swap, fromShip, toShip, AuRosterEntry::OfficerAI);
 				}
@@ -4150,25 +4183,33 @@ void AuAtomInterface::TransferSwapCitizens(DaCitizen* citizen, DaCitizen* swap, 
 
 void AuAtomInterface::TransferSendItemsLoose(const AuId& otherShipId)
 {
-	DaVessel* ship = 0;
-	DaVessel* otherShip = 0;
-	if(TransferSetup(otherShipId, &ship, &otherShip))
+	QString resultMsg;
+	AuId personId;
+	QString personName;
 	{
-		DaAtomList items;
-		ship->FindItems(items);
-		for(DaAtomList::iterator ii = items.begin(); ii != items.end(); ii++)
+		AvatarLockGuard lock(*this);
+		DaVessel* ship = 0;
+		DaVessel* otherShip = 0;
+		if(TransferSetup(lock.Person(), otherShipId, &ship, &otherShip))
 		{
-			(*ii)->ChangePos(AuAtomPos(otherShip->Id(), (*ii)->Transform()));
-			(*ii)->InvalidateEnvironment();
-			(*ii)->SetModified();
-		}
+			DaAtomList items;
+			ship->FindItems(items);
+			for(DaAtomList::iterator ii = items.begin(); ii != items.end(); ii++)
+			{
+				(*ii)->ChangePos(AuAtomPos(otherShip->Id(), (*ii)->Transform()));
+				(*ii)->InvalidateEnvironment();
+				(*ii)->SetModified();
+			}
 
-		QString resultMsg = tr("%1 loose items were transferred to %2.")
-			.arg(items.size())
-			.arg(otherShip->Name());
-		AuId personId;
-		QString personName;
-		Avatar(personId, personName);
+			resultMsg = tr("%1 loose items were transferred to %2.")
+				.arg(items.size())
+				.arg(otherShip->Name());
+			personId = lock.Person()->Id();
+			personName = lock.Person()->Name();
+		}
+	}
+	if(!resultMsg.isEmpty())
+	{
 		AuCommThought msg(resultMsg, personId, personName);
 		g_Au.SendAtomChat(msg);
 	}
@@ -4176,25 +4217,33 @@ void AuAtomInterface::TransferSendItemsLoose(const AuId& otherShipId)
 
 void AuAtomInterface::TransferSendItemsStatic(const AuId& otherShipId)
 {
-	DaVessel* ship = 0;
-	DaVessel* otherShip = 0;
-	if(TransferSetup(otherShipId, &ship, &otherShip))
+	QString resultMsg;
+	AuId personId;
+	QString personName;
 	{
-		DaAtomList items;
-		ship->FindItemsStatic(items);
-		for(DaAtomList::iterator ii = items.begin(); ii != items.end(); ii++)
+		AvatarLockGuard lock(*this);
+		DaVessel* ship = 0;
+		DaVessel* otherShip = 0;
+		if(TransferSetup(lock.Person(), otherShipId, &ship, &otherShip))
 		{
-			(*ii)->ChangePos(AuAtomPos(otherShip->Id(), (*ii)->Transform()));
-			(*ii)->InvalidateEnvironment();
-			(*ii)->SetModified();
-		}
+			DaAtomList items;
+			ship->FindItemsStatic(items);
+			for(DaAtomList::iterator ii = items.begin(); ii != items.end(); ii++)
+			{
+				(*ii)->ChangePos(AuAtomPos(otherShip->Id(), (*ii)->Transform()));
+				(*ii)->InvalidateEnvironment();
+				(*ii)->SetModified();
+			}
 
-		QString resultMsg = tr("%1 static display items were transferred to %2.")
-			.arg(items.size())
-			.arg(otherShip->Name());
-		AuId personId;
-		QString personName;
-		Avatar(personId, personName);
+			resultMsg = tr("%1 static display items were transferred to %2.")
+				.arg(items.size())
+				.arg(otherShip->Name());
+			personId = lock.Person()->Id();
+			personName = lock.Person()->Name();
+		}
+	}
+	if(!resultMsg.isEmpty())
+	{
 		AuCommThought msg(resultMsg, personId, personName);
 		g_Au.SendAtomChat(msg);
 	}
@@ -4202,25 +4251,33 @@ void AuAtomInterface::TransferSendItemsStatic(const AuId& otherShipId)
 
 void AuAtomInterface::TransferTakeItemsLoose(const AuId& otherShipId)
 {
-	DaVessel* ship = 0;
-	DaVessel* otherShip = 0;
-	if(TransferSetup(otherShipId, &ship, &otherShip))
+	QString resultMsg;
+	AuId personId;
+	QString personName;
 	{
-		DaAtomList items;
-		otherShip->FindItems(items);
-		for(DaAtomList::iterator ii = items.begin(); ii != items.end(); ii++)
+		AvatarLockGuard lock(*this);
+		DaVessel* ship = 0;
+		DaVessel* otherShip = 0;
+		if(TransferSetup(lock.Person(), otherShipId, &ship, &otherShip))
 		{
-			(*ii)->ChangePos(AuAtomPos(ship->Id(), (*ii)->Transform()));
-			(*ii)->InvalidateEnvironment();
-			(*ii)->SetModified();
-		}
+			DaAtomList items;
+			otherShip->FindItems(items);
+			for(DaAtomList::iterator ii = items.begin(); ii != items.end(); ii++)
+			{
+				(*ii)->ChangePos(AuAtomPos(ship->Id(), (*ii)->Transform()));
+				(*ii)->InvalidateEnvironment();
+				(*ii)->SetModified();
+			}
 
-		QString resultMsg = tr("%1 loose items were transferred to %2.")
-			.arg(items.size())
-			.arg(ship->Name());
-		AuId personId;
-		QString personName;
-		Avatar(personId, personName);
+			resultMsg = tr("%1 loose items were transferred to %2.")
+				.arg(items.size())
+				.arg(ship->Name());
+			personId = lock.Person()->Id();
+			personName = lock.Person()->Name();
+		}
+	}
+	if(!resultMsg.isEmpty())
+	{
 		AuCommThought msg(resultMsg, personId, personName);
 		g_Au.SendAtomChat(msg);
 	}
@@ -4228,25 +4285,33 @@ void AuAtomInterface::TransferTakeItemsLoose(const AuId& otherShipId)
 
 void AuAtomInterface::TransferTakeItemsStatic(const AuId& otherShipId)
 {
-	DaVessel* ship = 0;
-	DaVessel* otherShip = 0;
-	if(TransferSetup(otherShipId, &ship, &otherShip))
+	QString resultMsg;
+	AuId personId;
+	QString personName;
 	{
-		DaAtomList items;
-		otherShip->FindItemsStatic(items);
-		for(DaAtomList::iterator ii = items.begin(); ii != items.end(); ii++)
+		AvatarLockGuard lock(*this);
+		DaVessel* ship = 0;
+		DaVessel* otherShip = 0;
+		if(TransferSetup(lock.Person(), otherShipId, &ship, &otherShip))
 		{
-			(*ii)->ChangePos(AuAtomPos(ship->Id(), (*ii)->Transform()));
-			(*ii)->InvalidateEnvironment();
-			(*ii)->SetModified();
-		}
+			DaAtomList items;
+			otherShip->FindItemsStatic(items);
+			for(DaAtomList::iterator ii = items.begin(); ii != items.end(); ii++)
+			{
+				(*ii)->ChangePos(AuAtomPos(ship->Id(), (*ii)->Transform()));
+				(*ii)->InvalidateEnvironment();
+				(*ii)->SetModified();
+			}
 
-		QString resultMsg = tr("%1 static display items were transferred to %2.")
-			.arg(items.size())
-			.arg(ship->Name());
-		AuId personId;
-		QString personName;
-		Avatar(personId, personName);
+			resultMsg = tr("%1 static display items were transferred to %2.")
+				.arg(items.size())
+				.arg(ship->Name());
+			personId = lock.Person()->Id();
+			personName = lock.Person()->Name();
+		}
+	}
+	if(!resultMsg.isEmpty())
+	{
 		AuCommThought msg(resultMsg, personId, personName);
 		g_Au.SendAtomChat(msg);
 	}
@@ -4318,7 +4383,7 @@ void AuAtomInterface::PostBounty(const AuId& victimId, const QString& victimName
 		return;
 	if(reason.isEmpty() || reason.count() > 1000)
 		return;
-	if(reward < 10000)
+	if(!std::isfinite(reward) || reward < 10000.0)
 		return;	// minimum bounty
 
 	AuId posterId;
@@ -4350,6 +4415,8 @@ void AuAtomInterface::PostBounty(const AuId& victimId, const QString& victimName
 
 void AuAtomInterface::GovtAcctDepositFunds(double amount, const AuId& opBd)
 {
+	if(!std::isfinite(amount) || amount <= 0.0)
+		return;
 	QString resultMsg;
 	AuId personId;
 	QString personName;
@@ -4469,6 +4536,8 @@ void AuAtomInterface::GovtAcctRequestBalance(const AuId& opBd)
 
 void AuAtomInterface::GovtAcctWithdrawFunds(double amount, const AuId& opBd)
 {
+	if(!std::isfinite(amount) || amount <= 0.0)
+		return;
 	QString resultMsg;
 	AuId personId;
 	QString personName;
@@ -5793,365 +5862,209 @@ void AuAtomInterface::TransporterLongLat(const AuGlobeLLF& ll)
 	UnlockAvatar();
 }
 
+namespace
+{
+DaItem* FindManipulableItem(DaPerson* person, const AuId& itemId)
+{
+	if(!person || person->IsBodyDyingOrDead())
+		return 0;
+	DaSolarSystem* system = person->FindParentSolarSystemInEnv();
+	if(!system)
+		return 0;
+	DaItem* item = dynamic_cast<DaItem*>(system->FindIdRecursive(itemId));
+	if(!item || !item->IsNormal())
+		return 0;
+	if(!item->IsStaticDisplayControllableBy(person->Id(), person->EmpireId()) && !person->HasAgentPower())
+		return 0;
+	const double maxDist = 10.0 * FeetPerMeter();
+	if(!person->HasAgentPower() && person->DistanceToAtom2(item, 0) > maxDist * maxDist)
+		return 0;
+	return item;
+}
+
+void MoveStaticItem(DaPerson* person, const AuId& itemId, double dx, double dy, double dz, bool relativeToItem)
+{
+	if(!std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(dz))
+		return;
+	const double maxStep = 10.0 * FeetPerMeter();
+	if(dx * dx + dy * dy + dz * dz > maxStep * maxStep)
+		return;
+	DaItem* item = FindManipulableItem(person, itemId);
+	if(!item)
+		return;
+	AuAtomPos pos(item->Pos());
+	if(relativeToItem)
+		pos.Translate(dx, dy, dz);
+	else
+	{
+		AuPoint vec = pos.Transform().UnProjectVector(AuPoint(dx, dy, dz));	// Parent vector in my space.
+		AuMatrix4x4 t;
+		t.Translate(vec);
+		pos.TransformBy(t);
+	}
+	item->ChangePosAndOrient(pos);
+	item->SetStaticRoom(person->CapsuleRoomName());
+	item->InvalidateEnvironment();
+	item->SetModified();
+}
+
+void RotateStaticItem(DaPerson* person, const AuId& itemId, int axis, double angle, bool relativeToItem)
+{
+	if(!std::isfinite(angle) || std::fabs(angle) > 2.0 * PI + 0.01)
+		return;
+	DaItem* item = FindManipulableItem(person, itemId);
+	if(!item)
+		return;
+	AuAtomPos pos(item->Pos());
+	if(relativeToItem)
+	{
+		if(axis == 0)
+			pos.RotateX(angle);
+		else if(axis == 1)
+			pos.RotateY(angle);
+		else
+			pos.RotateZ(angle);
+	}
+	else
+	{
+		const AuPoint axisVec(axis == 0 ? 1.0 : 0.0, axis == 1 ? 1.0 : 0.0, axis == 2 ? 1.0 : 0.0);
+		AuPoint vec = pos.UnProjectVector(axisVec);	// Parent's axis in my space.
+		pos.RotateAxis(angle, vec);
+	}
+	item->ChangePosAndOrient(pos);
+	item->SetStaticRoom(person->CapsuleRoomName());
+	item->InvalidateEnvironment();
+	item->SetModified();
+}
+}
+
 void AuAtomInterface::MoveItemRight(const AuId& itemId, double amount, bool relativeToItem)
 {
 	DaPerson* person = LockAvatar();
-	DaSolarSystem* system = person ? person->FindParentSolarSystemInEnv() : 0;
-	if(person && system)
-    {
-        DaItem* item = (DaItem*)system->FindIdRecursive(itemId);
-        if(item && (item->IsStaticDisplayControllableBy(person->Id(), person->EmpireId()) || person->HasAgentPower()))
-        {
-            AuAtomPos pos(item->Pos());
-            if(relativeToItem)
-                pos.Translate(amount, 0, 0);
-            else
-            {
-                AuPoint vec = pos.Transform().UnProjectVector(AuPoint(amount, 0, 0));   // Parent vector in my space.
-                AuMatrix4x4 t;
-                t.Translate(vec);
-                pos.TransformBy(t);
-            }
-            item->ChangePosAndOrient(pos);
-            item->SetStaticRoom(person->CapsuleRoomName());
-            item->InvalidateEnvironment();
-            item->SetModified();
-        }
-    }
+	MoveStaticItem(person, itemId, amount, 0.0, 0.0, relativeToItem);
 	UnlockAvatar();
 }
 
 void AuAtomInterface::MoveItemLeft(const AuId& itemId, double amount, bool relativeToItem)
 {
 	DaPerson* person = LockAvatar();
-	DaSolarSystem* system = person ? person->FindParentSolarSystemInEnv() : 0;
-	if(person && system)
-    {
-        DaItem* item = (DaItem*)system->FindIdRecursive(itemId);
-        if(item && (item->IsStaticDisplayControllableBy(person->Id(), person->EmpireId()) || person->HasAgentPower()))
-        {
-			AuAtomPos pos(item->Pos());
-            if(relativeToItem)
-                pos.Translate(-amount, 0, 0);
-            else
-            {
-                AuPoint vec = pos.Transform().UnProjectVector(AuPoint(-amount, 0, 0));  // Parent vector in my space.
-                AuMatrix4x4 t;
-                t.Translate(vec);
-                pos.TransformBy(t);
-            }
-            item->ChangePosAndOrient(pos);
-            item->SetStaticRoom(person->CapsuleRoomName());
-            item->InvalidateEnvironment();
-            item->SetModified();
-        }
-    }
+	MoveStaticItem(person, itemId, -amount, 0.0, 0.0, relativeToItem);
 	UnlockAvatar();
 }
 
 void AuAtomInterface::MoveItemForward(const AuId& itemId, double amount, bool relativeToItem)
 {
 	DaPerson* person = LockAvatar();
-	DaSolarSystem* system = person ? person->FindParentSolarSystemInEnv() : 0;
-	if(person && system)
-    {
-        DaItem* item = (DaItem*)system->FindIdRecursive(itemId);
-        if(item && (item->IsStaticDisplayControllableBy(person->Id(), person->EmpireId()) || person->HasAgentPower()))
-        {
-			AuAtomPos pos(item->Pos());
-            if(relativeToItem)
-                pos.Translate(0, amount, 0);
-            else
-            {
-                AuPoint vec = pos.Transform().UnProjectVector(AuPoint(0, amount, 0));   // Parent vector in my space.
-                AuMatrix4x4 t;
-                t.Translate(vec);
-                pos.TransformBy(t);
-            }
-            item->ChangePosAndOrient(pos);
-            item->SetStaticRoom(person->CapsuleRoomName());
-            item->InvalidateEnvironment();
-            item->SetModified();
-        }
-    }
+	MoveStaticItem(person, itemId, 0.0, amount, 0.0, relativeToItem);
 	UnlockAvatar();
 }
 
 void AuAtomInterface::MoveItemBackward(const AuId& itemId, double amount, bool relativeToItem)
 {
 	DaPerson* person = LockAvatar();
-	DaSolarSystem* system = person ? person->FindParentSolarSystemInEnv() : 0;
-	if(person && system)
-    {
-        DaItem* item = (DaItem*)system->FindIdRecursive(itemId);
-        if(item && (item->IsStaticDisplayControllableBy(person->Id(), person->EmpireId()) || person->HasAgentPower()))
-        {
-			AuAtomPos pos(item->Pos());
-            if(relativeToItem)
-                pos.Translate(0, -amount, 0);
-            else
-            {
-                AuPoint vec = pos.Transform().UnProjectVector(AuPoint(0, -amount, 0));  // Parent vector in my space.
-                AuMatrix4x4 t;
-                t.Translate(vec);
-                pos.TransformBy(t);
-            }
-            item->ChangePosAndOrient(pos);
-            item->SetStaticRoom(person->CapsuleRoomName());
-            item->InvalidateEnvironment();
-            item->SetModified();
-        }
-    }
+	MoveStaticItem(person, itemId, 0.0, -amount, 0.0, relativeToItem);
 	UnlockAvatar();
 }
 
 void AuAtomInterface::MoveItemUp(const AuId& itemId, double amount, bool relativeToItem)
 {
 	DaPerson* person = LockAvatar();
-	DaSolarSystem* system = person ? person->FindParentSolarSystemInEnv() : 0;
-	if(person && system)
-    {
-        DaItem* item = (DaItem*)system->FindIdRecursive(itemId);
-        if(item && (item->IsStaticDisplayControllableBy(person->Id(), person->EmpireId()) || person->HasAgentPower()))
-        {
-			AuAtomPos pos(item->Pos());
-            if(relativeToItem)
-                pos.Translate(0, 0, amount);
-            else
-            {
-                AuPoint vec = pos.Transform().UnProjectVector(AuPoint(0, 0, amount));   // Parent vector in my space.
-                AuMatrix4x4 t;
-                t.Translate(vec);
-                pos.TransformBy(t);
-            }
-            item->ChangePosAndOrient(pos);
-            item->SetStaticRoom(person->CapsuleRoomName());
-            item->InvalidateEnvironment();
-            item->SetModified();
-        }
-    }
+	MoveStaticItem(person, itemId, 0.0, 0.0, amount, relativeToItem);
 	UnlockAvatar();
 }
 
 void AuAtomInterface::MoveItemDown(const AuId& itemId, double amount, bool relativeToItem)
 {
 	DaPerson* person = LockAvatar();
-	DaSolarSystem* system = person ? person->FindParentSolarSystemInEnv() : 0;
-	if(person && system)
-    {
-        DaItem* item = (DaItem*)system->FindIdRecursive(itemId);
-        if(item && (item->IsStaticDisplayControllableBy(person->Id(), person->EmpireId()) || person->HasAgentPower()))
-        {
-			AuAtomPos pos(item->Pos());
-            if(relativeToItem)
-                pos.Translate(0, 0, -amount);
-            else
-            {
-                AuPoint vec = pos.Transform().UnProjectVector(AuPoint(0, 0, -amount));  // Parent vector in my space.
-                AuMatrix4x4 t;
-                t.Translate(vec);
-                pos.TransformBy(t);
-            }
-            item->ChangePosAndOrient(pos);
-            item->SetStaticRoom(person->CapsuleRoomName());
-            item->InvalidateEnvironment();
-            item->SetModified();
-        }
-    }
+	MoveStaticItem(person, itemId, 0.0, 0.0, -amount, relativeToItem);
 	UnlockAvatar();
 }
 
 void AuAtomInterface::RotateItemXPos(const AuId& itemId, double amount, bool relativeToItem)
 {
 	DaPerson* person = LockAvatar();
-	DaSolarSystem* system = person ? person->FindParentSolarSystemInEnv() : 0;
-	if(person && system)
-    {
-        DaItem* item = (DaItem*)system->FindIdRecursive(itemId);
-        if(item && (item->IsStaticDisplayControllableBy(person->Id(), person->EmpireId()) || person->HasAgentPower()))
-        {
-			AuAtomPos pos(item->Pos());
-            if(relativeToItem)
-                pos.RotateX(amount);
-            else
-            {
-                AuPoint vec = pos.UnProjectVector(AuPoint(1, 0, 0));    // Parent's axis in my space.
-                pos.RotateAxis(amount, vec);
-            }
-            item->ChangePosAndOrient(pos);
-            item->SetStaticRoom(person->CapsuleRoomName());
-            item->InvalidateEnvironment();
-            item->SetModified();
-        }
-    }
+	RotateStaticItem(person, itemId, 0, amount, relativeToItem);
 	UnlockAvatar();
 }
 
 void AuAtomInterface::RotateItemXNeg(const AuId& itemId, double amount, bool relativeToItem)
 {
 	DaPerson* person = LockAvatar();
-	DaSolarSystem* system = person ? person->FindParentSolarSystemInEnv() : 0;
-	if(person && system)
-    {
-        DaItem* item = (DaItem*)system->FindIdRecursive(itemId);
-        if(item && (item->IsStaticDisplayControllableBy(person->Id(), person->EmpireId()) || person->HasAgentPower()))
-        {
-			AuAtomPos pos(item->Pos());
-            if(relativeToItem)
-                pos.RotateX(-amount);
-            else
-            {
-                AuPoint vec = pos.UnProjectVector(AuPoint(1, 0, 0));    // Parent's axis in my space.
-                pos.RotateAxis(-amount, vec);
-            }
-            item->ChangePosAndOrient(pos);
-            item->SetStaticRoom(person->CapsuleRoomName());
-            item->InvalidateEnvironment();
-            item->SetModified();
-        }
-    }
+	RotateStaticItem(person, itemId, 0, -amount, relativeToItem);
 	UnlockAvatar();
 }
 
 void AuAtomInterface::RotateItemYPos(const AuId& itemId, double amount, bool relativeToItem)
 {
 	DaPerson* person = LockAvatar();
-	DaSolarSystem* system = person ? person->FindParentSolarSystemInEnv() : 0;
-	if(person && system)
-    {
-        DaItem* item = (DaItem*)system->FindIdRecursive(itemId);
-        if(item && (item->IsStaticDisplayControllableBy(person->Id(), person->EmpireId()) || person->HasAgentPower()))
-        {
-			AuAtomPos pos(item->Pos());
-            if(relativeToItem)
-                pos.RotateY(amount);
-            else
-            {
-                AuPoint vec = pos.UnProjectVector(AuPoint(0, 1, 0));    // Parent's axis in my space.
-                pos.RotateAxis(amount, vec);
-            }
-            item->ChangePosAndOrient(pos);
-            item->SetStaticRoom(person->CapsuleRoomName());
-            item->InvalidateEnvironment();
-            item->SetModified();
-        }
-    }
+	RotateStaticItem(person, itemId, 1, amount, relativeToItem);
 	UnlockAvatar();
 }
 
 void AuAtomInterface::RotateItemYNeg(const AuId& itemId, double amount, bool relativeToItem)
 {
 	DaPerson* person = LockAvatar();
-	DaSolarSystem* system = person ? person->FindParentSolarSystemInEnv() : 0;
-	if(person && system)
-    {
-        DaItem* item = (DaItem*)system->FindIdRecursive(itemId);
-        if(item && (item->IsStaticDisplayControllableBy(person->Id(), person->EmpireId()) || person->HasAgentPower()))
-        {
-			AuAtomPos pos(item->Pos());
-            if(relativeToItem)
-                pos.RotateY(-amount);
-            else
-            {
-                AuPoint vec = pos.UnProjectVector(AuPoint(0, 1, 0));    // Parent's axis in my space.
-                pos.RotateAxis(-amount, vec);
-            }
-            item->ChangePosAndOrient(pos);
-            item->SetStaticRoom(person->CapsuleRoomName());
-            item->InvalidateEnvironment();
-            item->SetModified();
-        }
-    }
+	RotateStaticItem(person, itemId, 1, -amount, relativeToItem);
 	UnlockAvatar();
 }
 
 void AuAtomInterface::RotateItemZPos(const AuId& itemId, double amount, bool relativeToItem)
 {
 	DaPerson* person = LockAvatar();
-	DaSolarSystem* system = person ? person->FindParentSolarSystemInEnv() : 0;
-	if(person && system)
-    {
-        DaItem* item = (DaItem*)system->FindIdRecursive(itemId);
-        if(item && (item->IsStaticDisplayControllableBy(person->Id(), person->EmpireId()) || person->HasAgentPower()))
-        {
-			AuAtomPos pos(item->Pos());
-            if(relativeToItem)
-                pos.RotateZ(amount);
-            else
-            {
-                AuPoint vec = pos.UnProjectVector(AuPoint(0, 0, 1));    // Parent's axis in my space.
-                pos.RotateAxis(amount, vec);
-            }
-            item->ChangePosAndOrient(pos);
-            item->SetStaticRoom(person->CapsuleRoomName());
-            item->InvalidateEnvironment();
-            item->SetModified();
-        }
-    }
+	RotateStaticItem(person, itemId, 2, amount, relativeToItem);
 	UnlockAvatar();
 }
 
 void AuAtomInterface::RotateItemZNeg(const AuId& itemId, double amount, bool relativeToItem)
 {
 	DaPerson* person = LockAvatar();
-	DaSolarSystem* system = person ? person->FindParentSolarSystemInEnv() : 0;
-	if(person && system)
-    {
-        DaItem* item = (DaItem*)system->FindIdRecursive(itemId);
-        if(item && (item->IsStaticDisplayControllableBy(person->Id(), person->EmpireId()) || person->HasAgentPower()))
-        {
-			AuAtomPos pos(item->Pos());
-            if(relativeToItem)
-                pos.RotateZ(-amount);
-            else
-            {
-                AuPoint vec = pos.UnProjectVector(AuPoint(0, 0, 1));    // Parent's axis in my space.
-                pos.RotateAxis(-amount, vec);
-            }
-            item->ChangePosAndOrient(pos);
-            item->SetStaticRoom(person->CapsuleRoomName());
-            item->InvalidateEnvironment();
-            item->SetModified();
-        }
-    }
+	RotateStaticItem(person, itemId, 2, -amount, relativeToItem);
 	UnlockAvatar();
 }
 
 void AuAtomInterface::ResetItemTransform(const AuId& itemId, const AuMatrix4x4& t, const QString& room)
 {
+	for(int i = 0; i < 16; ++i)
+		if(!std::isfinite(t[i]))
+			return;
+
 	DaPerson* person = LockAvatar();
-	DaSolarSystem* system = person ? person->FindParentSolarSystemInEnv() : 0;
-	if(person && system)
-    {
-        DaItem* item = (DaItem*)system->FindIdRecursive(itemId);
-        if(item && (item->IsStaticDisplayControllableBy(person->Id(), person->EmpireId()) || person->HasAgentPower()))
-        {
+	DaItem* item = FindManipulableItem(person, itemId);
+	if(item)
+	{
+		const double maxResetDist = 25.0 * FeetPerMeter();
+		if(person->HasAgentPower() || item->Location().Distance2(t.Translation()) <= maxResetDist * maxResetDist)
+		{
 			item->ChangePosAndOrient(AuAtomPos(item->ParentId(), t));
-            item->SetStaticRoom(room);
-            item->InvalidateEnvironment();
-            item->SetModified();
-        }
-    }
+			item->SetStaticRoom(room);
+			item->InvalidateEnvironment();
+			item->SetModified();
+		}
+	}
 	UnlockAvatar();
 }
 
 void AuAtomInterface::TakeItem(const AuId& itemId)
 {
 	DaPerson* person = LockAvatar();
-	DaSolarSystem* system = person ? person->FindParentSolarSystemInEnv() : 0;
+	DaSolarSystem* system = (person && !person->IsBodyDyingOrDead()) ? person->FindParentSolarSystemInEnv() : 0;
 	if(person && system)
-    {
-        DaItem* item = (DaItem*)system->FindIdRecursive(itemId);
-		if(item &&
+	{
+		DaItem* item = dynamic_cast<DaItem*>(system->FindIdRecursive(itemId));
+		const double maxDist = 10.0 * FeetPerMeter();
+		if(item && item->IsNormal() &&
+				(person->HasAgentPower() || person->DistanceToAtom2(item, 0) <= maxDist * maxDist) &&
 				(person->Parent() == item->Parent() ||      // Scene atom is subordinate to same parent as item.
-                 (dynamic_cast<DaBd*>(item->Parent()) && person->Parent() == item->Parent()->Parent())))    // Item on bd
-            person->PickUp(item);
-    }
+				 (dynamic_cast<DaBd*>(item->Parent()) && person->Parent() == item->Parent()->Parent())))    // Item on bd
+			person->PickUp(item);
+	}
 	UnlockAvatar();
 }
 
 void AuAtomInterface::BankLoan(double amount, const AuId& opBd)
 {
+	if(!std::isfinite(amount) || amount <= 0.0)
+		return;
 	DaPerson* person = LockAvatar();
 	if(person)
 		person->BankLoan(amount, opBd);
@@ -6160,6 +6073,8 @@ void AuAtomInterface::BankLoan(double amount, const AuId& opBd)
 
 void AuAtomInterface::BankPay(double amount, const AuId& opBd)
 {
+	if(!std::isfinite(amount) || amount <= 0.0)
+		return;
 	DaPerson* person = LockAvatar();
 	if(person)
 		person->BankPay(amount, opBd);
@@ -6265,6 +6180,9 @@ void AuAtomInterface::GovSetWarCriteria(const AuWarCriteria& crit)
 
 void AuAtomInterface::GovSetThemeColor(quint8 theme, const QColor& color)
 {
+	if(theme >= AuScFace::THEME_Count || !color.isValid())
+		return;
+
 	int result = 0;
 	quint32 empireId = 0;
 	AuId personId;
@@ -6312,18 +6230,21 @@ void AuAtomInterface::GovSetThemeColor(quint8 theme, const QColor& color)
 
 void AuAtomInterface::ChangeRoadConstruction(const AuId& cityId, const AuGlobeLLF& roadDevLL, CONSTRUCTIONPROCESSID cpid)
 {
+	if(g_Au.IsLegacyGeneration())
+		return;
 	QString resultMsg;
 	AuId personId;
 	QString personName;
 	DaPerson* person = LockAvatar();
 	DaSolarSystem* system = person ? person->FindParentSolarSystemInEnv() : 0;
-	if(person && system)
+	if(person && !person->IsBodyDead() && system)
 	{
 		personId = person->Id();
 		personName = person->Name();
 		DaAtom* target = system->FindIdRecursive(cityId);
 		DaWorldLL* world = dynamic_cast<DaWorldLL*>(target);	// for geo roads
-		if(world)
+		if(world && person->FindParentPlanetInEnv() == world &&
+				(world->InChainOfCommand(person->Id()) || person->HasAgentPower()))
 		{
 			// Changing a geo road.
 			switch(world->ChangeRoadConstruction(roadDevLL, cpid))
@@ -9165,75 +9086,13 @@ bool AuAtomInterface::ShipmentDelete(const AuShipment& shipment)
 
 void AuAtomInterface::StoryScriptSubmitted(const AuId& forWho, const AuScript& script)
 {
-	AuId personId;
-	QString personName;
-	Avatar(personId, personName);
-	if(!script.AnyAutoStart())
-	{
-		QString text = tr("Story script '%1' was rejected because it does not autostart.")
-				.arg(script.Title());
-		AuCommThought msg(text, personId, personName);
-		g_Au.SendAtomChat(msg);
-		return;
-	}
-
-	DaPerson* person = LockAvatar();
-	DaSolarSystem* system = person ? person->FindParentSolarSystemInEnv() : 0;
-	if(person && system)
-	{
-		QString resultMsg;
-		DaPerson* forPerson = dynamic_cast<DaPerson*>(system->FindIdRecursive(forWho));
-		if(forPerson)
-		{
-			forPerson->StoryScriptSubmitted(script);
-			resultMsg = tr("Story script '%1' was attached to %2.")
-					.arg(script.Title())
-					.arg(forPerson->Name());
-		}
-		else
-			resultMsg = tr("Story script '%1' was rejected. %2 could not be found in the solar system.")
-					.arg(script.Title())
-					.arg(forWho.StringId());
-		AuCommThought msg(resultMsg, personId, personName);
-		g_Au.SendAtomChat(msg);
-	}
-	UnlockAvatar();
+	Q_UNUSED(forWho);
+	Q_UNUSED(script);
 }
 
 void AuAtomInterface::StoryClearScript(const AuId& forWho)
 {
-	DaPerson* person = LockAvatar();
-	DaSolarSystem* system = person ? person->FindParentSolarSystemInEnv() : 0;
-	if(person && system)
-	{
-		QString resultMsg;
-		DaPerson* forPerson = dynamic_cast<DaPerson*>(system->FindIdRecursive(forWho));
-		if(forPerson)
-		{
-			int result = forPerson->StoryCancelScript();
-			forPerson->SetModified();
-			switch(result)
-			{
-			case 0:
-				resultMsg = tr("%1 had no story script to clear.")
-						.arg(forPerson->Name());
-				break;
-			case 1:
-				resultMsg = tr("Story script was cleared from %1.")
-						.arg(forPerson->Name());
-				break;
-			case 2:
-				resultMsg = tr("Story script was cleared from %1. An associated story job was terminated. ")
-						.arg(forPerson->Name());
-				break;
-			}
-		}
-		else
-			resultMsg = tr("Story script could not be cleared.");
-		AuCommThought msg(resultMsg, person->Id(), person->Name());
-		g_Au.SendAtomChat(msg);
-	}
-	UnlockAvatar();
+	Q_UNUSED(forWho);
 }
 
 void AuAtomInterface::ScDesignExchangeRate(const AuExchangeRatingRec& rating)
@@ -9446,6 +9305,8 @@ void AuAtomInterface::CopySpacecraftTitle(const AuGearPos& mediaPos)
 
 void AuAtomInterface::PayInsurer(double amount)
 {
+	if(!std::isfinite(amount) || amount <= 0.0)
+		return;
 	QString resultMsg;
 	AuId personId;
 	QString personName;
@@ -9462,20 +9323,23 @@ void AuAtomInterface::PayInsurer(double amount)
 			double insurance = person->InsuranceBounty();
 			if(amount > insurance)
 				amount = insurance;
-			person->DebitAccount(amount);
-			person->PayInsuranceBounty(amount);
-			insurance = person->InsuranceBounty();
-			if(insurance > 0)
-				resultMsg = tr("I paid %L1%2 toward my insurance claim. I still owe %L3%2 to the %4.")
-					.arg(amount, 0,'f',0)
-					.arg(AuGlobal::CurrencySymbol())
-					.arg(insurance, 0,'f',0)
-					.arg(InsurerName());
-			else
-				resultMsg = tr("I paid the entire %L1%2 insurance claim. %4 is completely paid off.")
-					.arg(amount, 0,'f',0)
-					.arg(AuGlobal::CurrencySymbol())
-					.arg(InsurerName());
+			if(amount > 0.0)
+			{
+				person->DebitAccount(amount);
+				person->PayInsuranceBounty(amount);
+				insurance = person->InsuranceBounty();
+				if(insurance > 0)
+					resultMsg = tr("I paid %L1%2 toward my insurance claim. I still owe %L3%2 to the %4.")
+						.arg(amount, 0,'f',0)
+						.arg(AuGlobal::CurrencySymbol())
+						.arg(insurance, 0,'f',0)
+						.arg(InsurerName());
+				else
+					resultMsg = tr("I paid the entire %L1%2 insurance claim. %4 is completely paid off.")
+						.arg(amount, 0,'f',0)
+						.arg(AuGlobal::CurrencySymbol())
+						.arg(InsurerName());
+			}
 		}
 	}
 	UnlockAvatar();
@@ -11056,9 +10920,10 @@ void AuAtomInterface::HangarQuery(QString& shipDesc, quint32& shipDesign, quint3
 
 void AuAtomInterface::TransferListCitizens(const AuId& shipId, QByteArray& bacit)
 {
+	AvatarLockGuard lock(*this);
 	DaVessel* ship = 0;
 	DaVessel* otherShip = 0;
-	TransferSetup(shipId, &ship, &otherShip);	// This will return false if 'shipId' is my ship but the result is ok here.
+	TransferSetup(lock.Person(), shipId, &ship, &otherShip);	// Returns false if 'shipId' is my ship; '*ship' is set when authorized.
 
 	// Get a list of all the citizens aboard who could be transferred.
 	DaAtomList citizensAboard;

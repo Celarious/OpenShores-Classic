@@ -93,12 +93,12 @@ int main(int argc, char** argv)
 		QStringList fields = line.split('&');
 		for(QStringList::const_iterator fit = fields.constBegin(); fit != fields.constEnd(); fit++)
 		{
-			// Parse the "a=b" field into two values.
-			QStringList fieldVals = (*fit).split('=');
-			if(fieldVals.count() == 2)
+			// Parse the "a=b" field into two values (preserving '=' inside passwords).
+			const int eq = (*fit).indexOf('=');
+			if(eq > 0)
 			{
-				QString name = fieldVals[0];	// field name
-				QString val = fieldVals[1];		// field value
+				QString name = (*fit).left(eq);	// field name
+				QString val = (*fit).mid(eq + 1);	// field value
 				val = QUrl::fromPercentEncoding(val.replace("+", " ").toUtf8());
 
 				// Collect field values.
@@ -136,12 +136,12 @@ int main(int argc, char** argv)
 int CreateUserAccount(const QString& acctname, const QString& password1, const QString& password2, const QString& email)
 {
 	// Validate the field contents.
-	if(acctname.isEmpty())
+	if(acctname.isEmpty() || acctname.length() > 64)
 	{
 		ErrorBlankName();
 		return 1;
 	}
-	else if(password1.isEmpty())
+	else if(password1.length() < 6 || password1.length() > 128)
 	{
 		ErrorBlankPassword();
 		return 2;
@@ -156,9 +156,7 @@ int CreateUserAccount(const QString& acctname, const QString& password1, const Q
 		ErrorBlankAddress();
 		return 4;
 	}
-	else if(email.count('@') != 1 ||
-			email.count(' ') > 0 ||
-			email.count('.') == 0)
+	else if(!AuUtil::IsValidEmailAddress(email))
 	{
 		ErrorBadAddress(email);
 		return 5;

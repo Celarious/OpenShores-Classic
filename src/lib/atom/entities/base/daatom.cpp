@@ -2211,6 +2211,13 @@ bool DaAtom::RoughExtentsWithShields(AuBox &fExt) const
 	return RoughExtents(fExt);
 }
 
+double DaAtom::ApproxRadius() const
+{
+	AuBox bounds;
+	const double rough = RoughExtentsWithShields(bounds) ? bounds.RoughRadius() : 0.0;
+	return qMax(rough, ObstacleRadius());
+}
+
 bool DaAtom::RoughExtents(AuBox &fExt) const
 {
 	bool bFirst = true;
@@ -9902,10 +9909,9 @@ void DaAtom::DbFindPerson(QStringList& textLines, QSqlDatabase& dbUniverse, cons
 		bool reportMemory, const char* prefixStep)
 {
 	// Find all people with that name.
-	QString sq;
-	sq = QString("SELECT id FROM a_Person WHERE name='%1' AND idp > 0;").arg(personName);
 	QSqlQuery qry(QString(), dbUniverse);
-	qry.prepare(sq);
+	qry.prepare("SELECT id FROM a_Person WHERE name=? AND idp > 0;");
+	qry.addBindValue(personName);
 	qry.exec();
 	while(qry.next())
 	{
@@ -9920,11 +9926,11 @@ void DaAtom::DbFindPerson(QStringList& textLines, QSqlDatabase& dbUniverse, cons
 void DaAtom::DbFindSpacecraft(QStringList& textLines, QSqlDatabase& dbUniverse, const QString& shipName, bool reportGear,
 		bool reportMemory, const char* prefixStep)
 {
-	// Find all people with that name.
+	// Find all spacecraft with that name.
 	{
-		QString sq = QString("SELECT id FROM a_Sc WHERE name='%1' AND idp > 0;").arg(shipName);
 		QSqlQuery qry(QString(), dbUniverse);
-		qry.prepare(sq);
+		qry.prepare("SELECT id FROM a_Sc WHERE name=? AND idp > 0;");
+		qry.addBindValue(shipName);
 		qry.exec();
 		while(qry.next())
 		{
@@ -9956,10 +9962,9 @@ void DaAtom::DbQuerySystem(QStringList& textLines, QSqlDatabase& dbUniverse, con
 {
 	textLines << QString("ReportSystem %1")
 		.arg(systemName);
-	QString sq;
-	sq = QString("SELECT id FROM a_SolarSystem WHERE name = '%1';").arg(systemName);
 	QSqlQuery qry(QString(), dbUniverse);
-	qry.prepare(sq);
+	qry.prepare("SELECT id FROM a_SolarSystem WHERE name = ?;");
+	qry.addBindValue(systemName);
 	qry.exec();
 	while(qry.next())
 	{
@@ -10185,10 +10190,9 @@ void DaAtom::DbQueryWorld(QStringList& textLines, QSqlDatabase& dbUniverse, cons
 {
 	textLines << QString("Report World %1")
 		.arg(worldName);
-	QString sq;
-	sq = QString("SELECT id FROM a_World WHERE name = '%1';").arg(worldName);
 	QSqlQuery qry(QString(), dbUniverse);
-	qry.prepare(sq);
+	qry.prepare("SELECT id FROM a_World WHERE name = ?;");
+	qry.addBindValue(worldName);
 	qry.exec();
 	while(qry.next())
 	{

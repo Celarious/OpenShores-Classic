@@ -1497,7 +1497,12 @@ protected:
 
 	void UpdateNearSurfaceTexture(AuAtomRenderInfo& ari);
 
-	quint8 VegetationAt(const AuGlobeLL& ll, float terAltMSL, int inEnclosure, int irrigated) const;
+	virtual double SurfaceScatterSpan() const
+	{
+		return TerrainXSize();
+	}
+
+	virtual quint8 VegetationAt(const AuGlobeLL& ll, float terAltMSL, int inEnclosure, int irrigated) const;
 
 	virtual double UndevelopedVirginTerrainAltitudeMSL(const AuGlobeLL& ll) const;
 

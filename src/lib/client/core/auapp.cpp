@@ -822,16 +822,25 @@ void AuApp::SendUdpPacket(const QByteArray& ba)
 	}
 
 	// The packet is already formatted.
-	// Package the packet into an outer envelope so the server knows which player it belongs to.
+	// Package the packet into an outer envelope authenticated with the player's session token.
 	const DgData& gd = g_Au.LockDataForRead();
-	unsigned int idPlayer = gd.PlayerId();
+	quint32 idPlayer = gd.PlayerId();
+	const QByteArray sessionToken = gd.SessionToken();
 	g_Au.UnlockData();
+
+	const QByteArray mac = AuUtil::ComputeUdpPacketMac(sessionToken, idPlayer, ba);
+	if(mac.size() != 32)
+	{
+		m_muSceneUdpBuffer.unlock();
+		return;
+	}
 
 	QByteArray datagram;
 	QDataStream out(&datagram, QIODevice::WriteOnly);
 	out.setVersion(QDataStream::Qt_4_1);
 	out << idPlayer;
 	out << ba;
+	out << mac;
 
 	m_SceneUdpSocket.write(datagram);
 	m_muSceneUdpBuffer.unlock();
@@ -2166,6 +2175,7 @@ void AuApp::SendChatConnect()
 		const DgData& gd = g_Au.LockDataForRead();
 		quint32 idPlayer = gd.PlayerId();
 		quint32 confirmNum = gd.ConfirmationNumber();
+		QByteArray sessionToken = gd.SessionToken();
 		AuId idUnit = gd.ClientUnitId();	// Id of unit the player will be controlling.
 		g_Au.UnlockData();
 		//qDebug("AuApp::SendChatConnect unitId %d", idUnit.GetID());
@@ -2203,6 +2213,7 @@ void AuApp::SendChatConnect()
 		out << (quint8)DtChatChannelPacket::PC_Connect;
 		out << idPlayer;
 		out << confirmNum;
+		out << sessionToken;
 		out << idUnit;
 		out << (quint8)channelsOpen.count();
 		//qDebug() << "PC_Connect";
@@ -13336,6 +13347,7 @@ void AuApp::QueryPlayersOnline(AuPlayerOnlineStatusVector& players)
 			const DgData& gd = g_Au.LockDataForRead();
 			quint32 playerId = gd.PlayerId();
 			quint32 confirmNum = gd.ConfirmationNumber();
+			QByteArray sessionToken = gd.SessionToken();
 			g_Au.UnlockData();
 
 			QByteArray ba;
@@ -13344,6 +13356,7 @@ void AuApp::QueryPlayersOnline(AuPlayerOnlineStatusVector& players)
 			out << (quint8)DtSceneServerPacket::PZ_PlayersQuery;
 			out << playerId;
 			out << confirmNum;
+			out << sessionToken;
 			AuUtil::WritePacketSize(tcpSocket, ba.size());
 			tcpSocket.write(ba);
 			tcpSocket.waitForBytesWritten(10000);
@@ -13459,6 +13472,7 @@ void AuApp::QueryStarmap(quint8 query, GALAXY galaxy, const AuId& sectorId, quin
 	const DgData& gd = g_Au.LockDataForRead();
 	const quint32 playerId = gd.PlayerId();
 	const quint32 confirmation = gd.ConfirmationNumber();
+	const QByteArray sessionToken = gd.SessionToken();
 	QList<quint32> empireIds;
 	gd.m_gEmpires.EmpireIds(empireIds);
 	g_Au.UnlockData();
@@ -13466,7 +13480,7 @@ void AuApp::QueryStarmap(quint8 query, GALAXY galaxy, const AuId& sectorId, quin
 	QByteArray payload;
 	QDataStream out(&payload, QIODevice::WriteOnly);
 	out.setVersion(QDataStream::Qt_4_1);
-	out << quint8(DtSceneServerPacket::PG_StarMap) << playerId << confirmation << personId
+	out << quint8(DtSceneServerPacket::PG_StarMap) << playerId << confirmation << sessionToken << personId
 			<< personEmpireId << personSystemId << query;
 	if(query == 1)
 		out << quint8(galaxy);

@@ -1,18 +1,14 @@
 <?php
+require_once __DIR__ . '/status-common.php';
+
 header('Content-Type: text/html; charset=UTF-8');
-header('Cache-Control: no-store');
 set_time_limit(20);
 
-$output = [];
-$exitCode = 1;
+$res = openshoresRunStatusCached('-p', 10, 12);
+$exitCode = $res['exitCode'];
 $avatars = null;
-$program = '/opt/openshores/bin/AuServerStatus';
-if (is_executable($program)) {
-    exec('/usr/bin/timeout --kill-after=1s 12s ' . escapeshellarg($program)
-        . ' -p', $output, $exitCode);
-}
 if ($exitCode === 0) {
-    $decoded = json_decode(implode("\n", $output));
+    $decoded = json_decode($res['output']);
     if (is_array($decoded)) {
         $avatars = $decoded;
         foreach ($avatars as $avatar) {
@@ -26,7 +22,10 @@ if ($exitCode === 0) {
 }
 if ($avatars === null) {
     http_response_code(503);
+    header('Cache-Control: no-store');
     error_log('Online avatar query failed; AuServerStatus exit code ' . $exitCode);
+} else {
+    header('Cache-Control: public, max-age=5');
 }
 ?>
 <!doctype html>

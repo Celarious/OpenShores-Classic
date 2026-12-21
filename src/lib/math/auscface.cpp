@@ -3667,19 +3667,39 @@ void AuScFaceList::operator<<(QDataStream& in)
 {
 	Clear();
 
-	quint32 c;
+	quint32 c = 0;
 	in >> c;
+	static const quint32 c_MaxFaceCount = 1000000;
+	if(in.status() != QDataStream::Ok || c > c_MaxFaceCount)
+	{
+		in.setStatus(QDataStream::ReadCorruptData);
+		return;
+	}
 
 	quint8 type;
-	while(c--)
+	for(quint32 i = 0; i < c; ++i)
 	{
-		in >> type;
-		AuScFace* f = AuScFace::Create(type);
-		if(f)
+		if(in.status() != QDataStream::Ok || in.atEnd())
 		{
-			in >> *f;
-			append(f);
+			in.setStatus(QDataStream::ReadCorruptData);
+			break;
 		}
+		in >> type;
+		if(in.status() != QDataStream::Ok)
+			break;
+		AuScFace* f = AuScFace::Create(type);
+		if(!f)
+		{
+			in.setStatus(QDataStream::ReadCorruptData);
+			break;
+		}
+		in >> *f;
+		if(in.status() != QDataStream::Ok)
+		{
+			delete f;
+			break;
+		}
+		append(f);
 	}
 
 	RecalcExtents();

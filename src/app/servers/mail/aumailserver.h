@@ -7,6 +7,7 @@
 #ifndef AUMAILSERVER_H
 #define AUMAILSERVER_H
 
+#include <auutil.h>
 #include <QTcpServer>
 #include <QVector>
 
@@ -27,6 +28,9 @@ protected slots:
 
 public:
 	QVector<DtMailServer*>	m_Servers;
+
+private:
+	AuConnectionLimiter		m_ConnLimiter;
 };
 
 #endif // AUMAILSERVER_H

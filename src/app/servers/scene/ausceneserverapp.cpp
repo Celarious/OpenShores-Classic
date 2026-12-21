@@ -54,6 +54,7 @@
 #include <QFile>
 #include <QTextStream>
 #include <QTimer>
+#include <cmath>
 #include <signal.h>
 #include <typeinfo>			// for bad_cast
 
@@ -175,6 +176,17 @@ AuSceneServerApp::AuSceneServerApp(int& argc, char** argv) : QCoreApplication(ar
 		{
 			// MUST test for this option after -master and -manager due to spelling. 
 			mgrPort = QVariant((*it).mid(2)).toInt();
+		}
+	}
+
+	if(m_LoginPassCrypt.isEmpty())
+	{
+		const QString envLoginPass = qEnvironmentVariable("AU_SERVER_LOGIN_PASSWORD");
+		if(!envLoginPass.isEmpty())
+		{
+			QCryptographicHash passCryptHash(QCryptographicHash::Sha1);
+			passCryptHash.addData(envLoginPass.toUtf8());
+			m_LoginPassCrypt = passCryptHash.result();
 		}
 	}
 
@@ -1276,39 +1288,83 @@ void AuSceneServerApp::ReadPendingDatagrams()
 	while(m_UdpSocket.hasPendingDatagrams())
 	{
 		// Read the pending datagram.
+		const qint64 pendingSize = m_UdpSocket.pendingDatagramSize();
+		if(pendingSize <= 0 || pendingSize > 65536)
+		{
+			char discard[1];
+			m_UdpSocket.readDatagram(discard, sizeof(discard));
+			continue;
+		}
 		QByteArray datagram;
-		datagram.resize(m_UdpSocket.pendingDatagramSize());
+		datagram.resize(int(pendingSize));
 		QHostAddress sender;
-		quint16 senderPort;
-		unsigned int bytesrx = m_UdpSocket.readDatagram(datagram.data(), datagram.size(), &sender, &senderPort);
+		quint16 senderPort = 0;
+		qint64 bytesrx = m_UdpSocket.readDatagram(datagram.data(), datagram.size(), &sender, &senderPort);
+		if(bytesrx <= 0)
+			continue;
+		datagram.resize(int(bytesrx));
 
 		// Peel off the outer envelope to determine which player should receive the packet.
-		unsigned int idPlayer;
+		quint32 idPlayer = 0;
 		QByteArray packet;
+		QByteArray mac;
 		QDataStream in(datagram);
 		in.setVersion(QDataStream::Qt_4_1);
 		in >> idPlayer;
 		in >> packet;
+		in >> mac;
 
 		// Maintain comm statistics.
-		m_UdpBytesRx += bytesrx;	// count of udp bytes received
-		m_UdpPacketsRx++;			// count of udp packets received
+		m_UdpBytesRx += static_cast<unsigned int>(bytesrx);	// count of udp bytes received
+		m_UdpPacketsRx++;									// count of udp packets received
 
-		//emit UdpPacketReceived(idPlayer, packet);
+		if(in.status() != QDataStream::Ok || idPlayer == 0 || packet.isEmpty() || mac.size() != 32)
+			continue;
+
 		const unordered_map<unsigned int, DtSceneServer*>& servers = m_TcpServer.LockServerList(__FILE__, __LINE__);
 		unordered_map<unsigned int, DtSceneServer*>::const_iterator it = servers.cbegin();
 		while(it != servers.cend())
 		{
 			if((*it).second->isRunning() && (*it).second->PlayerId() == idPlayer)
 			{
-				// Found the scene server that is connected to the unit.
-				(*it).second->UdpPacketReceived(idPlayer, packet);
+				// Enqueue onto the connection's thread-safe queue for authenticated processing on its thread.
+				(*it).second->EnqueueUdpPacket(idPlayer, sender, packet, mac);
 				break;
 			}
 			it++;
 		}
 		m_TcpServer.UnlockServerList(__FILE__, __LINE__);
 	}
+}
+
+bool AuSceneServerApp::AllowEstablishSector(quint32 playerId)
+{
+	if(!playerId)
+		return false;
+	const AuTime now = AuTime::Now();
+	const AuTime cutoff = now.AddSecs(-300);
+	QMutexLocker lock(&m_EstablishSectorLock);
+	if(m_EstablishSectorHistory.size() > 4096)
+	{
+		QHash<quint32, QList<AuTime> >::iterator it = m_EstablishSectorHistory.begin();
+		while(it != m_EstablishSectorHistory.end())
+		{
+			QList<AuTime>& times = it.value();
+			while(!times.isEmpty() && times.first() < cutoff)
+				times.removeFirst();
+			if(times.isEmpty())
+				it = m_EstablishSectorHistory.erase(it);
+			else
+				++it;
+		}
+	}
+	QList<AuTime>& history = m_EstablishSectorHistory[playerId];
+	while(!history.isEmpty() && history.first() < cutoff)
+		history.removeFirst();
+	if(history.size() >= 3)
+		return false;
+	history.append(now);
+	return true;
 }
 
 void AuSceneServerApp::Shutdown()
@@ -7104,6 +7160,9 @@ void AuSceneServerApp::SendFundsDown(AuId fromId, QString fromName, AuId toId, d
 bool AuSceneServerApp::SendFunds(const AuId& fromId, const QString& fromName, const AuId& toId, double amount, GALAXY fromGalaxy,
 		quint8 reason, quint32 designId)
 {
+	if(!std::isfinite(amount) || amount <= 0.0 || toId.IsNull())
+		return false;
+
 	// The receipient atom might be on this worker.
 	bool transferComplete = false;
 	double oldBalance = 0;
@@ -9579,7 +9638,7 @@ void AuSceneServerApp::ResourceReportAtoms(QDataStream& out, const AuId& atomId)
 		for(AuAtomTickerHash::const_iterator mti = ati.cbegin(); mti != ati.cend(); mti++)
 		{
 			out << (*mti).AtomId();
-			if(!g_Au.m_ExcludeFromTick.contains((*mti).AtomId()))
+			if(!g_Au.IsExcludedFromTick((*mti).AtomId()))
 			{
 				out << (*mti).AverageProcessTime();	// This value is in 1/2 millisecond increments.
 				out << (*mti).MaxProcessTime();		// This value is in 1/2 millisecond increments.
@@ -9599,7 +9658,7 @@ void AuSceneServerApp::ResourceReportAtoms(QDataStream& out, const AuId& atomId)
 		for(AuAtomTockerHash::const_iterator mti = ato.cbegin(); mti != ato.cend(); mti++)
 		{
 			out << (*mti).AtomId();
-			if(!g_Au.m_ExcludeFromTock.contains((*mti).AtomId()))
+			if(!g_Au.IsExcludedFromTock((*mti).AtomId()))
 			{
 				out << (*mti).AverageProcessTime();	// This value is in 1/2 millisecond increments.
 				out << (*mti).MaxProcessTime();		// This value is in 1/2 millisecond increments.
@@ -9628,7 +9687,7 @@ void AuSceneServerApp::ResourceReportAtoms(QDataStream& out, const AuId& atomId)
 			if((*mti).AtomId() == atomId || (*mti).SystemId() == atomId)
 			{
 				out << (*mti).AtomId();
-				if(!g_Au.m_ExcludeFromTick.contains((*mti).AtomId()))
+				if(!g_Au.IsExcludedFromTick((*mti).AtomId()))
 				{
 					out << (*mti).AverageProcessTime();	// This value is in 1/2 millisecond increments.
 					out << (*mti).MaxProcessTime();		// This value is in 1/2 millisecond increments.
@@ -9656,7 +9715,7 @@ void AuSceneServerApp::ResourceReportAtoms(QDataStream& out, const AuId& atomId)
 			if((*mti).AtomId() == atomId || (*mti).SystemId() == atomId)
 			{
 				out << (*mti).AtomId();
-				if(!g_Au.m_ExcludeFromTock.contains((*mti).AtomId()))
+				if(!g_Au.IsExcludedFromTock((*mti).AtomId()))
 				{
 					out << (*mti).AverageProcessTime();	// This value is in 1/2 millisecond increments.
 					out << (*mti).MaxProcessTime();		// This value is in 1/2 millisecond increments.

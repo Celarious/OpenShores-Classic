@@ -506,22 +506,33 @@ void AuMail::MessageReceived(const AuMailMsg& msg)
 		// Dissect the sector, solar system, and world names from the report itself, which is the body text of the message.
 		QStringList lines = msg.m_body.split("<br>");
 		bool hasDate = false;
-		if(lines[0].count() == 12 && lines[0].left(4) == "UTC:")	// e.g. UTC:01234567, always 8 hex digits
+		if(!lines.isEmpty() && lines[0].count() == 12 && lines[0].left(4) == "UTC:")	// e.g. UTC:01234567, always 8 hex digits
 		{
 			// 'date' format.
 			// Remove the date line and accompanying blank line.
+			if(lines.count() < 3)
+			{
+				qWarning("AuMail::MessageReceived - Truncated city message Id %d From '%s' Subject '%s'",
+						msg.m_id,
+						(const char*)msg.m_nameFrom.toLatin1(),
+						(const char*)msg.m_subject.toLatin1());
+				return;
+			}
 			hasDate = true;
 			lines.removeFirst();
 			lines.removeFirst();
 		}
 
+		if(lines.isEmpty())
+			return;
 		QStringList firstLines = lines[0].split("\">");	// The end of the <div style in line 0 must break the first line.
 		if(firstLines.count() > 1)
 		{
 			lines[0] = firstLines[0];
 			lines.insert(1,firstLines[1]);
 		}
-		if(lines.count() < 3)
+		const int minLines = hasDate ? 4 : 3;
+		if(lines.count() < minLines)
 		{
 			qWarning("AuMail::MessageReceived - Bad city message Id %d From '%s' Subject '%s'\n%s",
 					msg.m_id,
@@ -739,6 +750,7 @@ void AuMail::VersionError()
 void AuMail::MessageSelectionChanged()
 {
 	QString msgBody;	// Default is blank in case an invalid item is selected. i.e. a 'from' parent.
+	bool isPlainTextMail = false;
 
 	QItemSelectionModel* selection = m_Mail->selectionModel();
 	if(selection && selection->currentIndex() != QModelIndex())
@@ -755,12 +767,18 @@ void AuMail::MessageSelectionChanged()
 			{
 				m_idMessage = msg.m_id;
 				msgBody = g_Au.DecodeUTCStrings(msg.m_body);
+				isPlainTextMail = (msg.Type() == AuMailMsg::MSG_Mail ||
+						msg.Type() == AuMailMsg::MSG_CityDiplomaticMessage);
 			}
 		}
 	}
 
-	// Set the text whether or not we found a message; it may be blank.
-	m_MessageText->setHtml(msgBody);
+	// Render player-authored mail as plain text to prevent Qt rich-text HTML injection;
+	// preserve HTML formatting for server-generated reports.
+	if(isPlainTextMail)
+		m_MessageText->setPlainText(msgBody);
+	else
+		m_MessageText->setHtml(msgBody);
 }
 
 void AuMail::MessageRightClicked(const QModelIndex& idx)

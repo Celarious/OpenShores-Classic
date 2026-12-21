@@ -5173,6 +5173,9 @@ bool DaSolarSystem::DepartedOnDeadHeading(DaAtom* departAtom, const AuPoint& dep
 		return true;
 	}
 
+	if(!CheckChildExit(departAtom->Location(), departLoc, departAtom))
+		return false;
+
 	// Some atoms are destroyed rather than depart the solar system.
 	if(!departAtom->DepartingSolarSystem())
 		return false;

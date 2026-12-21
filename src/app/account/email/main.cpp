@@ -35,6 +35,7 @@ static const char* s_htmlFooter = "</body></html>\n";
 // Function Prototypes
 void ChangeEmail(const QString& acctname, const QString& password,
 		const QString& newemail);
+void ErrorBadAddress(const QString& address);
 void ErrorBlankAddress();
 void ErrorLogin();
 void GoodReply(const QString& acctname, const QString& email);
@@ -74,11 +75,11 @@ int main(int argc, char** argv)
 				fit != fields.constEnd(); fit++)
 		{
 			// Parse the "a=b" field into two values.
-			QStringList fieldVals = (*fit).split('=');
-			if(fieldVals.count() == 2)
+			const int eq = (*fit).indexOf('=');
+			if(eq > 0)
 			{
-				QString name = fieldVals[0];	// field name
-				QString val = fieldVals[1];		// field value
+				QString name = (*fit).left(eq);	// field name
+				QString val = (*fit).mid(eq + 1);	// field value
 				val = QUrl::fromPercentEncoding(val.replace("+", " ").toUtf8());
 
 				// Collect field values.
@@ -106,9 +107,19 @@ int main(int argc, char** argv)
 void ChangeEmail(const QString& acctname, const QString& password,
 		const QString& newemail)
 {
+	if(acctname.isEmpty() || acctname.length() > 64 || password.isEmpty() || password.length() > 128)
+	{
+		ErrorLogin();
+		return;
+	}
 	if(newemail.isEmpty())
 	{
 		ErrorBlankAddress();
+		return;
+	}
+	if(!AuUtil::IsValidEmailAddress(newemail))
+	{
+		ErrorBadAddress(newemail);
 		return;
 	}
 
@@ -124,9 +135,11 @@ void ChangeEmail(const QString& acctname, const QString& password,
 	int result = login.LoginTestCredentials(acctname, passCrypt);
 	if(!result)
 	{
-		// Tell the server to change the email address.
-		login.ChangeEmail(acctname, passCrypt, newemail);
-		GoodReply(acctname, newemail);
+		// Tell the server to change the email address and verify it was acknowledged.
+		if(login.ChangeEmail(acctname, passCrypt, newemail))
+			GoodReply(acctname, newemail);
+		else
+			ErrorLogin();
 	}
 	else
 	{
@@ -160,6 +173,28 @@ void GoodReply(const QString& acctname, const QString& email)
 	printf("E-mail Address: <b>%s</b><p></div>", email.toHtmlEscaped().toUtf8().constData());
 
 	//printf(s_htmlFooter);
+	puts(s_htmlFooter);
+}
+
+void ErrorBadAddress(const QString& address)
+{
+	// This HTML header is required to be the first output to stdout from our
+	// cgi program. The HTML header(s) must terminate with a blank line.
+	printf("Content-Type: text/html; charset=UTF-8\r\nCache-Control: no-store\r\n\r\n");
+
+	// The following code simply constructs a web page.
+	const char* titleBar = "<head><meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\"><title>Shores of Hazeron - Bad E-mail Address</title><meta content=\"Haxus\" name=\"author\"></head>\n<link rel=\"shortcut icon\" href=\"https://hazeron.com/favicon.png\" type=\"image/png\">\n";
+	const char* pageTitle = "<div style=\"text-align: center;\"><big style=\"font-weight: bold;\">Bad E-mail Address</big></div><br>\n";
+
+	puts(s_htmlHeader);
+	puts(titleBar);
+	puts(s_bodyStart);
+	puts(pageTitle);
+
+	printf("There was a problem with the e-mail address entered.<p>\n");
+	printf("<div style=\"margin-left: 40px;\">E-mail Address: <b>%s</b><p></div>", address.toHtmlEscaped().toUtf8().constData());
+	printf("Please go back and enter a valid e-mail address.<p>\n");
+
 	puts(s_htmlFooter);
 }
 

@@ -453,6 +453,27 @@ void AuEther::ChangeParent(const AuId& chgId, const AuAtomPos& pos, bool orient)
 
 	// Move the atom to its nu parent's hash table.
 	DaAtom* atom = *ahi;
+
+	// Reject self-parenting and ancestor cycles before modifying any subatom lists.
+	if(!pos.ParentId().IsNull())
+	{
+		AuId checkParentId = pos.ParentId();
+		for(int hops = 0; hops < 64 && !checkParentId.IsNull(); ++hops)
+		{
+			if(checkParentId == chgId)
+			{
+				qWarning() << "error:" << m_Name << "AuEther::ChangeParent rejected parent cycle"
+					<< chgId << "->" << pos.ParentId();
+				m_HashLock.unlock();
+				return;
+			}
+			QHash<AuId, DaAtom*>::const_iterator pi = m_AtomHash.find(checkParentId);
+			if(pi == m_AtomHash.cend())
+				break;
+			checkParentId = (*pi)->ParentId();
+		}
+	}
+
 	bool nuParentOk;
 	do
 	{

@@ -8,6 +8,7 @@
 #define AUSCENESERVER_H
 
 #include "auhash.h"
+#include <auutil.h>
 #include <QMap>
 #include <QReadWriteLock>
 #include <QTcpServer>
@@ -76,6 +77,7 @@ private:
 	unsigned int						m_NextId;
 	unordered_map<unsigned int, DtSceneServer*>	m_Servers;				// key is server id
 	mutable QReadWriteLock				m_ServersLock;			// Guards the hash itself, not the contents.
+	AuConnectionLimiter					m_ConnLimiter;
 };
 
 #endif // AUSCENESERVER_H

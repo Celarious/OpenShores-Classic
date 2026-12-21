@@ -170,12 +170,16 @@ void AuDesign::SetThumbnail(const QImage& im)
 
 bool AuDesign::ReadTextures(QDataStream& in)
 {
-	quint8 cpal;
+	quint8 cpal = 0;
 	in >> cpal;
-	if(cpal != 15)
+	if(in.status() != QDataStream::Ok || cpal != SCTEXI_Count)
 		return false;
 	for(int c=0; c<cpal; c++)
+	{
 		in >> m_TexturePalette[c];
+		if(in.status() != QDataStream::Ok)
+			return false;
+	}
 	return true;
 }
 
@@ -184,17 +188,26 @@ void AuDesign::ReadTexturesOld(QDataStream& in)
 	// Old palette had only one custom texture, at SCTEXI_Custom.
 	QImage custom;
 	in >> custom;
+	if(in.status() != QDataStream::Ok)
+		return;
 	if(!custom.isNull())
 		m_TexturePalette[0].SetImage(QObject::tr("Custom"), custom);
 	else
 		m_TexturePalette[0].SetTexLibId(AuTextureLibItem::LibraryTextureHullMetal());
 
-	quint8 cpal;
+	quint8 cpal = 0;
 	in >> cpal;
+	if(in.status() != QDataStream::Ok || cpal > SCTEXI_Count - 2)
+	{
+		in.setStatus(QDataStream::ReadCorruptData);
+		return;
+	}
 	for(int c=0; c<cpal; c++)
 	{
 		quint16 texLibId;
 		in >> texLibId;
+		if(in.status() != QDataStream::Ok)
+			return;
 		m_TexturePalette[c+2].SetTexLibId(texLibId);	// First of the old palette was SCTEXI_User1.
 	}
 }
@@ -239,20 +252,21 @@ void AuDesign::operator<<(QDataStream& in)
 	in >> m_ArchId;
 	in >> m_ArchName;
 
-	quint8 verState;
+	quint8 verState = 0;
 	in >> verState;
+	if(in.status() != QDataStream::Ok)
+		return;
 	m_State = (STATE)(verState & 0x0f);
 	quint8 ver = verState >> 4;
 
-	if(ver >= 0x02)
-		ReadTextures(in);
-	else
-		ReadTexturesOld(in);
+	// Disallow legacy ver < 2 design uploads/streams.
+	if(ver < 0x02 || !ReadTextures(in))
+	{
+		in.setStatus(QDataStream::ReadCorruptData);
+		return;
+	}
 
-	if(ver >= 0x01)
-		in >> m_Thumbnail;
-	else
-		m_Thumbnail = QImage();
+	in >> m_Thumbnail;
 
 	if(ver >= 0x03)
 		in >> m_Description;
@@ -264,9 +278,9 @@ void AuDesign::operator<<(QDataStream& in)
 		m_ViewPos.clear();
 		if(m_State != Final && m_State != Deleted)
 		{
-			quint8 c;
+			quint8 c = 0;
 			in >> c;
-			while(c--)
+			while(c-- && in.status() == QDataStream::Ok && !in.atEnd())
 			{
 				quint8 pid;
 				AuMatrix4x4 pos;
@@ -275,8 +289,9 @@ void AuDesign::operator<<(QDataStream& in)
 				m_GridPos.insert(pid, pos);
 			}
 
+			c = 0;
 			in >> c;
-			while(c--)
+			while(c-- && in.status() == QDataStream::Ok && !in.atEnd())
 			{
 				quint8 pid;
 				AuDesignPosition pos;
@@ -327,7 +342,11 @@ void AuDesign::Rx(QDataStream& in)
 	in >> m_Name;
 	in >> m_ArchId;
 	in >> m_ArchName;
-	ReadTextures(in);
+	if(!ReadTextures(in))
+	{
+		in.setStatus(QDataStream::ReadCorruptData);
+		return;
+	}
 	in >> m_Thumbnail;
 	in >> m_Description;
 
@@ -336,9 +355,9 @@ void AuDesign::Rx(QDataStream& in)
 	m_ViewPos.clear();
 	if(m_State != Final && m_State != Deleted)
 	{
-		quint8 c;
+		quint8 c = 0;
 		in >> c;
-		while(c--)
+		while(c-- && in.status() == QDataStream::Ok && !in.atEnd())
 		{
 			quint8 pid;
 			AuMatrix4x4 pos;
@@ -347,8 +366,9 @@ void AuDesign::Rx(QDataStream& in)
 			m_GridPos.insert(pid, pos);
 		}
 
+		c = 0;
 		in >> c;
-		while(c--)
+		while(c-- && in.status() == QDataStream::Ok && !in.atEnd())
 		{
 			quint8 pid;
 			AuDesignPosition pos;
@@ -422,6 +442,11 @@ AuDesign* AuDesign::Unpack(const QByteArray& ba)
 		return 0;
 
 	in >> *design;
+	if(in.status() != QDataStream::Ok)
+	{
+		delete design;
+		return 0;
+	}
 
 	return design;
 }

@@ -21,29 +21,58 @@
 // the login server with each new mail message, this cache remembers each player
 // id login and its success result within the immediate past.
 // 'pIdUnit' must be null or it must point to an array large enough for six AuIds.
-bool AuMailLogin::IsLoggedIn(unsigned int idPlayer, unsigned int confirmNum, AuId* pIdUnit)
+bool AuMailLogin::TryGetCached(unsigned int confirmNum, const QByteArray& tokenHash, const QDateTime& now,
+		int checkIntervalSec, bool& isLoggedInOut, AuId* pIdUnit) const
 {
-	const int checkInterval = 60 * 5;	// seconds
-	QDateTime now = g_Au.CurrentUTC();
-	if(m_tmLastCheck.isNull() || m_tmLastCheck.secsTo(now) > checkInterval || confirmNum != m_confirmNumber)
-	{
-		// Actually query the login server.
-		ACCOUNT acctType;
-		AuTime acctExpiry;
-		m_confirmNumber = confirmNum;
-		m_isLoggedIn = g_Au.IsPlayerLoggedIn(idPlayer, confirmNum, m_idUnit, acctType, acctExpiry);
-		m_tmLastCheck = now;
-	}
+	if(m_tmLastCheck.isNull() || m_tmLastCheck.secsTo(now) > checkIntervalSec ||
+		confirmNum != m_confirmNumber || !AuUtil::ConstantTimeEquals(tokenHash, m_sessionTokenHash))
+		return false;
+
+	isLoggedInOut = m_isLoggedIn;
 	if(pIdUnit)
 	{
-		// Provide the list of unit ids returned by the login server when we last checked.
 		for(int iu=0; iu<6; iu++)
 			pIdUnit[iu] = m_idUnit[iu];
 	}
-	return m_isLoggedIn;
+	return true;
+}
+
+void AuMailLogin::Update(unsigned int confirmNum, const QByteArray& tokenHash, bool isLoggedIn,
+		const AuId idUnit[6], const QDateTime& now)
+{
+	m_confirmNumber = confirmNum;
+	m_sessionTokenHash = tokenHash;
+	m_isLoggedIn = isLoggedIn;
+	for(int iu=0; iu<6; iu++)
+		m_idUnit[iu] = idUnit[iu];
+	m_tmLastCheck = now;
+}
+
+bool AuMailLogin::IsExpired(const QDateTime& now, int maxAgeSec) const
+{
+	return m_tmLastCheck.isNull() || m_tmLastCheck.secsTo(now) > maxAgeSec;
 }
 
 //-+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+
+
+namespace
+{
+volatile sig_atomic_t g_PendingMailSignal = 0;
+}
+
+void AuMailServerApp::QueueSignal(int value)
+{
+	g_PendingMailSignal = value;
+}
+
+void AuMailServerApp::CheckPendingSignal()
+{
+	const sig_atomic_t sig = g_PendingMailSignal;
+	if(!sig)
+		return;
+	g_PendingMailSignal = 0;
+	HandleSignal(int(sig));
+}
 
 AuMailServerApp::AuMailServerApp(int& argc, char** argv) :
 	QCoreApplication(argc, argv)
@@ -98,6 +127,10 @@ AuMailServerApp::AuMailServerApp(int& argc, char** argv) :
 	if(!netName.isEmpty())
 		g_Au.SetInternetName(netName);
 
+	m_SignalTimer = new QTimer(this);
+	connect(m_SignalTimer, SIGNAL(timeout()), SLOT(CheckPendingSignal()));
+	m_SignalTimer->start(100);
+
 	m_timer = new QTimer(this);
 	connect(m_timer, SIGNAL(timeout()), SLOT(UpdateStats()));
 
@@ -120,6 +153,7 @@ AuMailServerApp::~AuMailServerApp()
 	// This must be done after the QSqlDatabase object has gone out of scope.
 	// Refer to QSqlDatabase::removeDatabase documentation.
 	QSqlDatabase::removeDatabase("AuMail");
+	QSqlDatabase::removeDatabase("AuUniverse");
 
 	if(gp_AuGlobal)
 	{
@@ -137,6 +171,9 @@ void AuMailServerApp::StartServer()
 		qWarning("ERROR! Failed to add AuMail database.");
 		return;
 	}
+	QSqlDatabase dbuni = QSqlDatabase::addDatabase("QPSQL7", "AuUniverse");
+	if(!dbuni.isValid())
+		qWarning("WARNING! Failed to add AuUniverse database for avatar name lookup.");
 
 	// Start listening for client mail connections.
 	quint16 port = AuUtil::MailMasterPort();
@@ -338,24 +375,63 @@ void AuMailServerApp::HandleSignal(int value)
 	quit();
 }
 
-bool AuMailServerApp::IsLoggedIn(unsigned int idPlayer, unsigned int confirmNum, AuId* pIdUnit)
+bool AuMailServerApp::IsLoggedIn(unsigned int idPlayer, unsigned int confirmNum, const QByteArray& sessionToken, AuId* pIdUnit)
 {
+	const QByteArray tokenHash = AuUtil::HashSessionToken(sessionToken);
+	if(tokenHash.size() != 32)
+		return false;
+
+	static const int c_CheckIntervalSec = 60;
+	static const int c_EvictAgeSec = 180;
+	static const int c_MaxLoginCacheEntries = 10000;
+	const QDateTime now = g_Au.CurrentUTC();
+
 	bool isLoggedIn = false;
-	QMap<unsigned int, AuMailLogin>& loginCache = LockLoginMap();
-	if(loginCache.contains(idPlayer))
 	{
-		// The player is in our login cache. Get a quick answer unless it's been too
-		// long; then we need to really query the login server.
-		isLoggedIn = loginCache[idPlayer].IsLoggedIn(idPlayer, confirmNum, pIdUnit);
+		QMap<unsigned int, AuMailLogin>& loginCache = LockLoginMap();
+		QMap<unsigned int, AuMailLogin>::const_iterator it = loginCache.constFind(idPlayer);
+		if(it != loginCache.constEnd() &&
+			it.value().TryGetCached(confirmNum, tokenHash, now, c_CheckIntervalSec, isLoggedIn, pIdUnit))
+		{
+			UnlockLoginMap();
+			return isLoggedIn;
+		}
+		UnlockLoginMap();
+	}
+
+	// Perform the blocking network check against the login server outside m_muLoginMap.
+	AuId fetchedUnits[6];
+	ACCOUNT acctType = ACCT_Active;
+	AuTime acctExpiry;
+	isLoggedIn = g_Au.IsPlayerLoggedIn(idPlayer, confirmNum, sessionToken, fetchedUnits, acctType, acctExpiry);
+
+	if(pIdUnit)
+	{
+		for(int iu=0; iu<6; iu++)
+			pIdUnit[iu] = fetchedUnits[iu];
+	}
+
+	// Only cache positive lookups (or refresh existing entries) and evict stale entries.
+	const QDateTime afterCheck = g_Au.CurrentUTC();
+	QMap<unsigned int, AuMailLogin>& loginCache = LockLoginMap();
+	if(loginCache.size() >= c_MaxLoginCacheEntries)
+	{
+		QMap<unsigned int, AuMailLogin>::iterator ev = loginCache.begin();
+		while(ev != loginCache.end())
+		{
+			if(ev.value().IsExpired(afterCheck, c_EvictAgeSec))
+				ev = loginCache.erase(ev);
+			else
+				++ev;
+		}
+	}
+	if(isLoggedIn)
+	{
+		if(loginCache.size() < c_MaxLoginCacheEntries || loginCache.contains(idPlayer))
+			loginCache[idPlayer].Update(confirmNum, tokenHash, true, fetchedUnits, afterCheck);
 	}
 	else
-	{
-		// The player is not in our login cache. Add them to the cache and query the
-		// login server.
-		AuMailLogin login(confirmNum);
-		isLoggedIn = login.IsLoggedIn(idPlayer, confirmNum, pIdUnit);
-		loginCache.insert(idPlayer, login);
-	}
+		loginCache.remove(idPlayer);
 	UnlockLoginMap();
 	return isLoggedIn;
 }
@@ -436,15 +512,15 @@ void AuMailServerApp::DeleteOldMail()
 
 bool AuMailServerApp::OpenDatabase(QSqlDatabase& db)
 {
-	//qDebug("DtMailServer::OpenDatabase");
-	// auMail database
-	//   Owner: aumaster
-	//   Password: Light
-	//   User: audog
-	//   Password: Gold
+	const QString dbPass = AuUtil::DatabasePassword();
+	if(dbPass.isEmpty())
+	{
+		g_Au.Log(QObject::tr("error: AU_DB_PASSWORD is not set; refusing to open auMail database."));
+		return false;
+	}
 	db.setDatabaseName("auMail");			// NOTE: Name is case sensitive.
 	db.setHostName(qEnvironmentVariable("AU_MAIL_DB_HOST", "MailDb.Hazeron.net"));
-	if(!db.open("audog", qEnvironmentVariable("AU_DB_PASSWORD", "Gold")))
+	if(!db.open("audog", dbPass))
 	{
 		QSqlError er = db.lastError();
 		QString sdv = er.driverText();
@@ -459,6 +535,36 @@ bool AuMailServerApp::OpenDatabase(QSqlDatabase& db)
 	return true;
 }
 
+bool AuMailServerApp::OpenUniverseDatabase(QSqlDatabase& db)
+{
+	const QString dbPass = AuUtil::DatabasePassword();
+	if(dbPass.isEmpty() || !db.isValid())
+		return false;
+	db.setDatabaseName("auUniverse");			// NOTE: Name is case sensitive.
+	db.setHostName(qEnvironmentVariable("AU_UNIVERSE_DB_HOST", "UniverseDb.Hazeron.net"));
+	return db.open("audog", dbPass);
+}
+
+QString AuMailServerApp::LookupAvatarName(const AuId& avatarId)
+{
+	if(avatarId.IsNull())
+		return QString();
+	QString resolved;
+	QSqlDatabase udb = QSqlDatabase::database("AuUniverse", false);
+	if(OpenUniverseDatabase(udb))
+	{
+		{
+			QSqlQuery q(QString(), udb);
+			q.prepare("SELECT name FROM a_Person WHERE id = ?;");
+			q.addBindValue(avatarId.GetID());
+			if(q.exec() && q.next())
+				resolved = q.value(0).toString().trimmed();
+		}
+		udb.close();
+	}
+	return resolved;
+}
+
 unsigned int AuMailServerApp::CreateMessageId(QSqlDatabase& db)
 {
 	unsigned int idret = 0;
@@ -466,14 +572,26 @@ unsigned int AuMailServerApp::CreateMessageId(QSqlDatabase& db)
 	{
 		QSqlQuery qid("SELECT nextval('g_Mail_id_seq');", db);
 		if(qid.first())
-			idret = qid.value(0).toInt();
+			idret = qid.value(0).toUInt();
 	}
-	Q_ASSERT(idret != 0);
+	if(!idret)
+		qWarning("AuMailServerApp::CreateMessageId failed to allocate next message id.");
 	return idret;
 }
 
-void AuMailServerApp::MailMessageReceived(quint32 idPlayer, AuMailMsg msg)
+void AuMailServerApp::MailMessageReceived(quint32 idPlayer, AuMailMsg msg, bool isInternal)
 {
+	if(!isInternal)
+	{
+		if(msg.Type() != AuMailMsg::MSG_Mail)
+			return;
+		const QString avatarName = LookupAvatarName(msg.m_idFrom);
+		if(!avatarName.isEmpty())
+			msg.m_nameFrom = avatarName;
+		else
+			msg.m_nameFrom = msg.m_nameFrom.remove('<').remove('>').remove('\r').remove('\n').trimmed();
+	}
+
 	// Open the mail database.
 	QSqlDatabase db = QSqlDatabase::database("AuMail", false);
 	if(OpenDatabase(db))
@@ -484,7 +602,7 @@ void AuMailServerApp::MailMessageReceived(quint32 idPlayer, AuMailMsg msg)
 		msg.m_idPlayer = idPlayer;
 		msg.m_tmSent.Set();
 		bool stored = false;
-		if(msg.ApplyFieldLimits())
+		if(msg.m_id && msg.ApplyFieldLimits())
 		{
 			msg.Store(db);
 			stored = true;
@@ -512,8 +630,19 @@ void AuMailServerApp::MailMessageReceived(quint32 idPlayer, AuMailMsg msg)
 	}
 }
 
-void AuMailServerApp::MailMessageReceivedBulk(quint32 idPlayer, AuMailMsg msg, AuIdList recipients)
+void AuMailServerApp::MailMessageReceivedBulk(quint32 idPlayer, AuMailMsg msg, AuIdList recipients, bool isInternal)
 {
+	if(!isInternal)
+	{
+		if(msg.Type() != AuMailMsg::MSG_Mail || recipients.isEmpty() || recipients.size() > 100)
+			return;
+		const QString avatarName = LookupAvatarName(msg.m_idFrom);
+		if(!avatarName.isEmpty())
+			msg.m_nameFrom = avatarName;
+		else
+			msg.m_nameFrom = msg.m_nameFrom.remove('<').remove('>').remove('\r').remove('\n').trimmed();
+	}
+
 	// Open the mail database.
 	QSqlDatabase db = QSqlDatabase::database("AuMail", false);
 	if(OpenDatabase(db))
@@ -527,7 +656,7 @@ void AuMailServerApp::MailMessageReceivedBulk(quint32 idPlayer, AuMailMsg msg, A
 			msg.m_idPlayer = idPlayer;
 			msg.m_tmSent.Set();
 			bool stored = false;
-			if(msg.ApplyFieldLimits())
+			if(msg.m_id && msg.ApplyFieldLimits())
 			{
 				msg.Store(db);
 				stored = true;
@@ -603,6 +732,10 @@ void AuMailServerApp::RequestMailMessages(quint32 idPlayer, AuId idAvatar, quint
 		quint8 cityRptAutoDel, quint32 cityRptOldAge, quint8 fleetRptAutoDel, quint32 fleetRptOldAge, quint8 officerRptAutoDel,
 		quint32 officerRptOldAge)
 {
+	DtMailServer* requester = qobject_cast<DtMailServer*>(sender());
+	if(!requester || requester->isFinished())
+		return;
+
 	AuMailMsgArray msgs;
 	QSqlDatabase db = QSqlDatabase::database("AuMail", false);
 	if(OpenDatabase(db))
@@ -632,8 +765,9 @@ void AuMailServerApp::RequestMailMessages(quint32 idPlayer, AuId idAvatar, quint
 	if(!delids.empty())
 		DeleteMailMessages(idPlayer, idAvatar, delids);
 
-	// DtMailServer thread is expecting a response, even if it is empty.
-	emit PlayerMailMessages(idPlayer, msgs);
+	// Deliver response exclusively to the requesting DtMailServer connection.
+	if(!requester->isFinished())
+		requester->DeliverMailMessages(msgs);
 
 	// Send delivery receipts for diplomatic messages.
 	for(AuMailMsgArray::const_iterator it = msgs.cbegin(); it != msgs.cend(); it++)
@@ -654,8 +788,8 @@ void AuMailServerApp::RequestMailMessages(quint32 idPlayer, AuId idAvatar, quint
 
 					// Replace date/time diplo msg originally sent with current date/time, for receipt.
 					int dti = msgtext.indexOf("<");
-					QString dts(msgtext.left(dti));
-					msgtext = g_Au.EncodeUTCString() + msgtext.mid(dti);
+					QString dts = (dti >= 0) ? msgtext.left(dti) : QString();
+					msgtext = g_Au.EncodeUTCString() + ((dti >= 0) ? msgtext.mid(dti) : QString());
 
 					msgtext += tr("<div style=\"margin-left: 10px;\"><p>Excellency,</p>"
 							"<p>You sent a diplomatic message at the city shown above on %1. "
@@ -664,7 +798,7 @@ void AuMailServerApp::RequestMailMessages(quint32 idPlayer, AuId idAvatar, quint
 							"<p>Best Regards,<br>"
 							"<p>ParcX Courier Service<br>"
 							"<small><i>The Universe On Time</i></small></p>"
-							"</div>").arg(dts);
+							"</div>").arg(dts.toHtmlEscaped());
 
 					AuMailMsg msg(*it);
 					msg.m_body = msgtext;

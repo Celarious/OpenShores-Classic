@@ -13,10 +13,9 @@
 
 //-+---+---+---+---+---+---+---+---+---+---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
-DtMgrChannel::DtMgrChannel(int socketDesc, QObject* parent) : QThread(parent)
+DtMgrChannel::DtMgrChannel(int socketDesc, QObject* parent) : QThread(parent),
+	m_HasConnected(0)
 {
-	m_HasConnected = false;
-
 	// Comm
 	m_BadPackets = 0;
 	m_BytesRx = 0;
@@ -48,24 +47,59 @@ void DtMgrChannel::run()
 	QString logmsg = tr("MGR: Connected %1").arg(peerAddr);
 	g_Au.LogConnect(auSceneServerApp->LoginName(), logmsg);
 
+	// Fail closed if AU_MGR_SECRET is not configured.
+	if(AuUtil::ManagerChannelSecret().isEmpty())
+	{
+		g_Au.LogConnect(auSceneServerApp->LoginName(),
+			tr("MGR: DISCONNECT! AU_MGR_SECRET is not set; rejecting manager connection from %1").arg(peerAddr));
+		tcpSocket.disconnectFromHost();
+		if(tcpSocket.state() == QAbstractSocket::ConnectedState)
+			tcpSocket.waitForDisconnected(1000);
+		return;
+	}
+
+	// Send fresh 32-byte challenge nonce before accepting any command packets.
+	m_AuthNonce = AuUtil::RandomBytes(32);
+	{
+		QByteArray challengePkt;
+		QDataStream out(&challengePkt, QIODevice::WriteOnly);
+		out.setVersion(QDataStream::Qt_4_1);
+		out << (quint8)DtMgrChannelPacket::P_Challenge;
+		out << m_AuthNonce;
+		m_BytesTx += AuUtil::WritePacketSize(tcpSocket, challengePkt.size());
+		m_BytesTx += tcpSocket.write(challengePkt);
+		tcpSocket.waitForBytesWritten(5000);
+	}
+
 	while(tcpSocket.state() == QAbstractSocket::ConnectedState && !tcpSocket.waitForDisconnected(20))
 	{
-		// Still connected so check to see if we have anything to send.
-		m_muTxBuffer.lock();
-		if(!m_TxBuffer.isEmpty())
+		// Enforce a short pre-authentication deadline.
+		if(!m_HasConnected.loadAcquire() && m_tmConnect.ElapsedSec() >= 10)
 		{
-			// There is data to be sent.
-			// It is already formatted into packets with block sizes.
-			if(tcpSocket.state() == QAbstractSocket::ConnectedState)
-			{
-				int written = tcpSocket.write(m_TxBuffer);
-				m_BytesTx += written;
-				//qDebug("DtMgrChannel::run - %d bytes written out of %d", written,
-						//m_TxBuffer.count());
-				m_TxBuffer.clear();
-			}
+			g_Au.LogConnect(auSceneServerApp->LoginName(),
+				tr("MGR: DISCONNECT! Authentication timed out for %1").arg(peerAddr));
+			Disconnect();
 		}
-		m_muTxBuffer.unlock();
+
+		// Still connected so check to see if we have anything to send (post-auth only).
+		if(m_HasConnected.loadAcquire())
+		{
+			m_muTxBuffer.lock();
+			if(!m_TxBuffer.isEmpty())
+			{
+				// There is data to be sent.
+				// It is already formatted into packets with block sizes.
+				if(tcpSocket.state() == QAbstractSocket::ConnectedState)
+				{
+					int written = tcpSocket.write(m_TxBuffer);
+					m_BytesTx += written;
+					//qDebug("DtMgrChannel::run - %d bytes written out of %d", written,
+							//m_TxBuffer.count());
+					m_TxBuffer.clear();
+				}
+			}
+			m_muTxBuffer.unlock();
+		}
 		if(tcpSocket.state() != QAbstractSocket::ConnectedState)
 			break;
 
@@ -88,6 +122,7 @@ void DtMgrChannel::run()
 				tcpSocket.disconnectFromHost();
 			if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 				tcpSocket.waitForDisconnected(10000);
+			break;
 		}
 	}
 
@@ -100,7 +135,7 @@ void DtMgrChannel::run()
 void DtMgrChannel::RxData(QTcpSocket& tcpSocket)
 {
 	//qDebug("DtMgrChannel::RxData");
-	while(tcpSocket.bytesAvailable())
+	while(tcpSocket.bytesAvailable() && !m_Disconnect)
 	{
 		if(!m_PacketSize || m_PacketSizeBytesLeft)
 		{
@@ -108,6 +143,17 @@ void DtMgrChannel::RxData(QTcpSocket& tcpSocket)
 			if(m_PacketSizeBytesLeft)
 				break;					// We don't have all of the packet size bytes yet.
 			m_BytesRx += packetSizeBytesRead;
+
+			const quint32 maxPacketSize = m_HasConnected.loadAcquire() ? (16u * 1024u * 1024u) : 4096u;
+			if(m_PacketSize == 0 || m_PacketSize > maxPacketSize)
+			{
+				g_Au.LogConnect(auSceneServerApp->LoginName(),
+					tr("MGR: DISCONNECT! Invalid packet size %1").arg(m_PacketSize));
+				m_PacketSize = 0;
+				m_BadPackets++;
+				Disconnect();
+				break;
+			}
 		}
 
 		// Wait until all of the bytes arrive.
@@ -125,6 +171,12 @@ void DtMgrChannel::RxData(QTcpSocket& tcpSocket)
 void DtMgrChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 {
 	//qDebug("DtMgrChannel::ReadPacket - %d bytes rx'd", ba.count());
+	if(ba.isEmpty())
+	{
+		Disconnect();
+		return;
+	}
+
 	QDataStream block(ba);
 	block.setVersion(QDataStream::Qt_4_1);
 
@@ -132,10 +184,15 @@ void DtMgrChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 	//quint8 result = 0;
 
 	// The first byte is always the packet type.
-	quint8 type;
+	quint8 type = 0;
 	block >> type;
+	if(block.status() != QDataStream::Ok)
+	{
+		Disconnect();
+		return;
+	}
 
-	if(!m_HasConnected && type != DtMgrChannelPacket::P_Connect)
+	if(!m_HasConnected.loadAcquire() && type != DtMgrChannelPacket::P_Connect)
 	{
 		if(g_Au.m_LogMessages & LOG_Warning)
 		{
@@ -158,26 +215,35 @@ void DtMgrChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 	case DtMgrChannelPacket::P_Connect:
 		{
-			quint32 checkId;
-
-			block >> checkId;
-
-			// AuId::Haxus() value used here for no reason that is actually associated with a particular atom id. The value used
-			// just needs to be consistent with the AuServerManager program and this provided a handy definition.
-			if(AuId(checkId) == AuId::Haxus())
+			if(m_HasConnected.loadAcquire())
 			{
-				m_HasConnected = true;
+				Disconnect();
+				break;
+			}
+
+			QByteArray proof;
+			block >> proof;
+
+			const QByteArray mgrSecret = AuUtil::ManagerChannelSecret();
+			const QByteArray expected = AuUtil::ComputeManagerAuthProof(mgrSecret, m_AuthNonce);
+			m_AuthNonce.clear();	// One-shot challenge.
+
+			if(block.status() == QDataStream::Ok &&
+				!expected.isEmpty() &&
+				proof.size() == expected.size() &&
+				AuUtil::ConstantTimeEquals(proof, expected))
+			{
+				m_HasConnected.storeRelease(1);
 
 				logmsg = tr("MGR: Manager Channel Has Connected");
 				g_Au.LogConnect(auSceneServerApp->LoginName(), logmsg);
 			}
 			else
 			{
-				m_HasConnected = false;
+				m_HasConnected.storeRelease(0);
 				Disconnect();
 
-				logmsg = tr("MGR: DISCONNECT! Connect failed: checkId %2 does not match expected id %3")
-					.arg(checkId).arg(AuId::Haxus().GetID());
+				logmsg = tr("MGR: DISCONNECT! Manager Channel authentication failed");
 				g_Au.LogConnect(auSceneServerApp->LoginName(), logmsg);
 			}
 		}
@@ -322,18 +388,12 @@ void DtMgrChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			case 12:
 				if(g_Au.m_LogMessages & LOG_Debug)
 					qDebug("%s Tick of Atom %d", ui8?"Enable":"Disable", id.GetID());
-				if(ui8)
-					g_Au.m_ExcludeFromTick.removeAll(id);
-				else
-					g_Au.m_ExcludeFromTick.AddIfUnique(id);
+				g_Au.SetExcludeFromTick(id, !ui8);
 				break;
 			case 13:
 				if(g_Au.m_LogMessages & LOG_Debug)
 					qDebug("%s Tock of Atom %d", ui8?"Enable":"Disable", id.GetID());
-				if(ui8)
-					g_Au.m_ExcludeFromTock.removeAll(id);
-				else
-					g_Au.m_ExcludeFromTock.AddIfUnique(id);
+				g_Au.SetExcludeFromTock(id, !ui8);
 				break;
 			case 14:
 				if(g_Au.m_LogMessages & LOG_Debug)
@@ -379,18 +439,12 @@ void DtMgrChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			case 21:
 				if(g_Au.m_LogMessages & LOG_Debug)
 					qDebug("%s Tick of Atom Type %d", ui8?"Enable":"Disable", id.GetID());
-				if(ui8)
-					g_Au.m_ExcludeFromTickType.removeAll(id.GetID());
-				else if(!g_Au.m_ExcludeFromTickType.contains(id.GetID()))
-					g_Au.m_ExcludeFromTickType.append(id.GetID());
+				g_Au.SetExcludeFromTickType(id.GetID(), !ui8);
 				break;
 			case 22:
 				if(g_Au.m_LogMessages & LOG_Debug)
 					qDebug("%s Tock of Atom Type %d", ui8?"Enable":"Disable", id.GetID());
-				if(ui8)
-					g_Au.m_ExcludeFromTockType.removeAll(id.GetID());
-				else if(!g_Au.m_ExcludeFromTockType.contains(id.GetID()))
-					g_Au.m_ExcludeFromTockType.append(id.GetID());
+				g_Au.SetExcludeFromTockType(id.GetID(), !ui8);
 				break;
 			case 23:
 				if(g_Au.m_LogMessages & LOG_Debug)
@@ -445,22 +499,22 @@ void DtMgrChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			case 33:
 				if(g_Au.m_LogMessages & LOG_Debug)
 					qDebug() << "Clearing Tick Atom Id Exclusions";
-				g_Au.m_ExcludeFromTick.clear();
+				g_Au.ClearExcludeFromTick();
 				break;
 			case 34:
 				if(g_Au.m_LogMessages & LOG_Debug)
 					qDebug() << "Clearing Tick Atom Type Exclusions";
-				g_Au.m_ExcludeFromTickType.clear();
+				g_Au.ClearExcludeFromTickType();
 				break;
 			case 35:
 				if(g_Au.m_LogMessages & LOG_Debug)
 					qDebug() << "Clearing Tock Atom Id Exclusions";
-				g_Au.m_ExcludeFromTock.clear();
+				g_Au.ClearExcludeFromTock();
 				break;
 			case 36:
 				if(g_Au.m_LogMessages & LOG_Debug)
 					qDebug() << "Clearing Tock Atom Type Exclusions";
-				g_Au.m_ExcludeFromTockType.clear();
+				g_Au.ClearExcludeFromTockType();
 				break;
 			}
 		}
@@ -673,6 +727,7 @@ void DtMgrChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		}
 		break;
 
+	case DtMgrChannelPacket::P_Challenge:
 	case DtMgrChannelPacket::P_Invalid:
 #if defined(QT_NO_DEBUG)
 	default:				// No default in debug build for compiler warnings. Compiler warnings wanted in release build.
@@ -703,5 +758,7 @@ void DtMgrChannel::Disconnect()
 
 void DtMgrChannel::MgrSendPacket(QByteArray ba)
 {
+	if(!m_HasConnected.loadAcquire())
+		return;
 	SendPacket(ba);
 }

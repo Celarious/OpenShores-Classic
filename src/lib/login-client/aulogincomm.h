@@ -41,9 +41,9 @@ public:
 		return m_AccountId;
 	}
 
-	void DeletePlayerUnit(unsigned int idPlayer, unsigned int confirmNum, const AuId& idUnit);
+	void DeletePlayerUnit(unsigned int idPlayer, unsigned int confirmNum, const QByteArray& sessionToken, const AuId& idUnit);
 
-	static void ListPlayerUnits(unsigned int idPlayer, unsigned int confirmNum, AuId unitIds[6], QString unitNames[6]);
+	static void ListPlayerUnits(unsigned int idPlayer, unsigned int confirmNum, const QByteArray& sessionToken, AuId unitIds[6], QString unitNames[6]);
 
 	// A confirmation number is assigned by the login server. This confirmation number is used to verify that
 	// the same account is not logged-in multiple times simultaneously to play the game.
@@ -71,7 +71,7 @@ public:
 	// Returns 0=ok, 1=error, 2=failure, 3=version error // not sure yet
 	int RequestContacts(const QString& acctName, const QByteArray& password);
 
-	void SetPlayerUnit(unsigned int idPlayer, unsigned int confirmNum, const AuId& idUnit);
+	void SetPlayerUnit(unsigned int idPlayer, unsigned int confirmNum, const QByteArray& sessionToken, const AuId& idUnit);
 
 	// Transfers an avatar from one login account to another.
 	// Removes a unit from the owner's login account and moves it to the account that owns the accepter unit.

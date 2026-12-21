@@ -32,6 +32,9 @@ COMMON_DEFAULTS = {
     "AU_DB_OWNER_PASSWORD": "Light",
     "AU_DB_PASSWORD": "Gold",
     "SERVER_LOGIN_PASSWORD": "Au*Server",
+    "AU_WEBMASTER_PASSWORD": "openshores-local-webmaster-password",
+    "AU_MGR_SECRET": "openshores-local-mgr-secret",
+    "AU_INTERNAL_SECRET": "openshores-local-internal-secret",
     "CREATE_LOCAL_PLAYER": "true",
     "LOCAL_PLAYER_NAME": "local",
     "LOCAL_PLAYER_PASSWORD": "local",
@@ -51,6 +54,9 @@ PRODUCTION_DEFAULTS = {
     "AU_DB_OWNER_PASSWORD": "",
     "AU_DB_PASSWORD": "",
     "SERVER_LOGIN_PASSWORD": "",
+    "AU_WEBMASTER_PASSWORD": "",
+    "AU_MGR_SECRET": "",
+    "AU_INTERNAL_SECRET": "",
     "CREATE_LOCAL_PLAYER": "false",
     "LOCAL_PLAYER_NAME": "",
     "LOCAL_PLAYER_PASSWORD": "",
@@ -196,6 +202,9 @@ def main() -> None:
             "AU_DB_OWNER_PASSWORD",
             "AU_DB_PASSWORD",
             "SERVER_LOGIN_PASSWORD",
+            "AU_WEBMASTER_PASSWORD",
+            "AU_MGR_SECRET",
+            "AU_INTERNAL_SECRET",
         )
         missing = [name for name in required if not settings[name] or settings[name] == "CHANGE_ME"]
         if missing:
@@ -230,6 +239,9 @@ def main() -> None:
         "AU_MAIL_DB_HOST": "postgres",
         "AU_UNIVERSE_DB_HOST": "postgres",
         "AU_DB_PASSWORD": settings["AU_DB_PASSWORD"],
+        "AU_SERVER_LOGIN_PASSWORD": settings["SERVER_LOGIN_PASSWORD"],
+        "AU_MGR_SECRET": settings["AU_MGR_SECRET"],
+        "AU_INTERNAL_SECRET": settings["AU_INTERNAL_SECRET"],
         "AU_PUBLIC_ENDPOINTS": "1",
     }
     services: dict[str, object] = {}
@@ -242,6 +254,9 @@ def main() -> None:
             "restart": "unless-stopped",
             "stop_grace_period": "60s",
             "working_dir": "/var/lib/openshores",
+            "cap_drop": ["ALL"],
+            "security_opt": ["no-new-privileges:true"],
+            "pids_limit": 2048,
             "environment": server_environment,
             "command": [
                 "/opt/openshores/bin/AuSceneServer",
@@ -252,7 +267,6 @@ def main() -> None:
                 "-sscene-manager",
                 f"-t{atom_managers}",
                 f"-l{worker_account(index)}",
-                f"-w{settings['SERVER_LOGIN_PASSWORD']}",
             ],
             "depends_on": {
                 "postgres": {"condition": "service_healthy"},
@@ -284,13 +298,14 @@ def main() -> None:
         }
         if debug_enabled:
             worker["cap_add"] = ["SYS_PTRACE"]
-            worker["security_opt"] = ["seccomp=unconfined"]
+            worker["security_opt"] = ["no-new-privileges:true", "seccomp=unconfined"]
         services[f"scene-worker-{index}"] = worker
 
     output_dir = ROOT / "build" / "server" / environment
     output_dir.mkdir(parents=True, exist_ok=True)
     workers_path = output_dir / "workers.compose.json"
     workers_path.write_text(json.dumps({"services": services}, indent=2) + "\n", encoding="utf-8")
+    os.chmod(workers_path, 0o600)
 
     generated_names = [
         "DEPLOY_ENVIRONMENT",
@@ -302,7 +317,9 @@ def main() -> None:
     ]
     env_order = list(COMMON_DEFAULTS) + generated_names
     env_lines = [f"{name}={settings[name]}" for name in env_order]
-    (output_dir / "compose.env").write_text("\n".join(env_lines) + "\n", encoding="utf-8")
+    compose_env_path = output_dir / "compose.env"
+    compose_env_path.write_text("\n".join(env_lines) + "\n", encoding="utf-8")
+    os.chmod(compose_env_path, 0o600)
 
     print(f"{environment.capitalize()} server config: {workers} scene worker(s), {config}")
     print(f"Generated: {workers_path.relative_to(ROOT)}")

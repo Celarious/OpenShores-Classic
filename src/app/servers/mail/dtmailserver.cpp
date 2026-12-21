@@ -10,6 +10,37 @@
 #include "aumailserverapp.h"
 #include <QHostAddress>
 
+namespace
+{
+bool ValidatePlayerMail(const AuId idUnits[6], AuMailMsg& msg)
+{
+	if(msg.Type() != AuMailMsg::MSG_Mail || msg.m_idFrom.IsNull())
+		return false;
+	bool ownsSender = false;
+	for(int i = 0; i < 6; ++i)
+	{
+		if(msg.m_idFrom == idUnits[i])
+		{
+			ownsSender = true;
+			break;
+		}
+	}
+	if(!ownsSender)
+		return false;
+
+	// Player mail cannot carry system/world hierarchy metadata.
+	msg.m_fromSystemId = AuId();
+	msg.m_fromSystem.clear();
+	msg.m_fromWorldId = AuId();
+	msg.m_fromWorld.clear();
+	msg.m_fromGalaxy = GALAXY_Count;
+	msg.m_fromGalaxyX = 0.0f;
+	msg.m_fromGalaxyY = 0.0f;
+	msg.m_fromGalaxyZ = 0.0f;
+	return true;
+}
+}
+
 DtMailServer::DtMailServer(int socketDesc, QObject* parent) : QThread(parent)
 {
 	m_BadPackets = 0;
@@ -35,18 +66,25 @@ void DtMailServer::run()
 		emit error(tcpSocket.error());
 		return;
 	}
+	static const quint32 c_MaxMailPacketSize = 4 * 1024 * 1024;
+	tcpSocket.setReadBufferSize(c_MaxMailPacketSize + 4);
 	//connect(&tcpSocket, SIGNAL(readyRead()), SLOT(RxData()));
 	//connect(&tcpSocket, SIGNAL(error(QAbstractSocket::SocketError)),
 			//SLOT(NetworkError(QAbstractSocket::SocketError)));
 
 	//qDebug("DtMailServer::run - Connection established.");
-	QString peerAddr = tcpSocket.peerAddress().toString();
+	m_PeerAddr = tcpSocket.peerAddress().toString();
+	QString peerAddr = m_PeerAddr;
 	if(peerAddr.left(8) == "192.168." || peerAddr == "127.0.0.1" || peerAddr.left(15) == "::ffff:192.168.")
 		m_LocalClient = true;	// This is cheesy but it works for my internal purposes.
 	QString logmsg;
 	logmsg = QObject::tr("%1 Incoming connection from %2.")
 			.arg((unsigned long)currentThreadId()).arg(peerAddr);
 	g_Au.Log(logmsg);
+
+	AuElapsedTimer tmActivity;
+	tmActivity.start();
+	static const qint64 c_MailIdleTimeoutMs = 15000;
 
 	tcpSocket.waitForReadyRead(10000);
 	while(!isInterruptionRequested() &&
@@ -57,8 +95,19 @@ void DtMailServer::run()
 		// Note: If we wait for the signal, it appears to come from the gui
 		// thread, which causes us grief. It's better for us to get the data
 		// when it's there.
+		const quint32 prevRx = m_BytesRx;
+		const quint32 prevTx = m_BytesTx;
 		RxData(tcpSocket);
 		TxData(tcpSocket);
+		if(m_BytesRx != prevRx || m_BytesTx != prevTx)
+			tmActivity.restart();
+		else if(tmActivity.elapsed() > c_MailIdleTimeoutMs)
+		{
+			g_Au.Log(QObject::tr("%1 Closing idle mail connection from %2.")
+					.arg((unsigned long)currentThreadId()).arg(peerAddr));
+			tcpSocket.disconnectFromHost();
+			break;
+		}
 		if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 			tcpSocket.waitForDisconnected(10);
 	}
@@ -76,8 +125,24 @@ void DtMailServer::RxData(QTcpSocket& tcpSocket)
 		{
 			int packetSizeBytesRead = AuUtil::ReadPacketSize(tcpSocket, m_PacketSize, m_PacketSizeBytesLeft);
 			if(m_PacketSizeBytesLeft)
-				break;					// We don't have all of the packet size bytes yet.
+			{
+				if(tcpSocket.bytesAvailable() >= m_PacketSizeBytesLeft)
+					continue;				// Remaining size bytes are already buffered.
+				break;						// Wait for remaining packet size bytes.
+			}
 			m_BytesRx += packetSizeBytesRead;
+			if(m_PacketSize == 0)
+				continue;
+			static const quint32 c_MaxMailPacketSize = 4 * 1024 * 1024;
+			if(m_PacketSize > c_MaxMailPacketSize)
+			{
+				g_Au.Log(QObject::tr("%1 ERROR! Rejected oversized mail packet size %2 from %3. Hacker?")
+						.arg((unsigned long)currentThreadId()).arg(m_PacketSize).arg(m_PeerAddr));
+				m_BadPackets++;
+				m_PacketSize = 0;
+				tcpSocket.abort();
+				return;
+			}
 		}
 
 		// Wait until all of the bytes arrive.
@@ -93,18 +158,50 @@ void DtMailServer::RxData(QTcpSocket& tcpSocket)
 	//qDebug("DtMailServer::RxData - done");
 }
 
-void DtMailServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
+void DtMailServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket, bool internalAuth)
 {
 	//qDebug("DtMailServer::ReadPacket - %d bytes rx'd", ba.count());
+	if(ba.isEmpty())
+	{
+		m_BadPackets++;
+		return;
+	}
 	QDataStream block(ba);
 	block.setVersion(QDataStream::Qt_4_1);
 
 	// The first byte is always the packet type.
 	QString logmsg;
-	unsigned char type;
+	unsigned char type = 0;
 	block >> type;
+	if(block.status() != QDataStream::Ok)
+	{
+		m_BadPackets++;
+		return;
+	}
 	switch(type)
 	{
+	case P_InternalPacket:
+		{
+			if(internalAuth)
+			{
+				m_BadPackets++;
+				break;
+			}
+			QByteArray innerBa;
+			if(AuUtil::UnwrapInternalPacket(block, QByteArrayLiteral("mail"), innerBa))
+			{
+				ReadPacket(innerBa, tcpSocket, true);
+			}
+			else
+			{
+				logmsg = QObject::tr("%1 ERROR! Rejected invalid or unauthenticated P_InternalPacket size %2. Hacker?")
+					.arg((unsigned long)currentThreadId()).arg(ba.count());
+				g_Au.Log(logmsg);
+				m_BadPackets++;
+				tcpSocket.disconnectFromHost();
+			}
+		}
+		break;
 	case P_StatusQuery:
 		// Sent by AuServerStatus to get master's current status. An immediate reply is expected.
 		{
@@ -144,17 +241,30 @@ void DtMailServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 					// sent from client to server. The server does not put the id and
 					// confirmation number into P_Message packets sent to the client.
 					quint32 idPlayer, confirmNum;
+					QByteArray sessionToken;
 					block >> idPlayer;
 					block >> confirmNum;
-					if(auMailServerApp->IsLoggedIn(idPlayer, confirmNum))
+					block >> sessionToken;
+					AuId idUnits[6];
+					if(block.status() == QDataStream::Ok &&
+							auMailServerApp->IsLoggedIn(idPlayer, confirmNum, sessionToken, idUnits))
 					{
-						// User id and confirmation number must have matched.
+						// User id, confirmation number, and session token matched.
 						// Read the mail message record from the packet.
 						AuMailMsg msg;
 						msg.Rx(block);
-						if(msg.m_id == 0)
+						if(block.status() == QDataStream::Ok && msg.m_id == 0)
 						{
-							emit MailMessageReceived(idPlayer, msg);
+							if(!internalAuth && !ValidatePlayerMail(idUnits, msg))
+							{
+								logmsg = QObject::tr("%1 ERROR! Rejected spoofed mail message from player %2 (from %3 type %4). Hacker?")
+										.arg((unsigned long)currentThreadId()).arg(idPlayer).arg(msg.m_idFrom.GetID()).arg(msg.m_msgType);
+								g_Au.Log(logmsg);
+								m_BadPackets++;
+								tcpSocket.disconnectFromHost();
+							}
+							else
+								emit MailMessageReceived(idPlayer, msg, internalAuth);
 						}
 						else
 						{
@@ -167,9 +277,10 @@ void DtMailServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 					else
 					{
 						logmsg = QObject::tr("%1 ERROR! Message received with invalid login "
-								"player %2 confirm %3. Hacker?").arg((unsigned long)currentThreadId())
-								.arg(idPlayer).arg(confirmNum);
+								"player %2. Hacker?").arg((unsigned long)currentThreadId())
+								.arg(idPlayer);
 						g_Au.Log(logmsg);
+						tcpSocket.disconnectFromHost();
 					}
 				}
 				else
@@ -211,19 +322,35 @@ void DtMailServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 					// sent from client to server. The server does not put the id and
 					// confirmation number into P_Message packets sent to the client.
 					quint32 idPlayer, confirmNum;
+					QByteArray sessionToken;
 					block >> idPlayer;
 					block >> confirmNum;
-					if(auMailServerApp->IsLoggedIn(idPlayer, confirmNum))
+					block >> sessionToken;
+					AuId idUnits[6];
+					if(block.status() == QDataStream::Ok &&
+							auMailServerApp->IsLoggedIn(idPlayer, confirmNum, sessionToken, idUnits))
 					{
-						// User id and confirmation number must have matched.
+						// User id, confirmation number, and session token matched.
 						// Read the mail message record from the packet.
 						AuMailMsg msg;
 						msg.Rx(block);
-						if(msg.m_id == 0)
+						if(block.status() == QDataStream::Ok && msg.m_id == 0)
 						{
 							AuIdList recipients;
 							recipients << block;
-							emit MailMessageReceivedBulk(idPlayer, msg, recipients);
+							if(block.status() == QDataStream::Ok)
+							{
+								if(!internalAuth && (!ValidatePlayerMail(idUnits, msg) || recipients.isEmpty() || recipients.size() > 100))
+								{
+									logmsg = QObject::tr("%1 ERROR! Rejected spoofed/oversized bulk mail from player %2 (from %3 type %4 rcpts %5). Hacker?")
+											.arg((unsigned long)currentThreadId()).arg(idPlayer).arg(msg.m_idFrom.GetID()).arg(msg.m_msgType).arg(recipients.size());
+									g_Au.Log(logmsg);
+									m_BadPackets++;
+									tcpSocket.disconnectFromHost();
+								}
+								else
+									emit MailMessageReceivedBulk(idPlayer, msg, recipients, internalAuth);
+							}
 						}
 						else
 						{
@@ -236,9 +363,10 @@ void DtMailServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 					else
 					{
 						logmsg = QObject::tr("%1 ERROR! Message received with invalid login "
-								"player %2 confirm %3. Hacker?").arg((unsigned long)currentThreadId())
-								.arg(idPlayer).arg(confirmNum);
+								"player %2. Hacker?").arg((unsigned long)currentThreadId())
+								.arg(idPlayer);
 						g_Au.Log(logmsg);
+						tcpSocket.disconnectFromHost();
 					}
 				}
 				else
@@ -274,20 +402,24 @@ void DtMailServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				// Version matches.
 				if(g_Au.IsMailWorker())
 				{
-					// Read player id and login confirmation number from packet.
-					quint32 confirmNum;
+					// Read player id, login confirmation number, and session token from packet.
+					quint32 reqPlayerId = 0;
+					quint32 confirmNum = 0;
+					QByteArray sessionToken;
 					AuId idPerson;
 
-					block >> m_idPlayer;
+					block >> reqPlayerId;
 					block >> confirmNum;
+					block >> sessionToken;
 					block >> idPerson;							// person whose mail is requested. 0 when only making contact.
 
-					if(!idPerson.IsNull())
+					AuId idUnit[6];
+					if(block.status() == QDataStream::Ok &&
+							auMailServerApp->IsLoggedIn(reqPlayerId, confirmNum, sessionToken, idUnit))
 					{
-						// They want to get mail for a specific person id.
-						AuId idUnit[6];
-						if(auMailServerApp->IsLoggedIn(m_idPlayer, confirmNum, idUnit))
+						if(!idPerson.IsNull())
 						{
+							// They want to get mail for a specific person id.
 							bool idok = false;
 							for(int iu=0; iu<6; iu++)
 								if(idUnit[iu] == idPerson)
@@ -299,62 +431,71 @@ void DtMailServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 							// Send all messages addressed to idPerson to the client.
 							if(idok)
 							{
-								// User id and confirmation number must have matched.
+								// User id, confirmation number, and session token matched.
 								// Determine what they need.
-								quint32 maxMsgId;
+								quint32 maxMsgId = 0;
 								block >> maxMsgId;	// max message id already cached by client
 
 								AuIdList SquelchIds;
 								SquelchIds << block;
 
 								// Get their auto delete settings.
-								quint8 cityRptAutoDel;
-								quint32 cityRptOldAge;
+								quint8 cityRptAutoDel = 0;
+								quint32 cityRptOldAge = 0;
 								block >> cityRptAutoDel;
 								if(cityRptAutoDel)
 									block >> cityRptOldAge;
-								else
-									cityRptOldAge = 0;
 
-								quint8 fleetRptAutoDel;
-								quint32 fleetRptOldAge;
+								quint8 fleetRptAutoDel = 0;
+								quint32 fleetRptOldAge = 0;
 								block >> fleetRptAutoDel;
 								if(fleetRptAutoDel)
 									block >> fleetRptOldAge;
-								else
-									fleetRptOldAge = 0;
 
-								quint8 officerRptAutoDel;
-								quint32 officerRptOldAge;
+								quint8 officerRptAutoDel = 0;
+								quint32 officerRptOldAge = 0;
 								block >> officerRptAutoDel;
 								if(officerRptAutoDel)
 									block >> officerRptOldAge;
-								else
-									officerRptOldAge = 0;
 
-								emit RequestMailMessages(m_idPlayer, idPerson, maxMsgId, SquelchIds, cityRptAutoDel, cityRptOldAge,
-										fleetRptAutoDel, fleetRptOldAge, officerRptAutoDel, officerRptOldAge);
+								if(block.status() == QDataStream::Ok)
+								{
+									m_idPlayer = reqPlayerId;
+									emit RequestMailMessages(m_idPlayer, idPerson, maxMsgId, SquelchIds, cityRptAutoDel, cityRptOldAge,
+											fleetRptAutoDel, fleetRptOldAge, officerRptAutoDel, officerRptOldAge);
+								}
+								else
+								{
+									m_idPlayer = 0;
+									m_BadPackets++;
+									tcpSocket.disconnectFromHost();
+								}
 							}
 							else
 							{
-								logmsg = QObject::tr("%1 ERROR! Request received with invalid unit id %4 "
-										"player %2 confirm %3. Hacker?").arg((unsigned long)currentThreadId())
-										.arg(m_idPlayer).arg(confirmNum).arg(idPerson.GetID());
+								m_idPlayer = 0;
+								logmsg = QObject::tr("%1 ERROR! Request received with invalid unit id %3 "
+										"player %2. Hacker?").arg((unsigned long)currentThreadId())
+										.arg(reqPlayerId).arg(idPerson.GetID());
 								g_Au.Log(logmsg);
+
+								QByteArray ba;
+								QDataStream out(&ba, QIODevice::WriteOnly);
+								out.setVersion(QDataStream::Qt_4_1);
+								out << (quint8)P_LoginError;
+								m_BytesTx += AuUtil::WritePacketSize(tcpSocket, ba.size());
+								m_BytesTx += tcpSocket.write(ba);
+								tcpSocket.waitForBytesWritten(10000);
+								tcpSocket.disconnectFromHost();
 							}
 						}
 						else
 						{
-							logmsg = QObject::tr("%1 ERROR! Request received with invalid login "
-									"player %2 confirm %3. Hacker?").arg((unsigned long)currentThreadId())
-									.arg(m_idPlayer).arg(confirmNum);
-							g_Au.Log(logmsg);
-
-							// Send the client an error packet to terminate the transaction.
+							// Authenticated contact check: send "done" packet to terminate the transaction.
 							QByteArray ba;
 							QDataStream out(&ba, QIODevice::WriteOnly);
 							out.setVersion(QDataStream::Qt_4_1);
-							out << (quint8)P_LoginError;
+							out << (quint8)P_DoneOk;
 							m_BytesTx += AuUtil::WritePacketSize(tcpSocket, ba.size());
 							m_BytesTx += tcpSocket.write(ba);
 							tcpSocket.waitForBytesWritten(10000);
@@ -362,14 +503,21 @@ void DtMailServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 					}
 					else
 					{
-						// Client needs a "done" packet to terminate the transaction.
+						m_idPlayer = 0;
+						logmsg = QObject::tr("%1 ERROR! Request received with invalid login "
+								"player %2. Hacker?").arg((unsigned long)currentThreadId())
+								.arg(reqPlayerId);
+						g_Au.Log(logmsg);
+
+						// Send the client an error packet to terminate the transaction.
 						QByteArray ba;
 						QDataStream out(&ba, QIODevice::WriteOnly);
 						out.setVersion(QDataStream::Qt_4_1);
-						out << (quint8)P_DoneOk;
+						out << (quint8)P_LoginError;
 						m_BytesTx += AuUtil::WritePacketSize(tcpSocket, ba.size());
 						m_BytesTx += tcpSocket.write(ba);
 						tcpSocket.waitForBytesWritten(10000);
+						tcpSocket.disconnectFromHost();
 					}
 				}
 				else
@@ -413,10 +561,13 @@ void DtMailServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				{
 					// Read player id and login confirmation number from packet.
 					quint32 idPlayer, confirmNum;
+					QByteArray sessionToken;
 					block >> idPlayer;
 					block >> confirmNum;
+					block >> sessionToken;
 					AuId idUnit[6];
-					if(auMailServerApp->IsLoggedIn(idPlayer, confirmNum, idUnit))
+					if(block.status() == QDataStream::Ok &&
+							auMailServerApp->IsLoggedIn(idPlayer, confirmNum, sessionToken, idUnit))
 					{
 						AuId idPerson;
 						idPerson << block;	// person whose mail is requested
@@ -430,15 +581,19 @@ void DtMailServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 
 						if(idok)
 						{
-							// User id and confirmation number must have matched.
-							quint32 numids;
+							// User id, confirmation number, and session token matched.
+							quint32 numids = 0;
 							block >> numids;
+							static const quint32 c_MaxDeleteIds = 100000;
+							if(numids > c_MaxDeleteIds)
+								numids = c_MaxDeleteIds;
 							AuMailMsgIdList delids;
-							for(unsigned int d=0; d<numids; d++)
+							for(unsigned int d=0; d<numids && block.status() == QDataStream::Ok && !block.atEnd(); d++)
 							{
 								quint32 delid;
 								block >> delid;
-								delids.append(delid);
+								if(block.status() == QDataStream::Ok)
+									delids.append(delid);
 							}
 
 							if(!delids.empty())
@@ -446,18 +601,20 @@ void DtMailServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 						}
 						else
 						{
-							logmsg = QObject::tr("%1 ERROR! Delete received with invalid unit id %4 "
-									"player %2 confirm %3. Hacker?").arg((unsigned long)currentThreadId())
-									.arg(idPlayer).arg(confirmNum).arg(idPerson.GetID());
+							logmsg = QObject::tr("%1 ERROR! Delete received with invalid unit id %3 "
+									"player %2. Hacker?").arg((unsigned long)currentThreadId())
+									.arg(idPlayer).arg(idPerson.GetID());
 							g_Au.Log(logmsg);
+							tcpSocket.disconnectFromHost();
 						}
 					}
 					else
 					{
 						logmsg = QObject::tr("%1 ERROR! Delete received with invalid login "
-								"player %2 confirm %3. Hacker?").arg((unsigned long)currentThreadId())
-								.arg(idPlayer).arg(confirmNum);
+								"player %2. Hacker?").arg((unsigned long)currentThreadId())
+								.arg(idPlayer);
 						g_Au.Log(logmsg);
+						tcpSocket.disconnectFromHost();
 					}
 				}
 				else
@@ -497,21 +654,35 @@ void DtMailServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 
 	case P_CheckIn:			// Send by MailServer to MailMaster. No reply needed.
+		if(!internalAuth)
+		{
+			logmsg = QObject::tr("%1 ERROR! Rejected unauthenticated mail P_CheckIn size %2. Hacker?")
+				.arg((unsigned long)currentThreadId()).arg(ba.count());
+			g_Au.Log(logmsg);
+			m_BadPackets++;
+			break;
+		}
 		if(!g_Au.IsMailWorker())
 		{
 			// MailMaster app keeps track of live MailServers.
-			QString serverName = tcpSocket.peerAddress().toString();
+			QString serverName = m_PeerAddr.isEmpty() ? tcpSocket.peerAddress().toString() : m_PeerAddr;
 			if(!serverName.isEmpty())
 			{
 				DhMailServer srv;
 				srv.m_PeerAddr = serverName;
 				block >> srv.m_NetName;
 				block >> srv.m_NetPort;
+				if(block.status() != QDataStream::Ok || srv.m_NetName.isEmpty() || srv.m_NetPort == 0)
+				{
+					m_BadPackets++;
+					break;
+				}
 				srv.m_CheckIn = g_Au.CurrentUTC();
 
 				QString serverKey = QString("%1:%2").arg(srv.m_PeerAddr).arg(srv.m_NetPort);
 				QMap<QString,DhMailServer>& serverMap = auMailServerApp->LockServerMap();
-				serverMap.insert(serverKey, srv);
+				if(serverMap.contains(serverKey) || serverMap.size() < 256)
+					serverMap.insert(serverKey, srv);
 				auMailServerApp->UnlockServerMap();
 
 				logmsg = QObject::tr("%1 CheckIn %2 name %3:%4")
@@ -637,13 +808,22 @@ void DtMailServer::CheckIn()
 		QString netName = g_Au.InternetName();
 		quint16 netPort = auMailServerApp->AdvertisedPort();
 
-		// Transmit the probe to the server and wait for a reply.
-		QByteArray ba;
-		QDataStream out(&ba, QIODevice::WriteOnly);
-		out.setVersion(QDataStream::Qt_4_1);
-		out << (quint8)P_CheckIn;
-		out << netName;
-		out << netPort;
+		// Transmit the authenticated check-in envelope to the master server.
+		QByteArray innerBa;
+		{
+			QDataStream out(&innerBa, QIODevice::WriteOnly);
+			out.setVersion(QDataStream::Qt_4_1);
+			out << (quint8)P_CheckIn;
+			out << netName;
+			out << netPort;
+		}
+		QByteArray ba = AuUtil::WrapInternalPacket((quint8)P_InternalPacket, QByteArrayLiteral("mail"), innerBa);
+		if(ba.isEmpty())
+		{
+			g_Au.Log(QObject::tr("ERROR! AU_INTERNAL_SECRET is not set; cannot check in with mail master."));
+			tcpSocket.disconnectFromHost();
+			return;
+		}
 		AuUtil::WritePacketSize(tcpSocket, ba.size());
 		tcpSocket.write(ba);
 		tcpSocket.waitForBytesWritten(10000);
@@ -674,14 +854,11 @@ void DtMailServer::CheckIn()
 	}
 }
 
-void DtMailServer::PlayerMailMessages(quint32 idPlayer, AuMailMsgArray msgs)
+void DtMailServer::DeliverMailMessages(const AuMailMsgArray& msgs)
 {
-	if(idPlayer != m_idPlayer)
-		return;
-	m_MailMsgsLock.lock();
+	QMutexLocker lock(&m_MailMsgsLock);
 	m_MailMsgsToGo.append(msgs);
 	m_MailMsgsReady = true;
-	m_MailMsgsLock.unlock();
 }
 
 void DtMailServer::TxData(QTcpSocket& tcpSocket)

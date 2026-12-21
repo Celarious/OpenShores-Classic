@@ -5,6 +5,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "daperson.h"
+#include <cmath>
 //
 #include "auatomrenderinfo.h"
 #include "aubddesign.h"
@@ -4443,7 +4444,7 @@ void DaPerson::ProcessControlInput(const DiControlInputArray& aActiveControls, D
 	//qDebug() << "DaPerson::ProcessControlInput" << Id() << Name() << "activeControls" << aActiveControls.count()
 		//<< "isDead" << IsBodyDead() << "awaitingSpawn" << IsAwaitingSpawn() << "spawnRecalling" << IsAwaitingSpawnRecall()
 		//<< "head" << CurrentHeadTilt()*RAD2DEGf << CurrentGeneralPose() << this;
-	if(!IsNormal())
+	if(!IsNormal() || this != sceneAtom)
 		return;
 	// Don't process control input when dead or when waiting to spawn elsewhere or awaiting initial placement.
 	if(IsBodyDead() || IsAwaitingSpawn() || NeedsInit())
@@ -6036,7 +6037,23 @@ void DaPerson::ProcessControlInput(const DiControlInputArray& aActiveControls, D
 							okRange = 10*FeetPerMeter();
 						else
 							okRange = 7;
-						if((isNull || millis > 1000) && ci.TargetRange(CameraOffset()) < okRange)
+						const AuPoint& targetLoc = ci.TargetLoc();
+						const bool finiteTargetLoc = std::isfinite(targetLoc.x) && std::isfinite(targetLoc.y) && std::isfinite(targetLoc.z);
+						bool serverRangeOk = finiteTargetLoc;
+						if(serverRangeOk && !ci.TargetId().IsNull() && !Is(ci.TargetId()) && ParentId() != ci.TargetId())
+						{
+							DaAtom* system = FindEnvironmentAtom();
+							DaAtom* target = system ? system->FindIdRecursive(ci.TargetId()) : 0;
+							if(!target || !target->IsNormal())
+								serverRangeOk = false;
+							else
+							{
+								const double serverDist = qMax(0.0, DistanceToAtom(target, 0) - target->ApproxRadius());
+								if(serverDist > okRange + 10.0)
+									serverRangeOk = false;
+							}
+						}
+						if(serverRangeOk && (isNull || millis > 1000) && ci.TargetRange(CameraOffset()) < okRange)
 						{
 							m_PersonLock.lockForWrite();
 							m_tmLastWeaponFired.restart();
@@ -6056,6 +6073,8 @@ void DaPerson::ProcessControlInput(const DiControlInputArray& aActiveControls, D
 				}
 
 				// Ignore special body weapon if it is not ready.
+				if(!std::isfinite(ci.TargetLoc().x) || !std::isfinite(ci.TargetLoc().y) || !std::isfinite(ci.TargetLoc().z))
+					break;
 				if(gearPos.IsBody() && isub != IPS_Item && !SpecialWeaponReady())
 					break;	// Special weapon is not ready to be used.
 
@@ -6178,26 +6197,35 @@ void DaPerson::ProcessControlInput(const DiControlInputArray& aActiveControls, D
 							// Can't stick weapons to creatures or other items.
 							DaAtom* system = FindEnvironmentAtom();
 							Q_ASSERT(system);
-							DaAtom* target = system->FindIdRecursive(ci.TargetId());
-							if(target && !dynamic_cast<DaCreature*>(target) && !dynamic_cast<DaItem*>(target))
+							DaAtom* target = system ? system->FindIdRecursive(ci.TargetId()) : 0;
+							if(target && target->IsNormal() && !dynamic_cast<DaCreature*>(target) && !dynamic_cast<DaItem*>(target))
 							{
+								if(target != Parent())
+								{
+									const double serverDist = qMax(0.0, DistanceToAtom(target, 0) - target->ApproxRadius());
+									if(serverDist > 15.0 * FeetPerMeter())
+										break;
+								}
+								// Find a common parent atom, which will at least be the solar system.
+								DaAtom* commonParent = CommonParent(target, 0);
+								if(!commonParent)
+									break;
+								AuMatrix4x4 mycp;
+								GetTransformRelativeToParent(mycp, commonParent);
+								AuMatrix4x4 targcp;
+								target->GetTransformRelativeToParent(targcp, commonParent);
+								AuPoint myLocCP = mycp.Project(CameraOffset());			// my eye loc rel to common parent
+								AuPoint targLocCP = mycp.Project(ci.TargetLoc());		// target loc rel to common parent
+								AuPoint myLoc = targcp.Inverse().Project(myLocCP);		// my eye loc rel to target atom
+								AuPoint targLoc = targcp.Inverse().Project(targLocCP);	// target loc rel to target atom
+								if(myLoc.Distance(targLoc) > 15.0)
+									break;
+
 								// Drop the weapon and arm it.
 								DaItem* item = DropGearAt(gearPos);
 								if(item)
 								{
 									// Target location is close enough to stick the weapon to it and it's not a creature.
-									// Find a common parent atom, which will at least be the solar system.
-									DaAtom* commonParent = CommonParent(target, 0);
-									if(!commonParent)
-										break;
-									AuMatrix4x4 mycp;
-									GetTransformRelativeToParent(mycp, commonParent);
-									AuMatrix4x4 targcp;
-									target->GetTransformRelativeToParent(targcp, commonParent);
-									AuPoint myLocCP = mycp.Project(CameraOffset());			// my eye loc rel to common parent
-									AuPoint targLocCP = mycp.Project(ci.TargetLoc());		// target loc rel to common parent
-									AuPoint myLoc = targcp.Inverse().Project(myLocCP);		// my eye loc rel to target atom
-									AuPoint targLoc = targcp.Inverse().Project(targLocCP);	// target loc rel to target atom
 									AuPoint vecToMe = myLoc - targLoc;						// vector pointing to me to orient item
 									vecToMe.Unit();
 
@@ -6253,7 +6281,11 @@ void DaPerson::ProcessControlInput(const DiControlInputArray& aActiveControls, D
 						DaAtom* system = FindEnvironmentAtom();
 						if(system)
 							target = system->FindIdRecursive(ci.TargetId());
-						if(target && !target->IsNoncombatant())
+						const double serverRange = (target && target->IsNormal() && target != Parent())
+							? qMax(0.0, DistanceToAtom(target, 0) - target->ApproxRadius())
+							: 0.0;
+						const double effectiveRange = qMax(serverRange, ci.TargetLoc().Length());
+						if(target && target->IsNormal() && !target->IsNoncombatant())
 						{
 							// Ready to attack the target.
 							AuCombatAttacker attacker(Id(), Name(), EmpireId());
@@ -6282,14 +6314,19 @@ void DaPerson::ProcessControlInput(const DiControlInputArray& aActiveControls, D
 									attacker.m_Name = tr("%1 in %2").arg(Name()).arg(bd->CityBuildingName());
 							}
 
-							AuCombatDefender defender(target, ci.TargetLoc(), ci.TargetShield(), ci.TargetLoc().Length());
+							bool hitShield = ci.TargetShield();
+							const DaSc* targetShip = dynamic_cast<const DaSc*>(target);
+							if(targetShip && targetShip->ShieldsWorkingAndUp() && Parent() != targetShip)
+								hitShield = true;
+
+							AuCombatDefender defender(target, ci.TargetLoc(), hitShield, effectiveRange);
 
 							AuCombatResult result;
 
 							AttackTarget(attacker, defender, weapon, true, result);
 						}
 
-						if(target && ci.TargetLoc().Length() <= weapon.m_Range)
+						if(target && target->IsNormal() && effectiveRange <= weapon.m_Range)
 						{
 							if(weapon.m_CID == CID_Javelin)
 								DropMissileAt(CID_Javelin, weapon.m_Quality, ci.TargetLoc());
@@ -6346,7 +6383,23 @@ void DaPerson::ProcessControlInput(const DiControlInputArray& aActiveControls, D
 						COMMODITYID c = gearItem->CommodityId();
 						m_GearLock.unlock();
 
-						if((isNull || millis > 1000) && ci.TargetRange(CameraOffset()) < 7)
+						const AuPoint& targetLoc = ci.TargetLoc();
+						const bool finiteTargetLoc = std::isfinite(targetLoc.x) && std::isfinite(targetLoc.y) && std::isfinite(targetLoc.z);
+						bool serverRangeOk = finiteTargetLoc;
+						if(serverRangeOk && !ci.TargetId().IsNull() && !Is(ci.TargetId()) && ParentId() != ci.TargetId())
+						{
+							DaAtom* system = FindEnvironmentAtom();
+							DaAtom* target = system ? system->FindIdRecursive(ci.TargetId()) : 0;
+							if(!target || !target->IsNormal())
+								serverRangeOk = false;
+							else
+							{
+								const double serverDist = qMax(0.0, DistanceToAtom(target, 0) - target->ApproxRadius());
+								if(serverDist > 17.0)
+									serverRangeOk = false;
+							}
+						}
+						if(serverRangeOk && (isNull || millis > 1000) && ci.TargetRange(CameraOffset()) < 7)
 						{
 							m_PersonLock.lockForWrite();
 							m_tmLastWeaponFired.restart();
@@ -10555,8 +10608,10 @@ int DaPerson::GetProductionBoost(COMMODITYID cid)
 bool DaPerson::PickUp(DaAtom *pAtom)
 {
 	DaItem *pc = dynamic_cast<DaItem *>(pAtom);
-	if(!pc)
-		return false;	// At present I can only pick up commodities.
+	if(!pc || !pc->IsNormal())
+		return false;	// At present I can only pick up normal commodities.
+	if(pc->IsStaticDisplay() && !pc->IsStaticDisplayControllableBy(Id(), EmpireId()) && !HasAgentPower())
+		return false;	// Static display items may only be picked up by someone allowed to control them.
 
 	const AuItem* item = pc->LockItem();
 	if(!item)
@@ -15127,19 +15182,113 @@ AuGearPos DaPerson::CurrentLightThatIsOn() const
 	return pos;
 }
 
+namespace
+{
+enum ShipCargoAccessMode
+{
+	CargoAccess_Invalid,
+	CargoAccess_SeaChest,
+	CargoAccess_Hold,
+	CargoAccess_FuelCoupling,
+	CargoAccess_Armory,
+	CargoAccess_Feeder,
+	CargoAccess_Pantry,
+	CargoAccess_Bar,
+	CargoAccess_Pharmacy,
+	CargoAccess_Wardrobe,
+	CargoAccess_Garage
+};
+
+ShipCargoAccessMode ResolveShipCargoAccess(const DaPerson& person, const DaVessel& ship)
+{
+	if(!person.IsInsideSpacecraft() || person.IsBodyDyingOrDead())
+		return CargoAccess_Invalid;
+
+	switch(person.ShipRoomType())
+	{
+	case ROOM_Barracks:
+		return person.IsInBerth() ? CargoAccess_SeaChest : CargoAccess_Armory;
+	case ROOM_Brig:
+		return CargoAccess_Feeder;
+	case ROOM_Hold:
+		return CargoAccess_Hold;
+	case ROOM_EngineRoom:
+		return CargoAccess_FuelCoupling;
+	case ROOM_Galley:
+		return CargoAccess_Pantry;
+	case ROOM_Lounge:
+		return CargoAccess_Bar;
+	case ROOM_SickBay:
+		return CargoAccess_Pharmacy;
+	case ROOM_CaptainsCabin:
+	case ROOM_CrewCabin:
+		return person.IsInBerth() ? CargoAccess_SeaChest : CargoAccess_Wardrobe;
+	case ROOM_Stateroom:
+		if(person.IsInBerth())
+		{
+			if(ship.CanPassengersAccessSeaChest() ||
+					!AuRosterEntry::IsPassenger(ship.BerthTypeOccupied(person.Id())))
+				return CargoAccess_SeaChest;
+			return CargoAccess_Invalid;
+		}
+		return CargoAccess_Wardrobe;
+	case ROOM_VehicleBay:
+		return CargoAccess_Garage;
+	default:
+		return CargoAccess_Invalid;
+	}
+}
+
+bool ItemAllowedForShipCargoAccess(ShipCargoAccessMode mode, const AuItem& item)
+{
+	switch(mode)
+	{
+	case CargoAccess_SeaChest:
+		return true;
+	case CargoAccess_Hold:
+		return item.CommodityId() != CID_Hydrogen;
+	case CargoAccess_FuelCoupling:
+		return item.CommodityId() == CID_Hydrogen;
+	case CargoAccess_Armory:
+		return item.IsArmoryItem();
+	case CargoAccess_Feeder:
+		return item.IsFood();
+	case CargoAccess_Pantry:
+		return item.IsPantryItem();
+	case CargoAccess_Bar:
+		return item.IsCantinaItem();
+	case CargoAccess_Pharmacy:
+		return item.IsMedical();
+	case CargoAccess_Wardrobe:
+		return item.IsWardrobeItem();
+	case CargoAccess_Garage:
+		return item.IsGarageItem();
+	case CargoAccess_Invalid:
+	default:
+		return false;
+	}
+}
+}
+
 // Attempts to get an item from the cargo hold and place it into my inventory.
 void DaPerson::GetFromCargo(const AuItem& item)
 {
+	if(IsBodyDyingOrDead())
+		return;
+
 	// Locate my parent spacecraft.
 	DaVessel* ship = FindParentVesselInEnv();
 	if(ship)
 	{
-		if(IsInBerth() &&														// Person is in their berth AND
-				(ship->CanPassengersAccessSeaChest() ||							// policy allows chest access OR
-				 !AuRosterEntry::IsPassenger(ship->BerthTypeOccupied(Id()))))	// it's not a passenger berth.
+		const ShipCargoAccessMode mode = ResolveShipCargoAccess(*this, *ship);
+		if(mode == CargoAccess_Invalid || !ItemAllowedForShipCargoAccess(mode, item))
+			return;
+
+		if(mode == CargoAccess_SeaChest)
 		{
 			// When in a berth, I am accessing my sea chest.
-			const AuItemHash& cargo = LockSeaChestForRead();
+			// Remove atomically under write lock before adding to gear to prevent duplication.
+			AuItemHash& cargo = LockSeaChestForWrite();
 			AuItemHash::const_iterator cargoI = cargo.Find(item);
 			if(cargoI == cargo.end())
 			{
@@ -15147,33 +15296,36 @@ void DaPerson::GetFromCargo(const AuItem& item)
 				return;	// The item was not found in my sea chest.
 			}
 			AuItem* myItem = (*cargoI).second->Clone();
+			myItem->SetCount(1);	// One item was retrieved.
+			if(!cargo.TakeItem(*myItem, 1))
+			{
+				UnlockSeaChest();
+				delete myItem;
+				return;
+			}
+			m_tmSeaChestChange.Set();
 			UnlockSeaChest();
 
-			myItem->SetCount(1);	// One item was retrieved.
-
-			// Test my inventory to see if there is room for the nu item.
+			// Place into my inventory; roll back to sea chest if it does not fit.
 			if(!AddGearItem(*myItem))
 			{
-				delete myItem;
-				return;	// The item did not fit into my inventory.
-			}
-
-			// Remove the item from my sea chest.
-			if(LockSeaChestForWrite().TakeItem(*myItem, 1))
+				LockSeaChestForWrite().AddItem(*myItem);
 				m_tmSeaChestChange.Set();
-			UnlockSeaChest();
+				UnlockSeaChest();
+			}
 			delete myItem;
 		}
 		else
 		{
 			// Locate the item aboard the ship.
 			AuItem* myItem = 0;
-			if(item.CommodityId() == CID_Hydrogen)
+			if(mode == CargoAccess_FuelCoupling)
 			{
 				// Look in the ship's fuel tank.
 				if(ship->FuelQuantity() < 1)
 					return;	// The ship has insufficient fuel.
 				myItem = AuItem::Create(CID_Hydrogen, ship->FuelQuality(), ship->EmpireId());
+				myItem->SetCount(1);
 			}
 			else
 			{
@@ -15191,13 +15343,21 @@ void DaPerson::GetFromCargo(const AuItem& item)
 				myItem->SetCount(1);	// One item was retrieved.
 			}
 
-			// Test my inventory to see if there is room for the nu item.
-			if(AddGearItem(*myItem))
+			if(!myItem || !ItemAllowedForShipCargoAccess(mode, *myItem))
 			{
-				// The item fit into my inventory.
-				// Remove the item from the cargo hold/fuel tank of the ship.
-				ship->RemoveCargo(*myItem, myItem->Count());
+				delete myItem;
+				return;
 			}
+
+			// Remove atomically from cargo/fuel before adding to gear to prevent duplication.
+			if(!ship->RemoveCargo(*myItem, myItem->Count()))
+			{
+				delete myItem;
+				return;
+			}
+
+			if(!AddGearItem(*myItem))
+				ship->AddCargo(*myItem);
 
 			delete myItem;
 		}
@@ -15210,7 +15370,7 @@ void DaPerson::GetFromCargo(const AuItem& item)
 			FuzzyEquals(InIndustryLL().Latitude(), SpawnDevLL().Latitude()))
 	{
 		// When in my home, I am accessing my sea chest.
-		const AuItemHash& cargo = LockSeaChestForRead();
+		AuItemHash& cargo = LockSeaChestForWrite();
 		AuItemHash::const_iterator cargoI = cargo.Find(item);
 		if(cargoI == cargo.end())
 		{
@@ -15218,21 +15378,23 @@ void DaPerson::GetFromCargo(const AuItem& item)
 			return;	// The item was not found in my sea chest.
 		}
 		AuItem* myItem = (*cargoI).second->Clone();
+		myItem->SetCount(1);	// One item was retrieved.
+		if(!cargo.TakeItem(*myItem, 1))
+		{
+			UnlockSeaChest();
+			delete myItem;
+			return;
+		}
+		m_tmSeaChestChange.Set();
 		UnlockSeaChest();
 
-		myItem->SetCount(1);	// One item was retrieved.
-
-		// Test my inventory to see if there is room for the nu item.
+		// Place into my inventory; roll back to sea chest if it does not fit.
 		if(!AddGearItem(*myItem))
 		{
-			delete myItem;
-			return;	// The item did not fit into my inventory.
-		}
-
-		// Remove the item from my sea chest.
-		if(LockSeaChestForWrite().TakeItem(*myItem, 1))
+			LockSeaChestForWrite().AddItem(*myItem);
 			m_tmSeaChestChange.Set();
-		UnlockSeaChest();
+			UnlockSeaChest();
+		}
 		delete myItem;
 	}
 }
@@ -15240,16 +15402,41 @@ void DaPerson::GetFromCargo(const AuItem& item)
 // Attempts to put an item from my inventory into the cargo hold.
 void DaPerson::PutIntoCargo(const AuItem& item)
 {
-	// Locate the item in my own inventory.
-	AuGearPos pos;
+	if(IsBodyDyingOrDead())
+		return;
+
+	DaVessel* ship = FindParentVesselInEnv();
+	ShipCargoAccessMode mode = CargoAccess_Invalid;
+	bool atHome = false;
+	if(ship)
+	{
+		mode = ResolveShipCargoAccess(*this, *ship);
+		if(mode == CargoAccess_Invalid || !ItemAllowedForShipCargoAccess(mode, item))
+			return;
+	}
+	else if(!IsAboardVehicle() &&
+			InIndustry() != IID_None &&
+			!SpawnCity().IsNull() &&
+			SpawnCity() == BdId() &&
+			FuzzyEquals(InIndustryLL().Longitude(), SpawnDevLL().Longitude()) &&
+			FuzzyEquals(InIndustryLL().Latitude(), SpawnDevLL().Latitude()))
+	{
+		atHome = true;
+		mode = CargoAccess_SeaChest;
+	}
+	else
+		return;
+
+	// Locate and remove 1 unit of the item from my inventory atomically under write lock.
 	AuItem* myItem = 0;
-	m_GearLock.lockForRead();
-	for(AuGear::const_iterator it = m_Gear.begin(); it != m_Gear.end(); it++)
+	AuGear* gear = LockGearForWrite();
+	AuGearPos pos;
+	for(AuGear::const_iterator it = gear->begin(); it != gear->end(); it++)
 	{
 		if((*it).IsItem(item))
 		{
 			// The offered item has been located.
-			if(!IsInBerth() && (*it).Item().Content() && !(*it).Item().Content()->empty())
+			if(mode != CargoAccess_SeaChest && (*it).Item().Content() && !(*it).Item().Content()->empty())
 				break;	// Non-empty containers may not be put into the cargo hold. In berth they go into sea chest.
 			myItem = (*it).Item().Clone();
 			myItem->SetCount(1);
@@ -15264,7 +15451,7 @@ void DaPerson::PutIntoCargo(const AuItem& item)
 				if((*cit).second->IsItem(item))
 				{
 					// The offered item has been located in a container.
-					if(!IsInBerth() && (*cit).second->Content() && !(*cit).second->Content()->empty())
+					if(mode != CargoAccess_SeaChest && (*cit).second->Content() && !(*cit).second->Content()->empty())
 						break;	// Non-empty containers may not be put into the cargo hold. In berth they go into sea chest.
 					pos = AuGearPos(*it, (*cit).first);
 					myItem = (*cit).second->Clone();
@@ -15276,69 +15463,39 @@ void DaPerson::PutIntoCargo(const AuItem& item)
 				break;
 		}
 	}
-	m_GearLock.unlock();
-	if(!myItem)
-		return;	// The item was not found in my own inventory.
-
-	// Locate my parent spacecraft.
-	DaVessel* ship = FindParentVesselInEnv();
-	if(ship)
+	if(!myItem || !ItemAllowedForShipCargoAccess(mode, *myItem))
 	{
-		if(IsInBerth() &&														// Person is in their berth AND
-				(ship->CanPassengersAccessSeaChest() ||							// policy allows chest access OR
-				 !AuRosterEntry::IsPassenger(ship->BerthTypeOccupied(Id()))))	// it's not a passenger berth.
-		{
-			// When in a berth, I am accessing my sea chest.
-			// Test the sea chest to see if there is room for the nu item.
-			if(!CanAddToSeaChest(*myItem))
-			{
-				delete myItem;
-				return;	// Cannot add the item to my sea chest.
-			}
+		UnlockGear();
+		delete myItem;
+		return;	// The item was not found in my own inventory or not allowed in this room.
+	}
+	ConsumeGearNoLock(*gear, pos, 1);
+	UnlockGear();
 
-			// Put the item into the my sea chest.
+	bool stored = false;
+	if(ship && mode != CargoAccess_SeaChest)
+	{
+		if(ship->CanAddCargo(*myItem))
+		{
+			ship->AddCargo(*myItem);
+			stored = true;
+		}
+	}
+	else if((ship && mode == CargoAccess_SeaChest) || atHome)
+	{
+		if(CanAddToSeaChest(*myItem))
+		{
 			LockSeaChestForWrite().AddItem(*myItem);
 			m_tmSeaChestChange.Set();
 			UnlockSeaChest();
-		}
-		else
-		{
-			// Test the ship's inventory to see if there is room for the nu item.
-			if(!ship->CanAddCargo(*myItem))
-			{
-				delete myItem;
-				return;	// Ship cannot add the item to its cargo.
-			}
-
-			// Put the item into the cargo hold/fuel tank of the ship.
-			ship->AddCargo(*myItem);
+			stored = true;
 		}
 	}
-	else if(!IsAboardVehicle() &&
-			InIndustry() != IID_None &&
-			!SpawnCity().IsNull() &&
-			SpawnCity() == BdId() &&
-			FuzzyEquals(InIndustryLL().Longitude(), SpawnDevLL().Longitude()) &&
-			FuzzyEquals(InIndustryLL().Latitude(), SpawnDevLL().Latitude()))
-	{
-		// When in my home, I am accessing my sea chest.
-		// Test the sea chest to see if there is room for the nu item.
-		if(!CanAddToSeaChest(*myItem))
-		{
-			delete myItem;
-			return;	// Cannot add the item to my sea chest.
-		}
 
-		// Put the item into the my sea chest.
-		LockSeaChestForWrite().AddItem(*myItem);
-		m_tmSeaChestChange.Set();
-		UnlockSeaChest();
-	}
+	if(!stored)
+		AddGearItem(*myItem);
 
 	delete myItem;
-
-	// Take the item from my inventory.
-	ConsumeGear(pos, 1);
 }
 
 bool DaPerson::CanAddToSeaChest(const AuItem& iNew) const
@@ -15996,7 +16153,7 @@ bool DaPerson::IsSightTarget(const DaAtom* toWho) const
 void DaPerson::LoanBorrow(double amount)
 {
 	AuLegacyFinanceTransfer transfer(this);
-	if(amount <= 0)
+	if(!std::isfinite(amount) || amount <= 0.0)
 		return;
 	m_PersonLock.lockForWrite();
 	m_LoanBalance += amount;
@@ -16012,7 +16169,7 @@ void DaPerson::LoanBorrow(double amount)
 void DaPerson::LoanPay(double amount)
 {
 	AuLegacyFinanceTransfer transfer(this);
-	if(amount <= 0)
+	if(!std::isfinite(amount) || amount <= 0.0)
 		return;
 	m_PersonLock.lockForWrite();
 	m_LoanBalance -= amount;
@@ -16030,10 +16187,8 @@ void DaPerson::LoanPay(double amount)
 void DaPerson::CreditAccount(double amount)
 {
 	AuLegacyFinanceTransfer transfer(this);
-	if(amount == 0)
+	if(!std::isfinite(amount) || amount <= 0.0)
 		return;
-	if(amount < 0)
-		qDebug("CreditAccount amount is negative: %g. Why not use DebitAccount?", amount);
 	m_PersonLock.lockForWrite();
 	m_AccountBalance += amount;
 	if(m_AccountBalance < 0)	// Could happen when 'amount' is negative.
@@ -16054,7 +16209,7 @@ void DaPerson::CreditAccount(double amount)
 void DaPerson::DebitAccount(double amount)
 {
 	AuLegacyFinanceTransfer transfer(this);
-	if(amount == 0)
+	if(!std::isfinite(amount) || amount <= 0.0)
 		return;
 	m_PersonLock.lockForWrite();
 	m_AccountBalance -= amount;
@@ -18579,31 +18734,39 @@ void DaPerson::ArenaStatus()
 
 DaUnit* DaPerson::ParentControlAtom() const
 {
-	if(!IsOnLine())
+	if(!IsOnLine() || IsBodyDyingOrDead())
 		return 0;
 
 	// Check for pilot console; it's an easy test.
 	if(IsHelmStationPose())
 	{
 		DaVessel* ship = dynamic_cast<DaVessel*>(Parent());
-		if(ship)
-			return ship;
-		else
+		if(!ship || !ship->IsNormal())
 			return 0;					// Cannot be in control of anything else using pilot console.
+		if(const DaSc* sc = dynamic_cast<const DaSc*>(ship))
+		{
+			AuStation station;
+			if(!sc->Station(*this, station))
+				return 0;				// Must actually occupy a valid helm station on this spacecraft.
+			if(!sc->IsLegacyDebug() && !sc->InChainOfCommand(this) && !sc->IsCrewOrTroop(Id()))
+				return 0;
+		}
+		return ship;
 	}
 
 	// Animal parent is in my control until we permit passengers on animals. DaCreature is not tested because a citizen must be
 	// issued orders if it is carrying me and a person has their own free will if they are carrying me. Only animals are directly
 	// controlled by the rider.
 	DaAnimal* mount = dynamic_cast<DaAnimal*>(Parent());
-	if(mount)
+	if(mount && mount->IsNormal())
 		return mount;
 
 	// Vehicle requires a test to see if I am in a control seat so it is checked last.
 	DaVehicle* vehicle = dynamic_cast<DaVehicle*>(Parent());
-	if(vehicle)
+	if(vehicle && vehicle->IsNormal())
 	{
-		if(vehicle->IsControlSeat(VehicleSeatIndex()))
+		if(vehicle->IsControlSeat(VehicleSeatIndex()) &&
+				(!vehicle->IsClientControlledNoReset() || vehicle->IsControllerNoReset(Id())))
 			return vehicle;
 		else
 			return 0;					// Cannot be in control of anything else aboard a vehicle.
@@ -18714,6 +18877,9 @@ void DaPerson::Forage(quint8 quality, COMMODITYID cid, const AuFloraDNA& dna, qu
 {
 	if(InDesignEnvironment())
 		return;
+	if(m_tmLastForage.isValid() && m_tmLastForage.elapsed() < 500)
+		return;
+	m_tmLastForage.restart();
 	// We only get a seed when foraging from ground cover.
 	QString text;
 	if(cid != CID_Seed && (what == 0 || what == 1))
@@ -20250,6 +20416,8 @@ void DaPerson::TransporterSetLongLat(const AuGlobeLLF& ll)
 // Borrow 'amount' from the bank.
 void DaPerson::BankLoan(double amount, const AuId& opBd)
 {
+	if(!std::isfinite(amount) || amount <= 0.0)
+		return;
 	AuLegacyFinanceTransfer transfer(this);
 	if(InIndustry() != IID_Bank && InIndustry() != IID_Capitol)
 	{
@@ -20298,6 +20466,8 @@ void DaPerson::BankLoan(double amount, const AuId& opBd)
 // Pay 'amount' toward my current bank loan debt.
 void DaPerson::BankPay(double amount, const AuId& opBd)
 {
+	if(!std::isfinite(amount) || amount <= 0.0)
+		return;
 	AuLegacyFinanceTransfer transfer(this);
 	if(InIndustry() != IID_Bank && InIndustry() != IID_Capitol)
 	{
@@ -21252,6 +21422,8 @@ DaBd* DaPerson::BdPreview(const AuPoint& buildLoc, float zRotation)
 
 DaBd* DaPerson::BdOp(const AuId& opBd)
 {
+	if(g_Au.IsLegacyGeneration())
+		return 0;
 	if(!IsAtBd() && !IsInBd())
 		return 0;						// I am not at or in any buidling.
 	DaWorldLL* world = FindParentWorldInEnv();

@@ -17,6 +17,7 @@
 #include <QDateTime>
 #include <QMap>
 #include <QMutex>
+#include <QWaitCondition>
 #if defined(AUSTEAM)
 #include <steam_api.h>
 #endif	// AUSTEAM
@@ -42,6 +43,7 @@ public:
 	ACCOUNT								m_AccountType;			// Result on Success.
 	QString								m_ClientName;			// Client ip name making request.
 	quint32								m_ConfirmNum;			// Result on Success
+	QByteArray							m_SessionToken;			// Raw 256-bit token returned once on Success
 	QString								m_Name;
 	QByteArray							m_PassCrypt;			// SHA-1 hash of password
 	quint32								m_PlayerId;				// Result on Success
@@ -145,6 +147,7 @@ public:
 	ACCOUNT								m_AccountType;			// Result on Success.
 	QString								m_ClientName;			// Client ip name making request.
 	quint32								m_ConfirmNum;			// Result on Success
+	QByteArray							m_SessionToken;			// Raw 256-bit token returned once on Success
 	CSteamID							m_SteamId;
 	quint32								m_PlayerId;				// Result on Success
 	RESULT								m_Result;
@@ -211,6 +214,7 @@ class AuLogoutAttempt
 public:
 	QString			m_ClientName;		// Client ip name making request.
 	quint32			m_ConfirmNum;		// Confirmation number with request.
+	QByteArray		m_SessionToken;		// 256-bit session token with request.
 	quint32			m_PlayerId;			// Player id making the request.
 
 public:
@@ -218,11 +222,12 @@ public:
 	{
 	}
 
-	AuLogoutAttempt(quint32 playerId, quint32 confirmNum,
+	AuLogoutAttempt(quint32 playerId, quint32 confirmNum, const QByteArray& sessionToken,
 			const QString& clientName)
 	{
 		m_ClientName = clientName;
 		m_ConfirmNum = confirmNum;
+		m_SessionToken = sessionToken;
 		m_PlayerId = playerId;
 	}
 };
@@ -327,6 +332,7 @@ public:
 	ACCOUNT								m_AccountType;		// Result on Success.
 	QString								m_ClientName;		// Client ip name making request.
 	quint32								m_ConfirmNum;		// Confirmation number with request.
+	QByteArray							m_SessionToken;		// 256-bit session token with request.
 	bool								m_IsUnitQuery;		// True if unitId and canCreate wanted.
 	quint32								m_PlayerId;			// Player id making the request.
 	RESULT								m_Result;			// Result of db query.
@@ -343,11 +349,13 @@ public:
 		m_ServerId = 0;
 	}
 
-	AuLoginQuery(unsigned int serverId, quint32 playerId, quint32 confirmNum, bool isUnitQuery, const QString& clientName)
+	AuLoginQuery(unsigned int serverId, quint32 playerId, quint32 confirmNum, const QByteArray& sessionToken,
+			bool isUnitQuery, const QString& clientName)
 	{
 		m_AccountType = ACCT_Count;
 		m_ClientName = clientName;
 		m_ConfirmNum = confirmNum;
+		m_SessionToken = sessionToken;
 		m_IsUnitQuery = isUnitQuery;
 		m_PlayerId = playerId;
 		m_Result = Pending;
@@ -469,6 +477,7 @@ public:
 	QString			m_AvatarName[6];
 	QString			m_ClientName;		// Client ip name making request.
 	quint32			m_ConfirmNum;		// Confirmation number with request.
+	QByteArray		m_SessionToken;		// 256-bit session token with request.
 	RESULT			m_Result;			// Result of db query.
 	unsigned int	m_ServerId;			// DtLoginServer id making request.
 
@@ -480,11 +489,13 @@ public:
 		m_ServerId = 0;
 	}
 
-	AuQueryAccountAvatars(unsigned int serverId, const QString& clientName, quint32 accountId, quint32 confirmNum)
+	AuQueryAccountAvatars(unsigned int serverId, const QString& clientName, quint32 accountId, quint32 confirmNum,
+			const QByteArray& sessionToken)
 	{
 		m_AccountId = accountId;
 		m_ClientName = clientName;
 		m_ConfirmNum = confirmNum;
+		m_SessionToken = sessionToken;
 		m_Result = Pending;
 		m_ServerId = serverId;
 	}
@@ -499,6 +510,7 @@ public:
 		}
 		m_ClientName = c.m_ClientName;
 		m_ConfirmNum = c.m_ConfirmNum;
+		m_SessionToken = c.m_SessionToken;
 		m_Result = c.m_Result;
 		m_ServerId = c.m_ServerId;
 	}
@@ -514,6 +526,7 @@ public:	// Operators
 		}
 		m_ClientName = c.m_ClientName;
 		m_ConfirmNum = c.m_ConfirmNum;
+		m_SessionToken = c.m_SessionToken;
 		m_Result = c.m_Result;
 		m_ServerId = c.m_ServerId;
 		return *this;
@@ -591,6 +604,7 @@ class AuSetUnit
 public:
 	QString			m_ClientName;		// Client ip name making request.
 	quint32			m_ConfirmNum;		// Confirmation number with request.
+	QByteArray		m_SessionToken;		// 256-bit session token with request.
 	bool			m_IsDelete;			// true if this is a delete unit transaction
 	quint32			m_PlayerId;			// Player id making the request.
 	AuId			m_UnitId;			// New unit id.
@@ -603,10 +617,12 @@ public:
 		m_PlayerId = 0;
 	}
 
-	AuSetUnit(const QString& clientName, quint32 playerId, quint32 confirmNum, const AuId& unitId, bool isDelete)
+	AuSetUnit(const QString& clientName, quint32 playerId, quint32 confirmNum, const QByteArray& sessionToken,
+			const AuId& unitId, bool isDelete)
 	{
 		m_ClientName = clientName;
 		m_ConfirmNum = confirmNum;
+		m_SessionToken = sessionToken;
 		m_IsDelete = isDelete;
 		m_PlayerId = playerId;
 		m_UnitId = unitId;
@@ -784,7 +800,8 @@ public:
 	AuLoginServerApp(int& argc, char** argv);
 	~AuLoginServerApp();
 
-	void HandleSignal(int value);	// Handles a signal caught in main.cpp.
+	static void QueueSignal(int value);
+	void HandleSignal(int value);	// Handles a queued signal safely on the Qt event loop.
 
 	// Returns true if any of my queues have work for the db thread.
 	bool HasQueuedOperations() const;
@@ -817,6 +834,7 @@ protected:
 	void StartServer();
 
 protected slots:
+	void CheckPendingSignal();
 	void UpdateStats();
 
 private:
@@ -824,6 +842,7 @@ private:
 	QMap<QString, DhLoginServer>		m_ServerMap;			// Used by LoginMaster.
 	AuLoginServer						m_TcpServer;
 	quint16								m_AdvertisedPort;
+	QTimer*								m_SignalTimer;
 	QTimer*								m_timer;
 	DtLoginDb*							m_tLoginDb;
 	QDateTime							m_tmCheckIn;			// Last time checked in with Master.
@@ -832,6 +851,8 @@ private:
 public:
 	// Values used to queue database operations that need to be performed by the database thread.
 	mutable QMutex						m_LoginMutex;			// Guards all of these.
+	QWaitCondition						m_LoginWorkCond;		// Wakes DtLoginDb when new work arrives.
+	QWaitCondition						m_LoginResultCond;		// Wakes DtLoginServer threads when results resolve.
 	QVector<AuLoginAttempt>				m_LoginAttempts;
 	QVector<AuLoginQuery>				m_LoginQueries;
 #if defined(AUSTEAM)

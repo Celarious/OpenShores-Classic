@@ -1,9 +1,9 @@
 #include "aupasshash.h"
 //
+#include "auutil.h"
 #include <QCryptographicHash>
 #include <QList>
 #include <QPasswordDigestor>
-#include <QRandomGenerator>
 #include <QtGlobal>
 
 static const char* s_Prefix = "$pbkdf2-sha256$";
@@ -28,12 +28,7 @@ bool AuPassHash::IsProtected(const QByteArray& stored)
 
 bool AuPassHash::ConstantTimeEquals(const QByteArray& a, const QByteArray& b)
 {
-	if(a.size() != b.size())
-		return false;
-	unsigned char diff = 0;
-	for(int i=0; i<a.size(); i++)
-		diff |= (unsigned char)(a[i] ^ b[i]);
-	return diff == 0;
+	return AuUtil::ConstantTimeEquals(a, b);
 }
 
 QByteArray AuPassHash::Protect(const QByteArray& passCrypt)
@@ -41,9 +36,7 @@ QByteArray AuPassHash::Protect(const QByteArray& passCrypt)
 	if(passCrypt.isEmpty())
 		return QByteArray();
 
-	QByteArray salt(s_SaltBytes, 0);
-	for(int i=0; i<salt.size(); i++)
-		salt[i] = (char)QRandomGenerator::system()->bounded(256);
+	QByteArray salt = AuUtil::RandomBytes(s_SaltBytes);
 
 	const int iterations = Iterations();
 	QByteArray hash = QPasswordDigestor::deriveKeyPbkdf2(QCryptographicHash::Sha256, passCrypt, salt, iterations, s_HashBytes);
@@ -79,6 +72,14 @@ bool AuPassHash::Verify(const QByteArray& stored, const QByteArray& passCrypt)
 
 	QByteArray got = QPasswordDigestor::deriveKeyPbkdf2(QCryptographicHash::Sha256, passCrypt, salt, iterations, want.size());
 	return ConstantTimeEquals(got, want);
+}
+
+void AuPassHash::VerifyDummy(const QByteArray& passCrypt)
+{
+	static const QByteArray dummySalt = QByteArrayLiteral("OpenShoresDummySalt0");
+	const QByteArray input = passCrypt.isEmpty() ? QByteArray(20, '\0') : passCrypt;
+	QByteArray got = QPasswordDigestor::deriveKeyPbkdf2(QCryptographicHash::Sha256, input, dummySalt, Iterations(), s_HashBytes);
+	Q_UNUSED(got);
 }
 
 bool AuPassHash::NeedsUpgrade(const QByteArray& stored)

@@ -8447,6 +8447,8 @@ void DaBd::ProcessControlInput(const DiControlInputArray& aActiveControls, DaPer
 	Q_UNUSED(gearPos);
 	Q_UNUSED(chSelValue);
 	Q_UNUSED(msElapsed);
+	if(!sceneAtom || sceneAtom->IsBodyDead())
+		return;
 	for(int ic=0; ic<aActiveControls.count(); ic++)
 	{
 		const DiControlInput &ci = aActiveControls[ic];
@@ -8462,11 +8464,19 @@ void DaBd::ProcessControlInput(const DiControlInputArray& aActiveControls, DaPer
 
 		case CI_OpenCloseDoor:
 			if(cc != CONTROL_Client)
-				ToggleDoorState(*sceneAtom, ci.PanelId());
+			{
+				const double maxDist = ObstacleRadius() + 10.0 * FeetPerMeter();
+				if(sceneAtom->Parent() == this || DistanceToAtom2(sceneAtom, 0) <= maxDist * maxDist)
+					ToggleDoorState(*sceneAtom, ci.PanelId());
+			}
 			break;
 		case CI_LockUnlockDoor:
 			if(cc != CONTROL_Client)
-				ToggleDoorLock(*sceneAtom, ci.PanelId());
+			{
+				const double maxDist = ObstacleRadius() + 10.0 * FeetPerMeter();
+				if(sceneAtom->Parent() == this || DistanceToAtom2(sceneAtom, 0) <= maxDist * maxDist)
+					ToggleDoorLock(*sceneAtom, ci.PanelId());
+			}
 			break;
 		}
 	}

@@ -6,6 +6,7 @@
 #include "aulegacyshipsave.h"
 #include "audesign.h"
 #include "auglobal.h"
+#include "auutil.h"
 #include "dgdata.h"
 #include <QDebug>
 #include <QCryptographicHash>
@@ -35,7 +36,16 @@ public:
 	{
 		db.close(); db = QSqlDatabase(); QSqlDatabase::removeDatabase(name);
 	}
-	bool Open() { return db.open("audog", qEnvironmentVariable("AU_DB_PASSWORD", "Gold")); }
+	bool Open()
+	{
+		const QString dbPass = AuUtil::DatabasePassword();
+		if(dbPass.isEmpty())
+		{
+			qWarning("AU_DB_PASSWORD is not set; refusing to open auUniverse database.");
+			return false;
+		}
+		return db.open("audog", dbPass);
+	}
 	QSqlDatabase db;
 private:
 	QString name;

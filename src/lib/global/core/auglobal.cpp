@@ -14,6 +14,7 @@
 #endif
 #include <QDir>
 #include <QFile>
+#include <QRandomGenerator>
 #include <QString>
 #include <QTextStream>
 #include <algorithm>
@@ -552,10 +553,22 @@ void AuGlobal::Init(MODE mode, const QString& appName, const QString& company, D
 	m_EnableWorkerAI = true;
 }
 
+namespace
+{
+QString SanitizeLogMessage(const QString& message)
+{
+	QString sanitized = message;
+	sanitized.replace(QChar('\r'), QChar(' '));
+	sanitized.replace(QChar('\n'), QChar(' '));
+	return sanitized;
+}
+}
+
 // Adds a timestamped message to a log file.
 //static
 void AuGlobal::LogFile(FILE* fp, const QString& message)
 {
+	const QString safeMessage = SanitizeLogMessage(message);
 #if defined(Q_OS_WIN)
 	// Send the message out to text file on Windows.
 	QFile file;
@@ -573,9 +586,9 @@ void AuGlobal::LogFile(FILE* fp, const QString& message)
 		// Format a log message that includes a timestamp.
 		QTextStream ts(&file);
 #if defined(Q_OS_WIN)
-		ts << AuTime::Now().UTC().toString(Qt::ISODate) << ' ' << message << "\r\n";
+		ts << AuTime::Now().UTC().toString(Qt::ISODate) << ' ' << safeMessage << "\r\n";
 #else
-		ts << AuTime::Now().UTC().toString(Qt::ISODate) << ' ' << message << '\n';
+		ts << AuTime::Now().UTC().toString(Qt::ISODate) << ' ' << safeMessage << '\n';
 #endif
 		file.close();
 	}
@@ -585,6 +598,7 @@ void AuGlobal::LogFile(FILE* fp, const QString& message)
 //static
 void AuGlobal::Log(const QString& fileName, const QString& message)
 {
+	const QString safeMessage = SanitizeLogMessage(message);
 	// Append the message to the log file.
 	QFile file(fileName);
 	if(file.open(QIODevice::Append))
@@ -592,9 +606,9 @@ void AuGlobal::Log(const QString& fileName, const QString& message)
 		// Format a log message that includes a timestamp.
 		QTextStream ts(&file);
 #if defined(Q_OS_WIN)
-		ts << AuTime::Now().UTC().toString(Qt::ISODate) << ' ' << message << "\r\n";
+		ts << AuTime::Now().UTC().toString(Qt::ISODate) << ' ' << safeMessage << "\r\n";
 #else
-		ts << AuTime::Now().UTC().toString(Qt::ISODate) << ' ' << message << '\n';
+		ts << AuTime::Now().UTC().toString(Qt::ISODate) << ' ' << safeMessage << '\n';
 #endif
 		file.close();
 	}
@@ -612,14 +626,17 @@ void AuGlobal::SendMail(unsigned int idPlayer, unsigned int confirmNum, const Au
 			//msgType,
 			//(const char*)subject.toAscii(),
 			//(const char*)bodyText.toAscii());
-	if(!IsSceneSolo() && !TestConfirmationValidity(confirmNum))
+	QByteArray sessionToken;
+	if(!IsSceneSolo())
+		sessionToken = SessionToken();
+	if(!IsSceneSolo() && (!TestConfirmationValidity(confirmNum) || !AuUtil::IsValidSessionToken(sessionToken)))
 	{
 		if(m_LogMessages & LOG_Warning)
 		{
 			QString logmsg;
 			logmsg = QObject::tr("AuGlobal::SendMail - Invalid "
-					"confirmation number %1, player %2, fromAtom %3, fromName %4, "
-					"toAtom %5, msgType %6, subject %7, body size %8").arg(confirmNum)
+					"session credentials, player %1, fromAtom %2, fromName %3, "
+					"toAtom %4, msgType %5, subject %6, body size %7")
 					.arg(idPlayer).arg(idFromAtom.GetID()).arg(nameFrom).arg(idToAtom.GetID())
 					.arg(msgType).arg(subject).arg(bodyText.length());
 			Warning(logmsg);
@@ -663,6 +680,7 @@ void AuGlobal::SendMail(unsigned int idPlayer, unsigned int confirmNum, const Au
 	out << ver;								// into P_Message packet.
 	out << (quint32)idPlayer;				// NOTE: Only client inserts login
 	out << (quint32)confirmNum;				// info into P_Message packet.
+	out << sessionToken;
 	msg.Tx(out);
 	// Add the message packet to the transmit data stream.
 	// The DtMailClient thread will send it eventually.
@@ -695,14 +713,17 @@ void AuGlobal::SendBulkMail(unsigned int idPlayer, unsigned int confirmNum, cons
 		return;
 	}
 
-	if(!IsSceneSolo() && !TestConfirmationValidity(confirmNum))
+	QByteArray sessionToken;
+	if(!IsSceneSolo())
+		sessionToken = SessionToken();
+	if(!IsSceneSolo() && (!TestConfirmationValidity(confirmNum) || !AuUtil::IsValidSessionToken(sessionToken)))
 	{
 		if(m_LogMessages & LOG_Warning)
 		{
 			QString logmsg;
 			logmsg = QObject::tr("AuGlobal::SendBulkMail - Invalid "
-					"confirmation number %1, player %2, fromAtom %3, fromName %4, "
-					"toAtomCount %5, msgType %6, subject %7, body size %8").arg(confirmNum)
+					"session credentials, player %1, fromAtom %2, fromName %3, "
+					"toAtomCount %4, msgType %5, subject %6, body size %7")
 					.arg(idPlayer).arg(idFromAtom.GetID()).arg(nameFrom).arg(recipients.count())
 					.arg(msgType).arg(subject).arg(bodyText.length());
 			Warning(logmsg);
@@ -746,6 +767,7 @@ void AuGlobal::SendBulkMail(unsigned int idPlayer, unsigned int confirmNum, cons
 	out << ver;								// into P_Message packet.
 	out << (quint32)idPlayer;				// NOTE: Only client inserts login
 	out << (quint32)confirmNum;				// info into P_Message packet.
+	out << sessionToken;
 	msg.Tx(out);							// the message
 	recipients >> out;						// list of recipients
 	// Add the message packet to the transmit data stream.
@@ -759,14 +781,15 @@ void AuGlobal::SendBulkMail(unsigned int idPlayer, unsigned int confirmNum, cons
 
 // static
 // Only called by servers.
-bool AuGlobal::IsPlayerLoggedIn(unsigned int idPlayer, unsigned int confirmNum, AuId* pIdUnit, ACCOUNT* acctType, AuTime* expiry)
+bool AuGlobal::IsPlayerLoggedIn(unsigned int idPlayer, unsigned int confirmNum, const QByteArray& sessionToken,
+		AuId* pIdUnit, ACCOUNT* acctType, AuTime* expiry)
 {
-	if(!idPlayer)
+	if(!idPlayer || !AuUtil::IsValidSessionToken(sessionToken))
 		return false;
 	if(!TestConfirmationValidity(confirmNum))
 	{
-		QString logmsg = QObject::tr("warning: AuGlobal::IsPlayerLoggedIn - Invalid confirmation number %1, player %2")
-			.arg(confirmNum).arg(idPlayer);
+		QString logmsg = QObject::tr("warning: AuGlobal::IsPlayerLoggedIn - Invalid confirmation number, player %1")
+			.arg(idPlayer);
 		AuGlobal::LogFile(stderr, logmsg);
 		return false;
 	}
@@ -778,6 +801,7 @@ bool AuGlobal::IsPlayerLoggedIn(unsigned int idPlayer, unsigned int confirmNum, 
 	// This will be our return result.
 	bool isLoggedIn = false;
 	bool deferred;
+	int deferHops = 0;
 	do
 	{
 		// Connect to the login server.
@@ -788,17 +812,25 @@ bool AuGlobal::IsPlayerLoggedIn(unsigned int idPlayer, unsigned int confirmNum, 
 		if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 		{
 			// The connection attempt succeeded.
-			// Transmit the name and password to the server and wait for a reply.
-			// We also send the version so it can be verified right off.
-			QByteArray ba;
-			QDataStream out(&ba, QIODevice::WriteOnly);
-			out.setVersion(QDataStream::Qt_4_1);
-			if(pIdUnit && acctType && expiry)
-				out << (quint8)DtLoginServer::P_LoginQueryUnit;	// Want unit ids also
-			else
-				out << (quint8)DtLoginServer::P_LoginQuery;	// Want only login state
-			out << idPlayer;
-			out << confirmNum;
+			QByteArray innerBa;
+			{
+				QDataStream out(&innerBa, QIODevice::WriteOnly);
+				out.setVersion(QDataStream::Qt_4_1);
+				if(pIdUnit && acctType && expiry)
+					out << (quint8)DtLoginServer::P_LoginQueryUnit;	// Want unit ids also
+				else
+					out << (quint8)DtLoginServer::P_LoginQuery;	// Want only login state
+				out << idPlayer;
+				out << confirmNum;
+				out << sessionToken;
+			}
+			QByteArray ba = AuUtil::WrapInternalPacket((quint8)DtLoginServer::P_InternalPacket,
+					QByteArrayLiteral("login"), innerBa);
+			if(ba.isEmpty())
+			{
+				qWarning("AuGlobal::IsPlayerLoggedIn - AU_INTERNAL_SECRET is not set.");
+				break;
+			}
 			AuUtil::WritePacketSize(tcpSocket, ba.size());
 			tcpSocket.write(ba);
 			tcpSocket.waitForBytesWritten(10000);
@@ -896,7 +928,7 @@ bool AuGlobal::IsPlayerLoggedIn(unsigned int idPlayer, unsigned int confirmNum, 
 			}
 		}
 	}
-	while(deferred);
+	while(deferred && ++deferHops <= 3);
 	
 	// Return the final result.
 	return isLoggedIn;
@@ -904,8 +936,9 @@ bool AuGlobal::IsPlayerLoggedIn(unsigned int idPlayer, unsigned int confirmNum, 
 
 unsigned int AuGlobal::GenConfirmation()
 {
-	// Assign a random confirmation number, max 10m
-	unsigned int confirmNum = m_Dice.Roll(1,10000000);
+	// Assign a CSPRNG random confirmation number, max 10m (kept for legacy wire/NetCryptKey compatibility;
+	// session authentication uses the 256-bit CSPRNG session_token).
+	unsigned int confirmNum = static_cast<unsigned int>(QRandomGenerator::system()->bounded(1, 10000001));
 
 	// Do some things to this random number so we can readily identify a fake.
 	confirmNum |= 0x00000010;	// Bit 4 is always 1.
@@ -1344,6 +1377,7 @@ bool AuGlobal::ListPlayerUnits(const AuId& unitId, AuId* idUnits)
 	// This will be our return result.
 	bool unitsFound = false;
 	bool deferred;
+	int deferHops = 0;
 	do
 	{
 		// Connect to the login server.
@@ -1354,13 +1388,20 @@ bool AuGlobal::ListPlayerUnits(const AuId& unitId, AuId* idUnits)
 		if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 		{
 			// The connection attempt succeeded.
-			// Transmit the name and password to the server and wait for a reply.
-			// We also send the version so it can be verified right off.
-			QByteArray ba;
-			QDataStream out(&ba, QIODevice::WriteOnly);
-			out.setVersion(QDataStream::Qt_4_1);
-			out << (quint8)DtLoginServer::P_UnitQuery;
-			out << unitId;
+			QByteArray innerBa;
+			{
+				QDataStream out(&innerBa, QIODevice::WriteOnly);
+				out.setVersion(QDataStream::Qt_4_1);
+				out << (quint8)DtLoginServer::P_UnitQuery;
+				out << unitId;
+			}
+			QByteArray ba = AuUtil::WrapInternalPacket((quint8)DtLoginServer::P_InternalPacket,
+					QByteArrayLiteral("login"), innerBa);
+			if(ba.isEmpty())
+			{
+				qWarning("AuGlobal::ListPlayerUnits - AU_INTERNAL_SECRET is not set.");
+				break;
+			}
 			AuUtil::WritePacketSize(tcpSocket, ba.size());
 			tcpSocket.write(ba);
 			tcpSocket.waitForBytesWritten(10000);
@@ -1438,7 +1479,7 @@ bool AuGlobal::ListPlayerUnits(const AuId& unitId, AuId* idUnits)
 			}
 		}
 	}
-	while(deferred);
+	while(deferred && ++deferHops <= 3);
 	
 	// Return the final result.
 	return unitsFound;

@@ -375,6 +375,7 @@ private:
 	AuElapsedTimer						m_tmLastMoveSControl;	// Time last swivel (turn Z) control received.
 	AuElapsedTimer						m_tmLastMoveVControl;	// Time last vertical control received.
 	AuElapsedTimer						m_tmLastWeaponFired;	// Time last fired for rate-of-fire.
+	AuElapsedTimer						m_tmLastForage;			// Time last forage completed for rate limiting.
 
 private:
 	mutable QReadWriteLock				m_GearLock;

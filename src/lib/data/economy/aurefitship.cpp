@@ -77,23 +77,22 @@ const AuRefitShip& AuRefitShip::operator=(const AuRefitShip& c)
 	return *this;
 }
 
-const AuRefitShip& AuRefitShip::operator==(const AuRefitShip& c)
+bool AuRefitShip::operator==(const AuRefitShip& c) const
 {
-	m_Armor = c.m_Armor;
-	m_Bays = c.m_Bays;
-	m_Capacitor = c.m_Capacitor;
-	m_CryoBerths = c.m_CryoBerths;
-	m_FTLDrives = c.m_FTLDrives;
-	m_Fuel = c.m_Fuel;
-	m_Hold = c.m_Hold;
-	m_LifeSupport = c.m_LifeSupport;
-	m_ManeuverDrive = c.m_ManeuverDrive;
-	m_MinQ = c.m_MinQ;
-	m_PowerPlant = c.m_PowerPlant;
-	m_Sensor = c.m_Sensor;
-	m_Shield = c.m_Shield;
-	m_Skeleton = c.m_Skeleton;
-	return *this;
+	return m_Armor == c.m_Armor &&
+		m_Bays == c.m_Bays &&
+		m_Capacitor == c.m_Capacitor &&
+		m_CryoBerths == c.m_CryoBerths &&
+		m_FTLDrives == c.m_FTLDrives &&
+		m_Fuel == c.m_Fuel &&
+		m_Hold == c.m_Hold &&
+		m_LifeSupport == c.m_LifeSupport &&
+		m_ManeuverDrive == c.m_ManeuverDrive &&
+		m_MinQ == c.m_MinQ &&
+		m_PowerPlant == c.m_PowerPlant &&
+		m_Sensor == c.m_Sensor &&
+		m_Shield == c.m_Shield &&
+		m_Skeleton == c.m_Skeleton;
 }
 
 void AuRefitShip::operator>>(QDataStream& out) const
@@ -126,27 +125,54 @@ void AuRefitShip::operator>>(QDataStream& out) const
 
 void AuRefitShip::operator<<(QDataStream& in)
 {
+	m_Bays.clear();
+	m_FTLDrives.clear();
+	static const quint16 c_MaxRefitSystems = 1024;
 	in >> m_Armor;
-	quint16 bays;
+	quint16 bays = 0;
 	in >> bays;
-	while(bays--)
+	if(in.status() != QDataStream::Ok || bays > c_MaxRefitSystems)
 	{
+		in.setStatus(QDataStream::ReadCorruptData);
+		return;
+	}
+	for(quint16 i = 0; i < bays; ++i)
+	{
+		if(in.status() != QDataStream::Ok || in.atEnd())
+		{
+			in.setStatus(QDataStream::ReadCorruptData);
+			return;
+		}
 		quint16 id;
 		quint32 vol;
 		in >> id;
 		in >> vol;
+		if(in.status() != QDataStream::Ok)
+			return;
 		m_Bays.insert(id, vol);
 	}
 	in >> m_Capacitor;
 	in >> m_CryoBerths;
-	quint16 ftlDrives;
+	quint16 ftlDrives = 0;
 	in >> ftlDrives;
-	while(ftlDrives--)
+	if(in.status() != QDataStream::Ok || ftlDrives > c_MaxRefitSystems)
 	{
+		in.setStatus(QDataStream::ReadCorruptData);
+		return;
+	}
+	for(quint16 i = 0; i < ftlDrives; ++i)
+	{
+		if(in.status() != QDataStream::Ok || in.atEnd())
+		{
+			in.setStatus(QDataStream::ReadCorruptData);
+			return;
+		}
 		quint16 id;
 		quint32 vol;
 		in >> id;
 		in >> vol;
+		if(in.status() != QDataStream::Ok)
+			return;
 		m_FTLDrives.insert(id, vol);
 	}
 	in >> m_Fuel;

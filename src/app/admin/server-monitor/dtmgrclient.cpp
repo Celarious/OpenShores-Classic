@@ -73,6 +73,7 @@ DtMgrClient::DtMgrClient(QObject* parent) : QThread(parent)
 	// Comm
 	m_BytesRx = 0;
 	m_BytesTx = 0;
+	m_isAuthenticated = false;
 	m_isConnected = false;
 	m_PacketSize = 0;
 	m_PacketSizeBytesLeft = 0;
@@ -107,6 +108,14 @@ void DtMgrClient::run()
 	//connect(&tcpSocket, SIGNAL(readyRead()), SLOT(RxData()));
 	//connect(&tcpSocket, SIGNAL(error(QAbstractSocket::SocketError)), SLOT(NetworkError(QAbstractSocket::SocketError)));
 
+	m_isAuthenticated = false;
+	if(AuUtil::ManagerChannelSecret().isEmpty())
+	{
+		emit ConnectionFailed(tr("AU_MGR_SECRET is not set; cannot authenticate to %1:%2")
+			.arg(m_ConnectionName).arg(m_ConnectionPort));
+		return;
+	}
+
 	// Connect to server.
 	tcpSocket.abort();
 	tcpSocket.connectToHost(m_ConnectionName, m_ConnectionPort);
@@ -123,48 +132,42 @@ void DtMgrClient::run()
 	emit Connected();
 	//qDebug() << "DtMgrClient::run connected to" << m_ConnectionName << "port" << m_ConnectionPort;
 
-	// Send connection packet that MUST be fist.
-	{
-		QByteArray ba;
-		QDataStream out(&ba, QIODevice::WriteOnly);
-		out.setVersion(QDataStream::Qt_4_1);
-		out << (quint8)DtMgrChannelPacket::P_Connect;
-		out << (quint32)AuId::Haxus().GetID();
-		QueuePacket(ba);
-	}
-
 	while(m_isConnected && tcpSocket.state() == QAbstractSocket::ConnectedState && !tcpSocket.waitForDisconnected(10))
 	{
-		// Send anything that's ready to go.
-		TxData(tcpSocket);
-
-		// Pull in any data that is waiting for us.
+		// Pull in any data that is waiting for us (including the initial P_Challenge).
 		// Note: If we wait for the signal, it appears to come from the gui
 		// thread, which causes us grief. It's better for us to get the data
 		// when it's there.
 		RxData(tcpSocket);
 
-		// Poll for status.
-		if(m_PollInterval && m_PollTime.elapsed() >= m_PollInterval)
+		if(m_isAuthenticated)
 		{
-			if(m_PollMode == 0)
+			// Send anything that's ready to go.
+			TxData(tcpSocket);
+
+			// Poll for status.
+			if(m_PollInterval && m_PollTime.elapsed() >= m_PollInterval)
 			{
-				// Repeating polls to monitor the server.
-				if(!m_PollAwaitingReply)
+				if(m_PollMode == 0)
 				{
-					Poll();
-					m_PollAwaitingReply = true;
+					// Repeating polls to monitor the server.
+					if(!m_PollAwaitingReply)
+					{
+						Poll();
+						m_PollAwaitingReply = true;
+					}
 				}
-			}
-			else
-			{
-				// One single poll to request information.
-				Poll();
-				m_PollInterval = 0;
+				else
+				{
+					// One single poll to request information.
+					Poll();
+					m_PollInterval = 0;
+				}
 			}
 		}
 	}
 
+	m_isAuthenticated = false;
 	m_isConnected = false;
 	//qDebug("DtMgrClient::run - Disconnected.");
 }
@@ -244,7 +247,7 @@ void DtMgrClient::TxData(QTcpSocket& tcpSocket)
 	m_TcpBufferLock.unlock();
 }
 
-bool DtMgrClient::ReadPacket(const QByteArray& ba, QTcpSocket& /*tcpSocket*/)
+bool DtMgrClient::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 {
 	QDataStream block(ba);
 	block.setVersion(QDataStream::Qt_4_1);
@@ -257,6 +260,30 @@ bool DtMgrClient::ReadPacket(const QByteArray& ba, QTcpSocket& /*tcpSocket*/)
 	// This cast generates a handy warning when an enum value is forgotten.
 	switch((DtMgrChannelPacket::PACKET)ptype)
 	{
+	case DtMgrChannelPacket::P_Challenge:
+		{
+			QByteArray nonce;
+			block >> nonce;
+			const QByteArray proof = AuUtil::ComputeManagerAuthProof(AuUtil::ManagerChannelSecret(), nonce);
+			if(block.status() != QDataStream::Ok || nonce.size() != 32 || proof.isEmpty())
+			{
+				emit ConnectionFailed(tr("Manager authentication failed for %1:%2")
+					.arg(m_ConnectionName).arg(m_ConnectionPort));
+				return false;
+			}
+
+			QByteArray connectPkt;
+			QDataStream out(&connectPkt, QIODevice::WriteOnly);
+			out.setVersion(QDataStream::Qt_4_1);
+			out << (quint8)DtMgrChannelPacket::P_Connect;
+			out << proof;
+			m_BytesTx += AuUtil::WritePacketSize(tcpSocket, connectPkt.size());
+			m_BytesTx += tcpSocket.write(connectPkt);
+			tcpSocket.waitForBytesWritten(5000);
+			m_isAuthenticated = true;
+		}
+		break;
+
 	case DtMgrChannelPacket::P_MemoryUsage:
 		{
 			QStringList memrpt;

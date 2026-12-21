@@ -45,18 +45,205 @@
 #include "dtccpacket.h"
 #include "hashpack.h"
 #include <QDataStream>
+#include <QImageReader>
 #include <QUdpSocket>
 #include <QVariant>
 #include <cmath>
 #include <memory>
 #include <vector>
 
+namespace
+{
+const int kMaxOpenChannelsPerConnection = 128;
+const int kMaxSquelchIdsPerConnection = 4096;
+const int kMaxClientChatTextLength = 2048;
+const int kMaxChatContinuedPerWindow = 20;
+const qint64 kChatContinuedWindowMs = 5000;
+
+// Reads a QDataStream-serialized QImage while validating header dimensions BEFORE
+// allocating or decompressing pixel buffers (defeats PNG decompression bombs).
+bool ReadBoundedImage(QDataStream& in, QImage& out, int minDim, int maxDim)
+{
+	qint32 isNonNull = 0;
+	in >> isNonNull;
+	if(in.status() != QDataStream::Ok)
+		return false;
+	if(isNonNull == 0)
+	{
+		out = QImage();
+		return true;
+	}
+	QIODevice* dev = in.device();
+	if(!dev)
+		return false;
+	QImageReader reader(dev);
+	const QSize sz = reader.size();
+	if(!sz.isValid() || sz.width() < minDim || sz.height() < minDim ||
+			sz.width() > maxDim || sz.height() > maxDim)
+	{
+		in.setStatus(QDataStream::ReadCorruptData);
+		return false;
+	}
+	QImage decoded;
+	if(!reader.read(&decoded) || decoded.isNull() ||
+			decoded.width() < minDim || decoded.height() < minDim ||
+			decoded.width() > maxDim || decoded.height() > maxDim)
+	{
+		in.setStatus(QDataStream::ReadCorruptData);
+		return false;
+	}
+	out = decoded.convertToFormat(QImage::Format_ARGB32);
+	return !out.isNull();
+}
+
+bool IsClientChatTypeAllowed(AuCommPacket::TYPE type, AuDef::ACCOUNT accountType)
+{
+	switch(type)
+	{
+	case AuCommPacket::Announcement:
+		return AcctIsArchitect(accountType);
+	case AuCommPacket::Silverwill:
+		return AcctIsAgent(accountType);
+
+	case AuCommPacket::Accept:
+	case AuCommPacket::AcceptAvatar:
+	case AuCommPacket::AcceptBarter:
+	case AuCommPacket::AcceptBerthCrew:
+	case AuCommPacket::AcceptBerthOfficer:
+	case AuCommPacket::AcceptBerthPassenger:
+	case AuCommPacket::AcceptBerthTroop:
+	case AuCommPacket::AcceptInviteToEmpire:
+	case AuCommPacket::AcceptPickupShipment:
+	case AuCommPacket::AcceptRefit:
+	case AuCommPacket::AcceptRepairAll:
+	case AuCommPacket::AcceptRepairSystem:
+	case AuCommPacket::AcceptTeleport:
+	case AuCommPacket::AcceptUpgradeInstall:
+	case AuCommPacket::Auction:
+	case AuCommPacket::BeamAtom:
+	case AuCommPacket::BeamCoordinate:
+	case AuCommPacket::BeamOver:
+	case AuCommPacket::BeamPlanet:
+	case AuCommPacket::BeamShip:
+	case AuCommPacket::BeamTransporter:
+	case AuCommPacket::BeamVehicleAtom:
+	case AuCommPacket::BeamVehicleCoordinate:
+	case AuCommPacket::BeamVehiclePlanet:
+	case AuCommPacket::BeamVehicleShip:
+	case AuCommPacket::BeamVehicleTransporter:
+	case AuCommPacket::Bid:
+	case AuCommPacket::BidBarter:
+	case AuCommPacket::BidPickupShipment:
+	case AuCommPacket::BoardCrew:
+	case AuCommPacket::BoardCryo:
+	case AuCommPacket::BoardOfficers:
+	case AuCommPacket::BoardPassengers:
+	case AuCommPacket::BoardTroops:
+	case AuCommPacket::Chat:
+	case AuCommPacket::ChatContinued:
+	case AuCommPacket::ChoicePicked:
+	case AuCommPacket::CitizenOrder:
+	case AuCommPacket::CitizenPosture:
+	case AuCommPacket::CitySurrenderAccepted:
+	case AuCommPacket::CitySurrenderOffered:
+	case AuCommPacket::Combine:
+	case AuCommPacket::CryoBoarded:
+	case AuCommPacket::CryoDebarked:
+	case AuCommPacket::DebarkCryo:
+	case AuCommPacket::DebarkPassengers:
+	case AuCommPacket::Detonate:
+	case AuCommPacket::DiplomaticMessage:
+	case AuCommPacket::ForSale:
+	case AuCommPacket::HailReply:
+	case AuCommPacket::HailRequest:
+	case AuCommPacket::InviteTeleport:
+	case AuCommPacket::InviteToEmpire:
+	case AuCommPacket::Jettison:
+	case AuCommPacket::MissionNew:
+	case AuCommPacket::MissionOrderAdd:
+	case AuCommPacket::MissionOrderInsert:
+	case AuCommPacket::MissionOrderNew:
+	case AuCommPacket::MissionProperty:
+	case AuCommPacket::OfferAvatar:
+	case AuCommPacket::OfferTEU:
+	case AuCommPacket::OpenTEU:
+	case AuCommPacket::PassengersBoarded:
+	case AuCommPacket::PassengersDebarked:
+	case AuCommPacket::RequestBerthAny:
+	case AuCommPacket::RequestBerthCaptain:
+	case AuCommPacket::RequestBerthCaptainSlot:
+	case AuCommPacket::RequestBerthCrew:
+	case AuCommPacket::RequestBerthOfficer:
+	case AuCommPacket::RequestBerthPassenger:
+	case AuCommPacket::RequestBerthTroop:
+	case AuCommPacket::RequestExterminator:
+	case AuCommPacket::RequestHelp:
+	case AuCommPacket::RequestHouseKeeping:
+	case AuCommPacket::RequestInventory:
+	case AuCommPacket::RequestRefit:
+	case AuCommPacket::RequestRepairAll:
+	case AuCommPacket::RequestRepairSystem:
+	case AuCommPacket::RequestUpgradeSystem:
+	case AuCommPacket::RevokeBid:
+	case AuCommPacket::SolicitAllSales:
+	case AuCommPacket::SolicitAmmoSales:
+	case AuCommPacket::SolicitArmorSales:
+	case AuCommPacket::SolicitConstructionMaterialSales:
+	case AuCommPacket::SolicitFoodSales:
+	case AuCommPacket::SolicitFuelSales:
+	case AuCommPacket::SolicitItemSales:
+	case AuCommPacket::SolicitMedSales:
+	case AuCommPacket::SolicitMiscSales:
+	case AuCommPacket::SolicitNaturalResourceSales:
+	case AuCommPacket::SolicitPartsSales:
+	case AuCommPacket::SolicitPatentSales:
+	case AuCommPacket::SolicitShipments:
+	case AuCommPacket::SolicitTechSales:
+	case AuCommPacket::SolicitToolSales:
+	case AuCommPacket::SolicitWeaponSales:
+	case AuCommPacket::SpotTargetOrTerrain:
+		return true;
+
+	default:
+		return false;
+	}
+}
+
+bool PacketHasSenderEmpireField(AuCommPacket::TYPE type)
+{
+	switch(type)
+	{
+	case AuCommPacket::HailRequest:
+	case AuCommPacket::InviteToEmpire:
+	case AuCommPacket::MissionNew:
+	case AuCommPacket::MissionOrderAdd:
+	case AuCommPacket::MissionOrderInsert:
+	case AuCommPacket::MissionOrderNew:
+	case AuCommPacket::MissionProperty:
+	case AuCommPacket::RequestBerthAny:
+	case AuCommPacket::RequestBerthCaptain:
+	case AuCommPacket::RequestBerthCaptainSlot:
+	case AuCommPacket::RequestBerthCrew:
+	case AuCommPacket::RequestBerthOfficer:
+	case AuCommPacket::RequestBerthPassenger:
+	case AuCommPacket::RequestBerthTroop:
+	case AuCommPacket::CitySurrenderOffered:
+	case AuCommPacket::CitySurrenderAccepted:
+		return true;
+	default:
+		return false;
+	}
+}
+}
+
 DtChatChannel::DtChatChannel(int socketDesc, QObject* parent) : QThread(parent)//, m_semAlive(1)
 {
-	m_AccountType = ACCT_Active;
+	m_AccountType = ACCT_Count;
 	m_BadPackets = 0;
 	m_BdDesignsRequested = false;
 	m_BytesRx = 0;
+	m_ChatContinuedCount = 0;
+	m_Authenticated = false;
 	m_BytesTx = 0;
 	m_confirmNum = 0;
 	m_DesignStudioMode = DaDesignBase::InvalidMode;
@@ -284,6 +471,13 @@ void DtChatChannel::run()
 		// Check to see if the login server still thinks this guy is logged in.
 		if(!gp_AuGlobal)
 			break;
+		if(!m_Authenticated && m_tmConnect.ElapsedSec() >= 30)
+		{
+			g_Au.LogConnect(auSceneServerApp->LoginName(),
+					tr("CHAT: DISCONNECT! Pre-auth timeout from %1.").arg(peerAddr));
+			tcpSocket.disconnectFromHost();
+			break;
+		}
 		if(!tmLoginCheck.isValid() || tmLoginCheck.elapsed()/d_MSecPerSec > loginCheckInterval)
 		{
 			CheckLoginStatus();
@@ -299,6 +493,7 @@ void DtChatChannel::run()
 				tcpSocket.disconnectFromHost();
 			if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 				tcpSocket.waitForDisconnected(10000);
+			break;
 		}
 
 		// Drain received data before waiting again. Waiting for disconnection can
@@ -316,18 +511,30 @@ void DtChatChannel::run()
 void DtChatChannel::RxData(QTcpSocket& tcpSocket)
 {
 	//qDebug("DtChatChannel::RxData");
-	while(tcpSocket.bytesAvailable())
+	while(tcpSocket.bytesAvailable() && !m_Disconnect)
 	{
 		if(!m_PacketSize || m_PacketSizeBytesLeft)
 		{
 			int packetSizeBytesRead = AuUtil::ReadPacketSize(tcpSocket, m_PacketSize, m_PacketSizeBytesLeft);
 			if(m_PacketSizeBytesLeft)
+			{
+				if(tcpSocket.bytesAvailable() >= m_PacketSizeBytesLeft)
+					continue;
 				break;					// We don't have all of the packet size bytes yet.
+			}
 			m_BytesRx += packetSizeBytesRead;
 		}
 
-		if(!m_PacketSize)
+		const quint32 maxChatPacketSize = m_Authenticated
+			? quint32(AuLegacyStudioProtocol::MaximumPacketBytes + 1)
+			: quint32(256 * 1024);
+		if(!m_PacketSize || m_PacketSize > maxChatPacketSize)
 		{
+			g_Au.LogConnect(auSceneServerApp->LoginName(),
+					QString("CHAT: DISCONNECT! Rejected invalid/oversized packet size %1 from %2.")
+					.arg(m_PacketSize).arg(tcpSocket.peerAddress().toString()));
+			m_BadPackets++;
+			m_PacketSize = 0;
 			tcpSocket.abort();
 			Disconnect();
 			return;
@@ -356,8 +563,8 @@ void DtChatChannel::RxData(QTcpSocket& tcpSocket)
 			{
 				tcpSocket.abort(); Disconnect(); return;
 			}
-			tcpSocket.setReadBufferSize(type == DtChatChannelPacket::PD_LegacySc
-				|| type == DtChatChannelPacket::PD_LegacyStudio ? m_PacketSize : 0);
+			const qint64 bufSize = m_PacketSize > 64 * 1024 ? qint64(m_PacketSize) : qint64(64 * 1024);
+			tcpSocket.setReadBufferSize(bufSize);
 		}
 
 		// Wait until all of the bytes arrive.
@@ -376,6 +583,8 @@ void DtChatChannel::RxData(QTcpSocket& tcpSocket)
 void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 {
 	//qDebug("DtChatChannel::ReadPacket - %d bytes rx'd", ba.count());
+	if(m_Disconnect || ba.isEmpty())
+		return;
 	QDataStream block(ba);
 	block.setVersion(QDataStream::Qt_4_1);
 
@@ -384,6 +593,21 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 	// The first byte is always the packet type.
 	quint8 type;
 	block >> type;
+	if(block.status() != QDataStream::Ok)
+	{
+		m_BadPackets++;
+		Disconnect();
+		return;
+	}
+	if(!m_Authenticated && type != DtChatChannelPacket::PC_Connect)
+	{
+		g_Au.LogConnect(auSceneServerApp->LoginName(),
+				QString("CHAT: DISCONNECT! Rejected pre-auth packet type %1 from %2.")
+				.arg(type).arg(tcpSocket.peerAddress().toString()));
+		m_BadPackets++;
+		Disconnect();
+		return;
+	}
 	switch((DtChatChannelPacket::PACKET)type)	// Generate warning when enum forgotten.
 	{
 	case DtChatChannelPacket::PD_LegacySc:
@@ -571,11 +795,12 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		{
 			quint8 doWhat;
 			block >> doWhat;
-			if(doWhat == 0)
+			if(block.status() == QDataStream::Ok && doWhat == 0)
 			{
-				double amt;
+				double amt = 0.0;
 				block >> amt;
-				m_I->PayInsurer(amt);
+				if(block.status() == QDataStream::Ok && std::isfinite(amt) && amt > 0.0)
+					m_I->PayInsurer(amt);
 			}
 		}
 		break;
@@ -601,21 +826,25 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		// Client will send this packet more than once when they have created a nu character. The first time the unit id will
 		// be 0. After their nu emperor/character is created, the client will send me another PC_Connect packet with the unit id.
 		{
-			// Read player id and login confirmation number from packet.
+			// Read player id, confirmation number, and session token from packet.
 			quint32 idPlayer, confirmNum;
+			QByteArray sessionToken;
 			AuId idUnit;
 			block >> idPlayer;
 			block >> confirmNum;
+			block >> sessionToken;
 			block >> idUnit;
 			//qDebug("PC_Connect: player %d unitId %d", idPlayer, idUnit.GetID());
 
 			AuId idUnits[6];
 			ACCOUNT acctType;
 			AuTime acctExpiry;
-			if(g_Au.IsPlayerLoggedIn(idPlayer, confirmNum, idUnits, acctType, acctExpiry))
+			if(block.status() == QDataStream::Ok &&
+					g_Au.IsPlayerLoggedIn(idPlayer, confirmNum, sessionToken, idUnits, acctType, acctExpiry))
 			{
 				m_AccountType = acctType;
 				m_confirmNum = confirmNum;
+				m_SessionToken = sessionToken;
 				m_idPlayer = idPlayer;
 
 				// Emit a signal to insure no other channels are open to the player.
@@ -682,11 +911,13 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 
 					if(m_UnitName.isEmpty())
 					{
-						logmsg = tr("CHAT: DISCONNECT! Player %2 confirm %3, NO PERSON NAME.").arg(idPlayer).arg(confirmNum);
+						logmsg = tr("CHAT: DISCONNECT! Player %1, NO PERSON NAME.").arg(idPlayer);
 						g_Au.LogConnect(auSceneServerApp->LoginName(), logmsg);
 
+						m_Authenticated = false;
 						m_AccountType = ACCT_Count;
 						m_confirmNum = 0;
+						m_SessionToken.clear();
 						m_idPlayer = 0;
 						m_I->SetAvatarId(AuId());
 						Disconnect();
@@ -694,15 +925,17 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 					}
 				}
 
+				m_Authenticated = true;
+
 				if(disconnectTime.IsNull())
-					logmsg = tr("CHAT: Connect player %2 confirm %3 unit %4 %5 type %6.")
+					logmsg = tr("CHAT: Connect player %1 unit %2 %3 type %4.")
 						.arg(idPlayer)
-						.arg(confirmNum).arg(UnitId().GetID()).arg(m_UnitName)
+						.arg(UnitId().GetID()).arg(m_UnitName)
 						.arg(AcctTypeName(acctType));
 				else
-					logmsg = tr("CHAT: Connect player %2 confirm %3 unit %4 %5 type %6 disconnectTime %7.")
+					logmsg = tr("CHAT: Connect player %1 unit %2 %3 type %4 disconnectTime %5.")
 						.arg(idPlayer)
-						.arg(confirmNum).arg(UnitId().GetID()).arg(m_UnitName)
+						.arg(UnitId().GetID()).arg(m_UnitName)
 						.arg(AcctTypeName(acctType))
 						.arg(disconnectTime.UTC().toString());
 				g_Au.LogConnect(auSceneServerApp->LoginName(), logmsg);
@@ -734,13 +967,15 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			}
 			else
 			{
+				m_Authenticated = false;
 				m_AccountType = ACCT_Count;
 				m_confirmNum = 0;
+				m_SessionToken.clear();
 				m_idPlayer = 0;
 				m_I->SetAvatarId(AuId());
 				Disconnect();
 
-				logmsg = tr("CHAT: DISCONNECT! Chat Connect failed: player %2 confirm %3").arg(idPlayer).arg(confirmNum);
+				logmsg = tr("CHAT: DISCONNECT! Chat Connect failed: player %1").arg(idPlayer);
 				g_Au.LogConnect(auSceneServerApp->LoginName(), logmsg);
 			}
 		}
@@ -756,18 +991,21 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 
 	case DtChatChannelPacket::PC_SquelchUpdate:	// Squelch list (hash)
 		{
-			quint16 n;
+			quint16 n = 0;
 			AuId key;
-			bool val;
+			bool val = false;
 
 			QWriteLocker squelchLock(&m_rwSquelchIds);
 			m_SquelchIds.clear();
 			block >> n;
-			while(n--)
+			if(n > kMaxSquelchIdsPerConnection)
+				n = kMaxSquelchIdsPerConnection;
+			while(n-- && block.status() == QDataStream::Ok && !block.atEnd())
 			{
 				block >> key;
 				block >> val;
-				m_SquelchIds.insert(pair<AuId, bool>(key, val));
+				if(block.status() == QDataStream::Ok)
+					m_SquelchIds.insert(pair<AuId, bool>(key, val));
 			}
 
 			// Prevent dumb users from squelching themself.
@@ -783,10 +1021,11 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			block >> idSquelch;
 
 			// Prevent dumb users from squelching themself.
-			if(idSquelch != UnitId())
+			if(block.status() == QDataStream::Ok && idSquelch != UnitId())
 			{
 				QWriteLocker squelchLock(&m_rwSquelchIds);
-				m_SquelchIds.insert(pair<AuId, bool>(idSquelch, false));
+				if(m_SquelchIds.size() < (size_t)kMaxSquelchIdsPerConnection)
+					m_SquelchIds.insert(pair<AuId, bool>(idSquelch, false));
 			}
 		}
 		break;
@@ -805,40 +1044,12 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 
 	case DtChatChannelPacket::PS_StorySubmission:
-		{
-			quint8 doWhat;
-
-			block >> doWhat;
-
-			switch(doWhat)
-			{
-			case 0:		// Receive a script.
-				{
-					AuScript script;
-					AuId forWho;
-
-					block >> forWho;
-					block >> script;
-
-					m_I->StoryScriptSubmitted(forWho, script);
-				}
-				break;
-
-			case 1:		// Clear custom script.
-				{
-					AuId forWho;
-
-					block >> forWho;
-
-					m_I->StoryClearScript(forWho);
-				}
-				break;
-
-			default:
-				qWarning() << "HACKER WARNING! DtChatChannel::ReadPacket" << UnitId() << "PS_StorySubmission bad doWhat" << doWhat;
-				break;
-			}
-		}
+		// Disabled: custom story script submission is an unused legacy feature and must not deserialize or attach untrusted scripts.
+		g_Au.LogConnect(auSceneServerApp->LoginName(),
+				QString("CHAT: DISCONNECT! Rejected disabled PS_StorySubmission from player %1 unit %2.")
+				.arg(m_idPlayer).arg(UnitId().GetID()));
+		m_BadPackets++;
+		Disconnect();
 		break;
 
 	case DtChatChannelPacket::PZ_ResetStory:
@@ -902,7 +1113,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 
 	case DtChatChannelPacket::PZ_AgentBits:
-		if(AcctIsAgent(m_AccountType) || AcctIsMinion(m_AccountType))
+		if(AcctIsAgent(m_AccountType))
 		{
 			quint8 agentBits;
 
@@ -1161,42 +1372,46 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 	case DtChatChannelPacket::PZ_EmpireChgFlag:
 		//qDebug("PZ_EmpireChgFlag:");
 		{
-			quint32 empireId;
-			QImage flag;
+			quint32 empireId = 0;
 			block >> empireId;
-			block >> flag;
-			if(AcctIsAgent(m_AccountType))
-			{
-				//qDebug("%x Player %d: PZ_EmpireChgFlag empire %d flag %s %dx%d",
-						//(unsigned int)currentThreadId(), m_idPlayer,
-						//empireId, flag.isNull()?"NOT VALID":"valid", flag.width(), flag.height());
-				emit EmpireChgFlag(empireId, flag);
-
-				QString empireName;
-				const DgData& gd = g_Au.LockDataForRead();
-				gd.EmpireName(empireId, empireName);
-				g_Au.UnlockData();
-
-				// Send the result on the empire channel.
-				QString resultMsg = tr("%1 flag changed.").arg(empireName);
-				AuCommChat empAnnounce(resultMsg, AuCommStdChannel::EmpireChannelName(), m_I->AvatarId(), m_UnitName, UnitSector(),
-						UnitGalaxy(), AuCommStdChannel::Universe, AuCommStdChannel::Empire);
-				empAnnounce.SetScopeData(empireId);
-				g_Au.SendAtomChat(empAnnounce);
-
-				// Notify agent since they may not be in that empire and won't get that message.
-				AuCommThought msg(resultMsg, m_I->AvatarId(), m_UnitName);
-				g_Au.SendAtomChat(msg);
-			}
-			else
+			if(!AcctIsAgent(m_AccountType))
 			{
 				g_Au.LogConnect(auSceneServerApp->LoginName(),
-						QString("CHAT: DISCONNECT! Player %1 unit %2 %3: Attempted PZ_EmpireChgFlag empire %4 "
-							"flag %5 %6x%7. NOT ADMIN!")
+						QString("CHAT: DISCONNECT! Player %1 unit %2 %3: Attempted PZ_EmpireChgFlag empire %4. NOT ADMIN!")
 						.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName)
-						.arg(empireId).arg(flag.isNull()?"NOT VALID":"valid").arg(flag.width()).arg(flag.height()));
+						.arg(empireId));
+				m_BadPackets++;
 				Disconnect();
+				break;
 			}
+
+			QImage flag;
+			if(!ReadBoundedImage(block, flag, 2, DgEmpire::FlagImageMax()) || flag.isNull())
+			{
+				g_Au.LogConnect(auSceneServerApp->LoginName(),
+						QString("CHAT: Rejected invalid/oversized PZ_EmpireChgFlag from %1 unit %2 %3.")
+						.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+				m_BadPackets++;
+				break;
+			}
+
+			emit EmpireChgFlag(empireId, flag);
+
+			QString empireName;
+			const DgData& gd = g_Au.LockDataForRead();
+			gd.EmpireName(empireId, empireName);
+			g_Au.UnlockData();
+
+			// Send the result on the empire channel.
+			QString resultMsg = tr("%1 flag changed.").arg(empireName);
+			AuCommChat empAnnounce(resultMsg, AuCommStdChannel::EmpireChannelName(), m_I->AvatarId(), m_UnitName, UnitSector(),
+					UnitGalaxy(), AuCommStdChannel::Universe, AuCommStdChannel::Empire);
+			empAnnounce.SetScopeData(empireId);
+			g_Au.SendAtomChat(empAnnounce);
+
+			// Notify agent since they may not be in that empire and won't get that message.
+			AuCommThought msg(resultMsg, m_I->AvatarId(), m_UnitName);
+			g_Au.SendAtomChat(msg);
 		}
 		break;
 
@@ -1337,7 +1552,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 
 	case DtChatChannelPacket::PZ_MakeCommodity:
-		if(AcctIsProgrammer(m_AccountType) || AcctIsMinion(m_AccountType))
+		if(AcctIsProgrammer(m_AccountType))
 		{
 			quint8 makeWhat;
 			quint16 cid;
@@ -1364,7 +1579,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 
 	case DtChatChannelPacket::PZ_Refuel:
-		if(AcctIsAgent(m_AccountType) || AcctIsMinion(m_AccountType))
+		if(AcctIsAgent(m_AccountType))
 		{
 			quint8 quality;
 
@@ -1551,8 +1766,9 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 					QString name;
 					QImage flag;
 					block >> name;
-					block >> flag;
-					m_I->CreateNewEmpire(name, flag);
+					if(block.status() == QDataStream::Ok &&
+							ReadBoundedImage(block, flag, 2, DgEmpire::FlagImageMax()) && !flag.isNull())
+						m_I->CreateNewEmpire(name, flag);
 				}
 				break;
 			case 4:
@@ -1601,9 +1817,17 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			QString channelName;
 
 			block >> channelName;
+			if(block.status() != QDataStream::Ok || !AuCommStdChannel::IsValidChannelName(channelName))
+			{
+				g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! Invalid PC_ChannelOpened name from %1 unit %2 %3")
+						.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+				m_BadPackets++;
+				Disconnect();
+				break;
+			}
 
 			m_muChannels.lock();
-			if(!channelName.isEmpty() && !m_Channels.contains(channelName))
+			if(!m_Channels.contains(channelName) && m_Channels.size() < kMaxOpenChannelsPerConnection)
 				m_Channels.append(channelName);
 			m_muChannels.unlock();
 		}
@@ -1630,18 +1854,63 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 
 			// Impose a chat message frequency limit.
 			// 'ChatContinued' messages are not limited by this filter for automated batches.
-			if(!m_LastChat.isValid() ||
-					m_LastChat.elapsed() >= 200 ||
-					msg->Type() == AuCommPacket::ChatContinued)
+			if(!IsClientChatTypeAllowed(msg->Type(), m_AccountType) || !AuCommStdChannel::IsValidChannelName(msg->ChannelName()))
+			{
+				g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! Disallowed chat type %1 or channel '%2' from %3 unit %4 %5")
+						.arg(msg->Type()).arg(msg->ChannelName()).arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+				m_BadPackets++;
+				Disconnect();
+				delete msg;
+				break;
+			}
+
+			if(msg->Text().length() > kMaxClientChatTextLength)
+			{
+				g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! Oversized chat text (%1 chars) from %2 unit %3 %4")
+						.arg(msg->Text().length()).arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+				m_BadPackets++;
+				Disconnect();
+				delete msg;
+				break;
+			}
+
+			bool chatAllowedByRate = false;
+			if(msg->Type() == AuCommPacket::ChatContinued)
+			{
+				if(!m_ChatContinuedWindow.isValid() || m_ChatContinuedWindow.elapsed() >= kChatContinuedWindowMs)
+				{
+					m_ChatContinuedWindow.restart();
+					m_ChatContinuedCount = 0;
+				}
+				if(m_ChatContinuedCount < kMaxChatContinuedPerWindow)
+				{
+					m_ChatContinuedCount++;
+					chatAllowedByRate = true;
+				}
+			}
+			else if(!m_LastChat.isValid() || m_LastChat.elapsed() >= 200)
 			{
 				m_LastChat.restart();
-				// Universal announcements are sent by architects with a from id of 1.
-				if(msg->FromId() == m_I->AvatarId() ||
-						(msg->Type() == AuCommPacket::Announcement && AcctIsArchitect(m_AccountType)) ||
-						(msg->Type() == AuCommPacket::Silverwill && AcctIsAgent(m_AccountType)))
+				chatAllowedByRate = true;
+			}
+
+			if(chatAllowedByRate)
+			{
+				const bool isAnnouncement = (msg->Type() == AuCommPacket::Announcement);
+				const bool isSilverwill = (msg->Type() == AuCommPacket::Silverwill);
+				// Universal announcements are sent by architects with a from id of 1; Silverwill replies by agents.
+				const bool senderIdOk =
+					(isAnnouncement && AcctIsArchitect(m_AccountType) && (msg->FromId() == AuId(1) || msg->FromId() == m_I->AvatarId())) ||
+					(isSilverwill && AcctIsAgent(m_AccountType) && (msg->FromId() == AuId::Silverwill() || msg->FromId() == m_I->AvatarId())) ||
+					(!isAnnouncement && !isSilverwill && msg->FromId() == m_I->AvatarId());
+				if(senderIdOk)
 				{
 					// Architect's name sometimes changes when acting as entity or animal. 
-					if(msg->FromName() == m_UnitName || AcctIsArchitect(m_AccountType))
+					const bool senderNameOk =
+						msg->FromName() == m_UnitName ||
+						AcctIsArchitect(m_AccountType) ||
+						(isSilverwill && AcctIsAgent(m_AccountType) && msg->FromName() == tr("Silverwill"));
+					if(senderNameOk)
 					{
 						// Propagate valid message to others on the same channel.
 						if(msg->IsValid())
@@ -1727,9 +1996,19 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 
 			block >> channelName;
 			block >> toUnitId;
+			if(block.status() != QDataStream::Ok || toUnitId.IsNull() ||
+					!AuCommStdChannel::IsValidChannelName(channelName) ||
+					AuCommStdChannel::IsStandardChannel(channelName))
+			{
+				g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! Invalid PC_OpenChannelTo from %1 unit %2 %3")
+						.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+				m_BadPackets++;
+				Disconnect();
+				break;
+			}
 
 			m_muChannels.lock();
-			if(!channelName.isEmpty() && !m_Channels.contains(channelName))
+			if(!m_Channels.contains(channelName) && m_Channels.size() < kMaxOpenChannelsPerConnection)
 				m_Channels.append(channelName);
 			m_muChannels.unlock();
 
@@ -3189,7 +3468,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 
 	case DtChatChannelPacket::PD_ScLibrary:
-		if(g_Au.IsSceneWorker())
+		if(g_Au.IsSceneWorker() && !g_Au.IsLegacyGeneration())
 		{
 			quint8 doWhat;
 
@@ -3356,7 +3635,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 
 	case DtChatChannelPacket::PD_ScExchange:
-		if(g_Au.IsSceneWorker())
+		if(g_Au.IsSceneWorker() && !g_Au.IsLegacyGeneration())
 		{
 			quint8 doWhat;
 
@@ -3447,7 +3726,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 
 	case DtChatChannelPacket::PD_ItLibrary:
-		if(g_Au.IsSceneWorker())
+		if(g_Au.IsSceneWorker() && !g_Au.IsLegacyGeneration())
 		{
 			quint8 doWhat;
 
@@ -3573,7 +3852,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 
 	case DtChatChannelPacket::PD_BdLibrary:
-		if(g_Au.IsSceneWorker())
+		if(g_Au.IsSceneWorker() && !g_Au.IsLegacyGeneration())
 		{
 			quint8 doWhat;
 
@@ -3708,7 +3987,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 
 	case DtChatChannelPacket::PD_BdExchange:
-		if(g_Au.IsSceneWorker())
+		if(g_Au.IsSceneWorker() && !g_Au.IsLegacyGeneration())
 		{
 			quint8 doWhat;
 
@@ -3972,9 +4251,8 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		{
 			QImage flag;
 
-			block >> flag;
-
-			m_I->GovSetEmpireFlag(flag);
+			if(ReadBoundedImage(block, flag, 2, DgEmpire::FlagImageMax()) && !flag.isNull())
+				m_I->GovSetEmpireFlag(flag);
 		}
 		break;
 
@@ -4006,26 +4284,26 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 
 	case DtChatChannelPacket::PE_GADeposit:
 		{
-			double amount;
+			double amount = 0.0;
 			AuId opBd;
 
 			block >> amount;
 			block >> opBd;
 
-			if(amount >= 100)
+			if(block.status() == QDataStream::Ok && std::isfinite(amount) && amount >= 100.0)
 				m_I->GovtAcctDepositFunds(amount, opBd);
 		}
 		break;
 
 	case DtChatChannelPacket::PE_GAWithdraw:
 		{
-			double amount;
+			double amount = 0.0;
 			AuId opBd;
 
 			block >> amount;
 			block >> opBd;
 
-			if(amount >= 100)
+			if(block.status() == QDataStream::Ok && std::isfinite(amount) && amount >= 100.0)
 				m_I->GovtAcctWithdrawFunds(amount, opBd);
 		}
 		break;
@@ -4130,35 +4408,38 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 
 	case DtChatChannelPacket::PI_Selfie:
 		{
+			if(g_Au.IsLegacyGeneration())
+				break;
 			QImage img;
 
-			block >> img;
-
-			m_I->Selfie(img);
+			if(ReadBoundedImage(block, img, 2, 512) && !img.isNull())
+				m_I->Selfie(img);
 		}
 		break;
 
 	case DtChatChannelPacket::PI_BankBorrow:
 		{
-			double amount;
+			double amount = 0.0;
 			AuId opBd;
 
 			block >> amount;
 			block >> opBd;
 
-			m_I->BankLoan(amount, opBd);
+			if(block.status() == QDataStream::Ok && std::isfinite(amount) && amount > 0.0)
+				m_I->BankLoan(amount, opBd);
 		}
 		break;
 
 	case DtChatChannelPacket::PI_BankPay:
 		{
-			double amount;
+			double amount = 0.0;
 			AuId opBd;
 
 			block >> amount;
 			block >> opBd;
 
-			m_I->BankPay(amount, opBd);
+			if(block.status() == QDataStream::Ok && std::isfinite(amount) && amount > 0.0)
+				m_I->BankPay(amount, opBd);
 		}
 		break;
 
@@ -4341,76 +4622,90 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			case 0:
 				block >> amount;
 				block >> relativeToItem;
-				m_I->MoveItemRight(itemId, amount, relativeToItem);
+				if(block.status() == QDataStream::Ok)
+					m_I->MoveItemRight(itemId, amount, relativeToItem);
 				break;
 			case 1:
 				block >> amount;
 				block >> relativeToItem;
-				m_I->MoveItemLeft(itemId, amount, relativeToItem);
+				if(block.status() == QDataStream::Ok)
+					m_I->MoveItemLeft(itemId, amount, relativeToItem);
 				break;
 			case 2:
 				block >> amount;
 				block >> relativeToItem;
-				m_I->MoveItemForward(itemId, amount, relativeToItem);
+				if(block.status() == QDataStream::Ok)
+					m_I->MoveItemForward(itemId, amount, relativeToItem);
 				break;
 			case 3:
 				block >> amount;
 				block >> relativeToItem;
-				m_I->MoveItemBackward(itemId, amount, relativeToItem);
+				if(block.status() == QDataStream::Ok)
+					m_I->MoveItemBackward(itemId, amount, relativeToItem);
 				break;
 			case 4:
 				block >> amount;
 				block >> relativeToItem;
-				m_I->MoveItemUp(itemId, amount, relativeToItem);
+				if(block.status() == QDataStream::Ok)
+					m_I->MoveItemUp(itemId, amount, relativeToItem);
 				break;
 			case 5:
 				block >> amount;
 				block >> relativeToItem;
-				m_I->MoveItemDown(itemId, amount, relativeToItem);
+				if(block.status() == QDataStream::Ok)
+					m_I->MoveItemDown(itemId, amount, relativeToItem);
 				break;
 
 			// Rotate
 			case 6:
 				block >> amount;
 				block >> relativeToItem;
-				m_I->RotateItemXPos(itemId, amount, relativeToItem);
+				if(block.status() == QDataStream::Ok)
+					m_I->RotateItemXPos(itemId, amount, relativeToItem);
 				break;
 			case 7:
 				block >> amount;
 				block >> relativeToItem;
-				m_I->RotateItemXNeg(itemId, amount, relativeToItem);
+				if(block.status() == QDataStream::Ok)
+					m_I->RotateItemXNeg(itemId, amount, relativeToItem);
 				break;
 			case 8:
 				block >> amount;
 				block >> relativeToItem;
-				m_I->RotateItemYPos(itemId, amount, relativeToItem);
+				if(block.status() == QDataStream::Ok)
+					m_I->RotateItemYPos(itemId, amount, relativeToItem);
 				break;
 			case 9:
 				block >> amount;
 				block >> relativeToItem;
-				m_I->RotateItemYNeg(itemId, amount, relativeToItem);
+				if(block.status() == QDataStream::Ok)
+					m_I->RotateItemYNeg(itemId, amount, relativeToItem);
 				break;
 			case 10:
 				block >> amount;
 				block >> relativeToItem;
-				m_I->RotateItemZPos(itemId, amount, relativeToItem);
+				if(block.status() == QDataStream::Ok)
+					m_I->RotateItemZPos(itemId, amount, relativeToItem);
 				break;
 			case 11:
 				block >> amount;
 				block >> relativeToItem;
-				m_I->RotateItemZNeg(itemId, amount, relativeToItem);
+				if(block.status() == QDataStream::Ok)
+					m_I->RotateItemZNeg(itemId, amount, relativeToItem);
 				break;
 
 			// Reset
 			case 12:
 				block >> t;
 				block >> room;
-				m_I->ResetItemTransform(itemId, t, room);
+				if(block.status() == QDataStream::Ok)
+					m_I->ResetItemTransform(itemId, t, room);
 				break;
 
 			// Take
 			case 13:
-				m_I->TakeItem(itemId);
+				if(block.status() == QDataStream::Ok)
+					m_I->TakeItem(itemId);
 				break;
 			}
 		}
@@ -4521,13 +4816,14 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		{
 			AuId toId;
 			QString toName;
-			double amount;
+			double amount = 0.0;
 
 			block >> toId;
 			block >> toName;
 			block >> amount;
 
-			m_I->SendFunds(toId, toName, amount);
+			if(block.status() == QDataStream::Ok)
+				m_I->SendFunds(toId, toName, amount);
 		}
 		break;
 
@@ -5321,7 +5617,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 					delete buyItem;
 				}
 			}
-			else if(panelIndex == 0xfb)
+			else if(panelIndex == 0xfb && !g_Au.IsLegacyGeneration())
 			{
 				// Record one or more patents in the local city.
 				AuKnownPatents patents;
@@ -5332,7 +5628,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 
 				m_I->BdManufactureRecordPatents(patents, opBd);
 			}
-			else if(panelIndex == 0xfa)
+			else if(panelIndex == 0xfa && !g_Au.IsLegacyGeneration())
 			{
 				// Request a copy of one or more patents recorded in the local city.
 				QSet<COMMODITYID> patentCIDs;
@@ -5342,7 +5638,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				AuId opBd;
 
 				block >> c;
-				while(c--)
+				while(c-- && block.status() == QDataStream::Ok && !block.atEnd())
 				{
 					quint16 cid;
 					block >> cid;
@@ -5352,7 +5648,8 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				block >> mediaPos;
 				block >> opBd;
 
-				m_I->BdManufactureGetPatents(patentCIDs, maxQ, mediaPos, opBd);
+				if(block.status() == QDataStream::Ok)
+					m_I->BdManufactureGetPatents(patentCIDs, maxQ, mediaPos, opBd);
 			}
 			else if(panelIndex == 0xf9)
 			{
@@ -5396,7 +5693,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				if(offerItem)
 					delete offerItem;
 			}
-			else if(panelIndex == 0xf6)
+			else if(panelIndex == 0xf6 && !g_Au.IsLegacyGeneration())
 			{
 				// Record one or more patents in the empire.
 				AuKnownPatents patents;
@@ -5405,7 +5702,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 
 				m_I->EmpireRecordPatents(patents);
 			}
-			else if(panelIndex == 0xf5)
+			else if(panelIndex == 0xf5 && !g_Au.IsLegacyGeneration())
 			{
 				// Request a copy of one or more patents recorded in the empire.
 				QSet<COMMODITYID> patentCIDs;
@@ -5414,7 +5711,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				AuGearPos mediaPos;
 
 				block >> c;
-				while(c--)
+				while(c-- && block.status() == QDataStream::Ok && !block.atEnd())
 				{
 					quint16 cid;
 					block >> cid;
@@ -5423,7 +5720,8 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				block >> maxQ;
 				block >> mediaPos;
 
-				m_I->EmpireGetPatents(patentCIDs, maxQ, mediaPos);
+				if(block.status() == QDataStream::Ok)
+					m_I->EmpireGetPatents(patentCIDs, maxQ, mediaPos);
 			}
 			else if(panelIndex == 0xf4)
 			{
@@ -5527,7 +5825,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 
 				m_I->BdManufactureSpacecraftOrderDelete(designId, opBd);
 			}
-			else if(doWhat == 10)
+			else if(doWhat == 10 && !g_Au.IsLegacyGeneration())
 			{
 				// Buy company ship.
 				quint32 designId;
@@ -5874,11 +6172,11 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 	case DtChatChannelPacket::PV_ReceiveShipFunds:	// Withdraw funds from ship's account.
 		//qDebug("PV_ReceiveShipFunds:");
 		{
-			double amount;
+			double amount = 0.0;
 			AuId idShip;
 			block >> amount;
 			block >> idShip;
-			if(g_Au.IsSceneWorker())
+			if(g_Au.IsSceneWorker() && block.status() == QDataStream::Ok && std::isfinite(amount) && amount > 0.0)
 				m_I->WithdrawShipFunds(amount, idShip);
 		}
 		break;
@@ -5886,11 +6184,11 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 	case DtChatChannelPacket::PV_SendShipFunds:	// Deposit funds into ship's account.
 		//qDebug("PV_SendShipFunds:");
 		{
-			double amount;
+			double amount = 0.0;
 			AuId idShip;
 			block >> amount;
 			block >> idShip;
-			if(g_Au.IsSceneWorker())
+			if(g_Au.IsSceneWorker() && block.status() == QDataStream::Ok && std::isfinite(amount) && amount > 0.0)
 				m_I->DepositShipFunds(amount, idShip);
 		}
 		break;
@@ -6422,12 +6720,13 @@ void DtChatChannel::DesignOpen(quint32 designId, int designMode)
 
 bool DtChatChannel::LegacyScAuthorized(bool requirePowers)
 {
-	if(!g_Au.IsLegacyGeneration() || !g_Au.IsSceneWorker() || !m_idPlayer || !m_confirmNum || UnitId().IsNull())
+	if(!g_Au.IsLegacyGeneration() || !g_Au.IsSceneWorker() || !m_idPlayer || !m_confirmNum ||
+			!AuUtil::IsValidSessionToken(m_SessionToken) || UnitId().IsNull())
 		return false;
 	AuId units[6];
 	ACCOUNT account;
 	AuTime expiry;
-	if(!g_Au.IsPlayerLoggedIn(m_idPlayer, m_confirmNum, units, account, expiry) || !AcctIsProgrammer(account))
+	if(!g_Au.IsPlayerLoggedIn(m_idPlayer, m_confirmNum, m_SessionToken, units, account, expiry) || !AcctIsProgrammer(account))
 		return false;
 	bool ownsAvatar = false;
 	for(const AuId& unit : units)
@@ -6740,8 +7039,9 @@ void DtChatChannel::CheckLoginStatus()
 		return;
 	AuId pIdUnit[6];
 	AuTime acctExpiry;
-	if(!g_Au.IsPlayerLoggedIn(m_idPlayer, m_confirmNum, pIdUnit, m_AccountType, acctExpiry))
+	if(!g_Au.IsPlayerLoggedIn(m_idPlayer, m_confirmNum, m_SessionToken, pIdUnit, m_AccountType, acctExpiry))
 	{
+		m_Authenticated = false;
 		g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! DtChatChannel::CheckLoginStatus %1 unit %2 %3")
 				.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
 		Disconnect();	// This player is no longer logged in or the confirmation number is incorrect.
@@ -7056,149 +7356,228 @@ void DtChatChannel::ChatReceivedFromClient(AuCommPacket& msg)
 		return;
 	}
 
+	if(!IsClientChatTypeAllowed(msg.Type(), m_AccountType) || !AuCommStdChannel::IsValidChannelName(msg.ChannelName()))
+		return;
+
 	// Verify that the sender has the authority to transmit on the channel.
 	bool okToSend = true;
 	DaPerson* person = m_I->LockAvatar();
 	if(person)
 	{
-		// Scope determines what is required to send most messages.
-		switch(msg.Scope())
+		const bool isPrivilegedBroadcast =
+			(msg.Type() == AuCommPacket::Announcement && AcctIsArchitect(m_AccountType)) ||
+			(msg.Type() == AuCommPacket::Silverwill && AcctIsAgent(m_AccountType));
+		if(!isPrivilegedBroadcast)
 		{
-		case AuCommStdChannel::Agent:
-			// Channel is restricted to agents, programmers and architects only.
-			okToSend = AcctIsAgent(m_AccountType);
-			break;
-		case AuCommStdChannel::Programmer:
-			// Channel is restricted to programmers and architects only.
-			okToSend = AcctIsProgrammer(m_AccountType);
-			break;
-		case AuCommStdChannel::Architect:
-			// Channel is restricted to architects only.
-			okToSend = AcctIsArchitect(m_AccountType);
-			break;
-		case AuCommStdChannel::CrewMates:
-			// Sender must be on a crew.
-			if(person->SpawnShip().IsNull() || person->SpawnShip() != msg.FromShipId())
-				okToSend = false;	// person is not a crew member or they're spoofing the ship id in the message
-			else if(person->InArena() && msg.Type() == AuCommPacket::HailRequest &&
-					msg.TransmissionRange() > AuCommStdChannel::SolarSystem)
-				okToSend = false;	// Cheesy way to prevent hail on crew channel from arena from summoning private dead ship.
-			break;
-		case AuCommStdChannel::Intercom:
-			// Sender must be aboard a spacecraft.
-			if(!person->IsInsideSpacecraft())
-				okToSend = false;	// person is not inside a spacecraft
-			break;
-		case AuCommStdChannel::Fleet:
-		case AuCommStdChannel::Squadron:
-			// Sender must be a government official or they need to be a ship's officer.
-			if(!AuRosterEntry::IsOfficer(person->SpawnShipBerthType()))
-			{
-				// Person is not a ship's officer or captain.
-				const DgData& gd = g_Au.LockDataForRead();
-				if(!gd.EmpireCitizenCanReceiveFleetMessages(person->EmpireId(), person->Id()))
-					okToSend = false;
-				g_Au.UnlockData();
-			}
-			break;
-
-		case AuCommStdChannel::Company:
-			// Anyone can send on the Company channel. Their id will be the owner id in the message or the owner id of the ship
-			// they command, if they are an officer of a private ship and that ship is found in the environment.
-			// Recipients must be officers of ships with that owner, or the owner.
-			break;
-
-		case AuCommStdChannel::Diplomacy:
-			if(msg.ToEmpireId())
-			{
-				// City surrender messages are targeted at a particular empire on the diplomacy channel.
-				if(person->EmpireId() != msg.FromEmpireId())
-					okToSend = false;	// Person is not from the empire identified in the message.
-			}
+			// Overwrite origin sector and galaxy with the sender's authoritative location.
+			const DaSector* sector = person->FindParentSector();
+			if(!sector)
+				okToSend = false;
 			else
-			{
-				const DgData& gd = g_Au.LockDataForRead();
-				if(!gd.EmpireCitizenCanUseDiplomacyChannel(person->EmpireId(), person->Id()))
-					okToSend = false;
-				g_Au.UnlockData();
-			}
-			break;
-
-		case AuCommStdChannel::Empire:
-		case AuCommStdChannel::Friends:
-			// Sender must be in the empire identified in the message.
-			if(person->EmpireId() != msg.FromEmpireId())
-				okToSend = false;	// person is not from the empire id in the message
-			break;
-
-		case AuCommStdChannel::Government:
-			// Sender must be in the empire identified in the message.
-			if(person->EmpireId() != msg.FromEmpireId())
-				okToSend = false;	// person is not from the empire id in the message
-			else
-			{
-				const DgData& gd = g_Au.LockDataForRead();
-				if(!gd.IsEmpireGovernor(person->EmpireId(), person->Id()))
-					okToSend = false;
-				g_Au.UnlockData();
-			}
-			break;
-
-		case AuCommStdChannel::Narrator:
-			// Sender must be in the story instance identified in the message.
-			if(!person->IsInStoryInstance(msg.StoryInstance()))
-				okToSend = false;	// person is not in the story instance associated with the message
-			break;
-
-		case AuCommStdChannel::Audible:
-		case AuCommStdChannel::Thoughts:
-		case AuCommStdChannel::Help:
-			break;
-
-		case AuCommStdChannel::Everyone:
-			// Sender must be a government official on the Diplomacy channel.
-			//DHH Why is this test here? Aren't all messages on the Diplomacy channel in Diplomacy scope?
-			if(msg.ChannelName() == AuCommStdChannel::DiplomacyChannelName())
-			{
-				const DgData& gd = g_Au.LockDataForRead();
-				if(!gd.IsEmpireGovernor(person->EmpireId(), person->Id()))
-					okToSend = false;	// person is not a member of the government
-				g_Au.UnlockData();
-			}
-			break;
-
-		case AuCommStdChannel::ScopeTypes:
-			// msg.Scope() never returns this.
-			break;
+				msg.SetFromLocation(sector->Id(), person->Galaxy());
 		}
 
-		switch(msg.Type())
+		// Scope determines what is required to send most messages.
+		if(okToSend)
 		{
-		case AuCommPacket::AcceptBerthCaptain:
-		case AuCommPacket::AcceptBerthCaptainSlot:
-		case AuCommPacket::AcceptBerthCrew:
-		case AuCommPacket::AcceptBerthOfficer:
-		case AuCommPacket::AcceptBerthPassenger:
-		case AuCommPacket::AcceptBerthTroop:
-			// Person cannot accept berths while in an arena.
-		case AuCommPacket::InviteTeleport:
-		case AuCommPacket::AcceptTeleport:
-			// Person cannot invite or accept teleport while in an arena.
-			if(person->InArena())
-				okToSend = false;
-			break;
-
-		case AuCommPacket::InviteToEmpire:
+			switch(msg.Scope())
 			{
-				const DgData& gd = g_Au.LockDataForRead();
-				if(!gd.EmpireCitizenCanInviteCitizens(person->EmpireId(), person->Id()))
-					okToSend = false;						// Person does not have the authority to transmit the message.
-				g_Au.UnlockData();
-			}
-			break;
+			case AuCommStdChannel::Agent:
+				// Channel is restricted to agents, programmers and architects only.
+				okToSend = AcctIsAgent(m_AccountType);
+				if(okToSend)
+					msg.SetScopeData(person->EmpireId());
+				break;
+			case AuCommStdChannel::Programmer:
+				// Channel is restricted to programmers and architects only.
+				okToSend = AcctIsProgrammer(m_AccountType);
+				if(okToSend)
+					msg.SetScopeData(person->EmpireId());
+				break;
+			case AuCommStdChannel::Architect:
+				// Channel is restricted to architects only.
+				okToSend = AcctIsArchitect(m_AccountType);
+				if(okToSend)
+					msg.SetScopeData(person->EmpireId());
+				break;
+			case AuCommStdChannel::CrewMates:
+				// Sender must be on a crew.
+				if(person->SpawnShip().IsNull() || person->SpawnShip() != msg.FromShipId())
+					okToSend = false;	// person is not a crew member or they're spoofing the ship id in the message
+				else if(person->InArena() && msg.Type() == AuCommPacket::HailRequest &&
+						msg.TransmissionRange() > AuCommStdChannel::SolarSystem)
+					okToSend = false;	// Cheesy way to prevent hail on crew channel from arena from summoning private dead ship.
+				break;
+			case AuCommStdChannel::Intercom:
+				// Sender must be aboard a spacecraft.
+				if(!person->IsInsideSpacecraft())
+					okToSend = false;	// person is not inside a spacecraft
+				break;
+			case AuCommStdChannel::Fleet:
+			case AuCommStdChannel::Squadron:
+				// Sender must belong to the empire identified in the message and be a government official or ship's officer.
+				if(!person->EmpireId() || msg.ScopeData() != person->EmpireId() ||
+						(msg.FromEmpireId() && msg.FromEmpireId() != person->EmpireId()))
+					okToSend = false;
+				else if(!AuRosterEntry::IsOfficer(person->SpawnShipBerthType()))
+				{
+					// Person is not a ship's officer or captain.
+					const DgData& gd = g_Au.LockDataForRead();
+					if(!gd.EmpireCitizenCanReceiveFleetMessages(person->EmpireId(), person->Id()))
+						okToSend = false;
+					g_Au.UnlockData();
+				}
+				break;
 
-		default:
-			break;
+			case AuCommStdChannel::Company:
+				// Anyone can send on the Company channel. Their id will be the owner id in the message or the owner id of the ship
+				// they command, if they are an officer of a private ship and that ship is found in the environment.
+				// Recipients must be officers of ships with that owner, or the owner.
+				{
+					bool companySenderOk = (msg.FromOwnerId() == person->Id());
+					if(!companySenderOk && person->SpawnShipIsPrivate() &&
+							AuRosterEntry::IsOfficer(person->SpawnShipBerthType()))
+					{
+						const DaAtom* envAtom = person->FindEnvironmentAtom();
+						const DaVessel* ship = envAtom
+							? dynamic_cast<const DaVessel*>(envAtom->FindIdRecursive(person->SpawnShip()))
+							: 0;
+						if(ship && ship->IsPrivatelyOwned() && !ship->OwnerId().IsNull() &&
+								msg.FromOwnerId() == ship->OwnerId())
+							companySenderOk = true;
+					}
+					if(!companySenderOk)
+						okToSend = false;
+				}
+				break;
+
+			case AuCommStdChannel::Diplomacy:
+				if(!person->EmpireId() || msg.ScopeData() != person->EmpireId() ||
+						person->EmpireId() != msg.FromEmpireId())
+					okToSend = false;	// Person is not from the empire identified in the message.
+				else if(!msg.ToEmpireId())
+				{
+					const DgData& gd = g_Au.LockDataForRead();
+					if(!gd.EmpireCitizenCanUseDiplomacyChannel(person->EmpireId(), person->Id()))
+						okToSend = false;
+					g_Au.UnlockData();
+				}
+				break;
+
+			case AuCommStdChannel::Empire:
+			case AuCommStdChannel::Friends:
+				// Sender must be in the empire identified in the message.
+				if(!person->EmpireId() || msg.ScopeData() != person->EmpireId() ||
+						(msg.Type() != AuCommPacket::AcceptInviteToEmpire && person->EmpireId() != msg.FromEmpireId()))
+					okToSend = false;	// person is not from the empire id in the message
+				break;
+
+			case AuCommStdChannel::Government:
+				// Sender must be in the empire identified in the message.
+				if(!person->EmpireId() || msg.ScopeData() != person->EmpireId() ||
+						(msg.Type() != AuCommPacket::AcceptInviteToEmpire && person->EmpireId() != msg.FromEmpireId()))
+					okToSend = false;	// person is not from the empire id in the message
+				else
+				{
+					const DgData& gd = g_Au.LockDataForRead();
+					if(!gd.IsEmpireGovernor(person->EmpireId(), person->Id()))
+						okToSend = false;
+					g_Au.UnlockData();
+				}
+				break;
+
+			case AuCommStdChannel::Narrator:
+				// Sender must be in the story instance identified in the message.
+				if(!person->IsInStoryInstance(msg.StoryInstance()))
+					okToSend = false;	// person is not in the story instance associated with the message
+				break;
+
+			case AuCommStdChannel::Thoughts:
+				// Clients may only send Thoughts-scope packets for privileged Announcement/Silverwill broadcasts.
+				if(!isPrivilegedBroadcast)
+					okToSend = false;
+				break;
+
+			case AuCommStdChannel::Audible:
+			case AuCommStdChannel::Help:
+				msg.SetScopeData(person->EmpireId());
+				break;
+
+			case AuCommStdChannel::Everyone:
+				// Sender must be a government official on the Diplomacy channel.
+				//DHH Why is this test here? Aren't all messages on the Diplomacy channel in Diplomacy scope?
+				if(msg.ChannelName() == AuCommStdChannel::DiplomacyChannelName())
+				{
+					const DgData& gd = g_Au.LockDataForRead();
+					if(!gd.IsEmpireGovernor(person->EmpireId(), person->Id()))
+						okToSend = false;	// person is not a member of the government
+					g_Au.UnlockData();
+				}
+				if(okToSend)
+					msg.SetScopeData(person->EmpireId());
+				break;
+
+			case AuCommStdChannel::ScopeTypes:
+				// msg.Scope() never returns this.
+				okToSend = false;
+				break;
+			}
+		}
+
+		if(okToSend && PacketHasSenderEmpireField(msg.Type()) && msg.FromEmpireId() != person->EmpireId())
+			okToSend = false;
+
+		if(okToSend)
+		{
+			switch(msg.Type())
+			{
+			case AuCommPacket::AcceptBerthCaptain:
+			case AuCommPacket::AcceptBerthCaptainSlot:
+				okToSend = false;	// Only spacecraft may accept captain berths.
+				break;
+
+			case AuCommPacket::AcceptBerthCrew:
+			case AuCommPacket::AcceptBerthOfficer:
+			case AuCommPacket::AcceptBerthPassenger:
+			case AuCommPacket::AcceptBerthTroop:
+				// Person cannot accept berths while in an arena, and must have command authority on the target ship.
+				if(person->InArena())
+					okToSend = false;
+				else
+				{
+					const AuCommAcceptBerth* msgAccept = dynamic_cast<const AuCommAcceptBerth*>(&msg);
+					const DaVessel* ship = person->FindParentVesselInEnv();
+					if(!msgAccept || !ship || ship->Id() != msgAccept->ShipId())
+						okToSend = false;
+					else if(msg.Type() == AuCommPacket::AcceptBerthOfficer)
+					{
+						if(!person->Is(ship->CaptainId()))
+							okToSend = false;
+					}
+					else if(!ship->InChainOfCommand(person))
+						okToSend = false;
+				}
+				break;
+
+			case AuCommPacket::InviteTeleport:
+			case AuCommPacket::AcceptTeleport:
+				// Person cannot invite or accept teleport while in an arena.
+				if(person->InArena())
+					okToSend = false;
+				break;
+
+			case AuCommPacket::InviteToEmpire:
+				{
+					const DgData& gd = g_Au.LockDataForRead();
+					if(!gd.EmpireCitizenCanInviteCitizens(person->EmpireId(), person->Id()))
+						okToSend = false;						// Person does not have the authority to transmit the message.
+					g_Au.UnlockData();
+				}
+				break;
+
+			default:
+				break;
+			}
 		}
 
 		// Entity and animal agent bits cause the chat message to become anonymous.
@@ -7367,7 +7746,9 @@ void DtChatChannel::ChatToClient(AuCommPacket* msg)
 			{
 				// Officer of a private ship. We must find the ship in the system.
 				const DaAtom* envAtom = pto->FindEnvironmentAtom();
-				const DaVessel* ship = dynamic_cast<const DaVessel*>(envAtom->FindIdRecursive(pto->SpawnShip()));
+				const DaVessel* ship = envAtom
+					? dynamic_cast<const DaVessel*>(envAtom->FindIdRecursive(pto->SpawnShip()))
+					: 0;
 				if(ship && ship->OwnerId() == msg->FromOwnerId())
 					companyOk = true;
 			}
@@ -7700,7 +8081,7 @@ void DtChatChannel::ChatToClient(AuCommPacket* msg)
 void DtChatChannel::OpenChannelToUnit(AuId fromUnitId, QString fromName, AuId fromSector, quint8 fromGalaxy, AuId toUnitId,
 		QString channelName, quint8 scope)
 {
-	if(UnitId() == toUnitId)
+	if(UnitId() == toUnitId && AuCommStdChannel::IsValidChannelName(channelName))
 	{
 		// Check my squelch list. Don't let squelched people open channels to me.
 		if(!IsSquelched(fromUnitId))
@@ -8368,7 +8749,7 @@ void DtChatChannel::QueryAvatars()
 {
 	AuId unitIds[6];
 	QString unitNames[6];
-	AuLoginComm::ListPlayerUnits(m_idPlayer, m_confirmNum, unitIds, unitNames);
+	AuLoginComm::ListPlayerUnits(m_idPlayer, m_confirmNum, m_SessionToken, unitIds, unitNames);
 	//qDebug() << "DtChatChannel::QueryAvatars" << m_idPlayer << m_confirmNum
 		//<< unitIds[0] << unitNames[0]
 		//<< unitIds[1] << unitNames[1]

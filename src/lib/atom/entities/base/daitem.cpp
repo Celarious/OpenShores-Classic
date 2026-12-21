@@ -888,6 +888,11 @@ void DaItem::ProcessControlInput(const DiControlInputArray &aActiveControls, DaP
 	// Just return and wait for the server to do the work.
 	if(cc == CONTROL_Client)
 		return;
+	if(!pSceneAtom || pSceneAtom->IsBodyDead() || !IsNormal())
+		return;
+	const double maxDist = 10.0 * FeetPerMeter();
+	if(DistanceToAtom2(pSceneAtom, 0) > maxDist * maxDist)
+		return;
 
 	for(int ic=0; ic<aActiveControls.count(); ic++)
 	{

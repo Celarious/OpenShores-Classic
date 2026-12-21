@@ -8,6 +8,7 @@
 //
 #include "auglobal.h"
 #include <QDebug>
+#include <cmath>
 
 AuBank::AuBank()
 {
@@ -137,12 +138,12 @@ void AuBank::Activity(double amount, CATEGORY cat)
 		qWarning() << "warning: AuBank::Activity category" << cat << "amount" << amount << "category is bad";
 		return;
 	}
-	if(amount < 0)
+	if(!std::isfinite(amount) || amount < 0.0)
 	{
 		qWarning() << "warning: AuBank::Activity category" << cat << "amount" << amount << "amount is bad";
 		return;
 	}
-	else if(amount == 0)
+	else if(amount == 0.0)
 		return;
 
 	// Accumulate the total amount by category.

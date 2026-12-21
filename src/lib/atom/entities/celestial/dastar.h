@@ -651,6 +651,8 @@ public:
 
 	AuWormhole CheckWormholeEntry(const AuPoint& oldloc, const AuPoint& nuloc, float& entryAngle) const;
 
+	bool FindWormholeForEntry(const AuWormhole& requested, AuWormhole& resolved) const;
+
 	// Color of the sun on nav consoles and sensor-type consoles.
 	inline QColor ChartColor() const
 	{

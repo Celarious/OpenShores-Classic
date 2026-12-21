@@ -65,7 +65,8 @@ private:
 
 	// Try to load player record from the cache.
 	void CheckLoginCache(const QString& name, const QByteArray& passCrypt, const QString& clientName, AuPlayerRec& player) const;
-	void CheckLoginCache(unsigned int playerId, unsigned int confirmNum, const QString& clientName, AuPlayerRec& player) const;
+	void CheckLoginCache(unsigned int playerId, unsigned int confirmNum, const QByteArray& sessionToken,
+			const QString& clientName, AuPlayerRec& player) const;
 	void CheckLoginCache(const AuId& unitId, const QString& clientName, AuPlayerRec& player) const;
 
 	// Remove cache items that have gotten too old.

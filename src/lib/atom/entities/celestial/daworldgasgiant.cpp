@@ -8346,6 +8346,8 @@ void DaWorldGasGiant::ProcessControlInput(const DiControlInputArray &aActiveCont
 	// Just return and wait for the server to do the work.
 	if(cc == CONTROL_Client)
 		return;
+	if(!pSceneAtom || pSceneAtom->IsBodyDead() || pSceneAtom->FindParentPlanetInEnv() != this)
+		return;
 
 	for(int ic=0; ic<aActiveControls.count(); ic++)
 	{
@@ -8353,28 +8355,16 @@ void DaWorldGasGiant::ProcessControlInput(const DiControlInputArray &aActiveCont
 		switch(ci.GetId())
 		{
 		case CI_Forage:
-			// Determine what has been foraged from the environment.
-			{
-				// Forage a commodity from the environment.
-				COMMODITYID cid = (COMMODITYID)(ci.PanelId() & 0x3fff);
-				pSceneAtom->Forage(this, cid, ci.PanelId() & 0x8000, 0);	// Forage one or more commodities from the environment.
-			}
+			if(ProcessForageInput(pSceneAtom, ci.PanelId(), 0))
+				return;
 			break;
 		case CI_ForageCID:
-			// Determine what has been foraged from the environment.
-			{
-				// Forage a commodity from the environment.
-				COMMODITYID cid = (COMMODITYID)(ci.PanelId() & 0x3fff);
-				pSceneAtom->Forage(this, cid, ci.PanelId() & 0x8000, 1);	// Forage a commodity from the environment.
-			}
+			if(ProcessForageInput(pSceneAtom, ci.PanelId(), 1))
+				return;
 			break;
 		case CI_ForageSeed:
-			// Determine what has been foraged from the environment.
-			{
-				// Forage a commodity from the environment.
-				COMMODITYID cid = (COMMODITYID)(ci.PanelId() & 0x3fff);
-				pSceneAtom->Forage(this, cid, ci.PanelId() & 0x8000, 2);	// Forage a seed from the environment.
-			}
+			if(ProcessForageInput(pSceneAtom, ci.PanelId(), 2))
+				return;
 			break;
 		}
 	}

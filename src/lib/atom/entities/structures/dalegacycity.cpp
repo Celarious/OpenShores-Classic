@@ -2474,7 +2474,7 @@ bool DaLegacyCity::ReadReportHistory(const QByteArray& bytes, AuCityReportHistor
 		QDataStream sizeReader(bytes.mid(4, 4));
 		quint32 expanded = 0; sizeReader >> expanded;
 		if(!expanded || expanded > 128 * 1024 * 1024) return false;
-		raw = qUncompress(bytes.mid(4));
+		raw = AuUtil::UncompressBounded(bytes.mid(4), int(expanded));
 		if(quint32(raw.size()) != expanded) return false;
 	}
 	QDataStream countReader(raw); countReader.setVersion(QDataStream::Qt_4_1);

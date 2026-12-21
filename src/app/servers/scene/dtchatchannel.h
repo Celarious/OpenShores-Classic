@@ -491,8 +491,10 @@ private:
 
 private:
 	// User
+	bool								m_Authenticated;		// true after PC_Connect passes login validation.
 	ACCOUNT								m_AccountType;
 	unsigned int						m_confirmNum;			// Confirmation number assigned by login server.
+	QByteArray							m_SessionToken;			// 256-bit session token assigned by login server.
 	AuEmojiList							m_Emojis;				// Emojis with player visage customizations.
 	AuServerInterface*					m_I;
 	quint32								m_idPlayer;				// Id of player in login database.
@@ -504,6 +506,8 @@ private:
 	quint8								m_DesignStudioMode;		// DaDesignBase::DESIGNMODE.
 	bool								m_ItDesignsRequested;	// Requested from db.
 	AuElapsedTimer						m_LastChat;				// Date/time of last PC_Chat packet.
+	AuElapsedTimer						m_ChatContinuedWindow;	// Window start for ChatContinued burst rate limit.
+	int									m_ChatContinuedCount;	// Number of ChatContinued packets in current window.
 	bool								m_ScDesignsRequested;	// Requested from db.
 	Qt::HANDLE							m_ThreadId;
 

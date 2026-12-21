@@ -297,6 +297,8 @@ bool AuMailMsg::ApplyFieldLimits()
 	m_subject.truncate(MAIL_MESSAGE_MAX_SUBJECT);
 	if(m_msgType == MSG_Mail)
 		m_body.truncate(MAIL_MESSAGE_MAX_TEXT);	// Regular mail is limited in length.
+	else
+		m_body.truncate(512 * 1024);			// Hard upper bound for system/report mail bodies.
 	return true;
 }
 

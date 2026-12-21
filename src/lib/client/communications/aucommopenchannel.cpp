@@ -6,6 +6,7 @@
 
 #include "aucommopenchannel.h"
 //
+#include <aucommstdchannel.h>
 #include <dgdata.h>
 #include <QGridLayout>
 #include <QLabel>
@@ -58,7 +59,8 @@ void AuCommOpenChannel::EnableControls()
 	if(le)
 	{
 		QString channelName = le->text().trimmed();
-		if(!channelName.isEmpty() && !m_ReservedNames.contains(channelName) && IsNameValid(channelName))
+		if(!channelName.isEmpty() && !m_ReservedNames.contains(channelName) &&
+				IsNameValid(channelName) && AuCommStdChannel::IsValidChannelName(channelName))
 			enableok = true;
 	}
 
@@ -75,7 +77,8 @@ void AuCommOpenChannel::OpenChannel()
 	{
 		// Get name so it can be retrieved after the widget is gone.
 		QString channelName = le->text().trimmed();
-		if(!channelName.isEmpty() && !m_ReservedNames.contains(channelName) && IsNameValid(channelName))
+		if(!channelName.isEmpty() && !m_ReservedNames.contains(channelName) &&
+				IsNameValid(channelName) && AuCommStdChannel::IsValidChannelName(channelName))
 		{
 			m_ChannelName = channelName;
 			accept();

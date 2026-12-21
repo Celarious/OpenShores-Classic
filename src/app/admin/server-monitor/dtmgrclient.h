@@ -518,6 +518,7 @@ private:
 	// Comm
 	int				m_BytesRx;				// Total bytes received from client
 	int				m_BytesTx;				// Total bytes sent to client
+	bool			m_isAuthenticated;		// true once HMAC P_Connect response has been sent
 	bool			m_isConnected;			// true while connected to a scene server
 	quint32			m_PacketSize;			// TCP block size
 	int				m_PacketSizeBytesLeft;	// Number of packet size bytes we are expecting.

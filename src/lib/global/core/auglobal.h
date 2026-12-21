@@ -641,6 +641,8 @@ private:
 	QMutex								m_muMail;
 	QMutex								m_muMailBuffer;
 	QMutex								m_muMailDelQ;
+	mutable QMutex						m_muSessionToken;
+	QByteArray							m_SessionToken;			// 256-bit session token for active login session.
 	QString								m_NetName;				// Internet resolvable name to this computer.
 	unsigned int						m_OpacityActive;		// Opacity of active window. 0-100
 	unsigned int						m_OpacityInactive;		// Opacity of inactive window. 0-100
@@ -771,10 +773,126 @@ public:
 	bool			m_EnableTroopResupply;
 	bool			m_EnableUnitDecay;
 	bool			m_EnableWorkerAI;
+	mutable QReadWriteLock m_ExcludeLock;						// Guards m_ExcludeFrom* lists.
+	QAtomicInt		m_ExcludeCount;								// Fast-path count of active exclusions.
 	AuIdList		m_ExcludeFromTick;
 	AuIdList		m_ExcludeFromTock;
 	QList<int>		m_ExcludeFromTickType;						// Atom type to exclude from tick.
 	QList<int>		m_ExcludeFromTockType;						// Atom type to exclude from tock.
+
+	inline bool IsExcludedFromTick(const AuId& id) const
+	{
+		if(m_ExcludeCount.loadAcquire() == 0)
+			return false;
+		QReadLocker lock(&m_ExcludeLock);
+		return m_ExcludeFromTick.contains(id);
+	}
+
+	inline bool IsExcludedFromTick(const AuId& id, int atomType) const
+	{
+		if(m_ExcludeCount.loadAcquire() == 0)
+			return false;
+		QReadLocker lock(&m_ExcludeLock);
+		return m_ExcludeFromTick.contains(id) || m_ExcludeFromTickType.contains(atomType);
+	}
+
+	inline bool IsExcludedFromTock(const AuId& id) const
+	{
+		if(m_ExcludeCount.loadAcquire() == 0)
+			return false;
+		QReadLocker lock(&m_ExcludeLock);
+		return m_ExcludeFromTock.contains(id);
+	}
+
+	inline bool IsExcludedFromTock(const AuId& id, int atomType) const
+	{
+		if(m_ExcludeCount.loadAcquire() == 0)
+			return false;
+		QReadLocker lock(&m_ExcludeLock);
+		return m_ExcludeFromTock.contains(id) || m_ExcludeFromTockType.contains(atomType);
+	}
+
+	inline void SetExcludeFromTick(const AuId& id, bool exclude)
+	{
+		QWriteLocker lock(&m_ExcludeLock);
+		if(exclude)
+			m_ExcludeFromTick.AddIfUnique(id);
+		else
+			m_ExcludeFromTick.removeAll(id);
+		m_ExcludeCount.storeRelease(m_ExcludeFromTick.size() + m_ExcludeFromTock.size() +
+				m_ExcludeFromTickType.size() + m_ExcludeFromTockType.size());
+	}
+
+	inline void SetExcludeFromTock(const AuId& id, bool exclude)
+	{
+		QWriteLocker lock(&m_ExcludeLock);
+		if(exclude)
+			m_ExcludeFromTock.AddIfUnique(id);
+		else
+			m_ExcludeFromTock.removeAll(id);
+		m_ExcludeCount.storeRelease(m_ExcludeFromTick.size() + m_ExcludeFromTock.size() +
+				m_ExcludeFromTickType.size() + m_ExcludeFromTockType.size());
+	}
+
+	inline void SetExcludeFromTickType(int atomType, bool exclude)
+	{
+		QWriteLocker lock(&m_ExcludeLock);
+		if(exclude)
+		{
+			if(!m_ExcludeFromTickType.contains(atomType))
+				m_ExcludeFromTickType.append(atomType);
+		}
+		else
+			m_ExcludeFromTickType.removeAll(atomType);
+		m_ExcludeCount.storeRelease(m_ExcludeFromTick.size() + m_ExcludeFromTock.size() +
+				m_ExcludeFromTickType.size() + m_ExcludeFromTockType.size());
+	}
+
+	inline void SetExcludeFromTockType(int atomType, bool exclude)
+	{
+		QWriteLocker lock(&m_ExcludeLock);
+		if(exclude)
+		{
+			if(!m_ExcludeFromTockType.contains(atomType))
+				m_ExcludeFromTockType.append(atomType);
+		}
+		else
+			m_ExcludeFromTockType.removeAll(atomType);
+		m_ExcludeCount.storeRelease(m_ExcludeFromTick.size() + m_ExcludeFromTock.size() +
+				m_ExcludeFromTickType.size() + m_ExcludeFromTockType.size());
+	}
+
+	inline void ClearExcludeFromTick()
+	{
+		QWriteLocker lock(&m_ExcludeLock);
+		m_ExcludeFromTick.clear();
+		m_ExcludeCount.storeRelease(m_ExcludeFromTick.size() + m_ExcludeFromTock.size() +
+				m_ExcludeFromTickType.size() + m_ExcludeFromTockType.size());
+	}
+
+	inline void ClearExcludeFromTickType()
+	{
+		QWriteLocker lock(&m_ExcludeLock);
+		m_ExcludeFromTickType.clear();
+		m_ExcludeCount.storeRelease(m_ExcludeFromTick.size() + m_ExcludeFromTock.size() +
+				m_ExcludeFromTickType.size() + m_ExcludeFromTockType.size());
+	}
+
+	inline void ClearExcludeFromTock()
+	{
+		QWriteLocker lock(&m_ExcludeLock);
+		m_ExcludeFromTock.clear();
+		m_ExcludeCount.storeRelease(m_ExcludeFromTick.size() + m_ExcludeFromTock.size() +
+				m_ExcludeFromTickType.size() + m_ExcludeFromTockType.size());
+	}
+
+	inline void ClearExcludeFromTockType()
+	{
+		QWriteLocker lock(&m_ExcludeLock);
+		m_ExcludeFromTockType.clear();
+		m_ExcludeCount.storeRelease(m_ExcludeFromTick.size() + m_ExcludeFromTock.size() +
+				m_ExcludeFromTickType.size() + m_ExcludeFromTockType.size());
+	}
 	FILE*			m_LogConnectFile;
 	QMutex			m_LogConnectFileLock;
 	FILE*			m_LogFile;
@@ -2055,23 +2173,25 @@ public:
 	}
 
 	// Used by other servers to query the login server.
-	static bool IsPlayerLoggedIn(unsigned int idPlayer, unsigned int confirmNum)
+	static bool IsPlayerLoggedIn(unsigned int idPlayer, unsigned int confirmNum, const QByteArray& sessionToken)
 	{
-		return IsPlayerLoggedIn(idPlayer, confirmNum, 0, 0, 0);
+		return IsPlayerLoggedIn(idPlayer, confirmNum, sessionToken, 0, 0, 0);
 	}
 
 	// 'pIdUnit' returns the units controlled by idPlayer. It must point to an array big enough for 6 AuIds.
 	// 'acctType' returns the type of account idPlayer holds. 0=emperor, 1=closed, 2=server, 3=admin, 4=programmer
-	static bool IsPlayerLoggedIn(unsigned int idPlayer, unsigned int confirmNum, AuId pIdUnit[6], ACCOUNT& acctType, AuTime& expiry)
+	static bool IsPlayerLoggedIn(unsigned int idPlayer, unsigned int confirmNum, const QByteArray& sessionToken,
+			AuId pIdUnit[6], ACCOUNT& acctType, AuTime& expiry)
 	{
-		return IsPlayerLoggedIn(idPlayer, confirmNum, pIdUnit, &acctType, &expiry);
+		return IsPlayerLoggedIn(idPlayer, confirmNum, sessionToken, pIdUnit, &acctType, &expiry);
 	}
 
 private:
 	// 'pIdUnit' returns the units controlled by idPlayer. It must point to an array big enough for 6 AuIds.
 	// 'acctType' returns the type of account idPlayer holds. 0=emperor, 1=closed, 2=server, 3=admin, 4=programmer
 	// Both must be 0 or both must be non-null.
-	static bool IsPlayerLoggedIn(unsigned int idPlayer, unsigned int confirmNum, AuId* pIdUnit, ACCOUNT* acctType, AuTime* expiry);
+	static bool IsPlayerLoggedIn(unsigned int idPlayer, unsigned int confirmNum, const QByteArray& sessionToken,
+			AuId* pIdUnit, ACCOUNT* acctType, AuTime* expiry);
 
 public:
 	// True if mating is ok.
@@ -2956,6 +3076,18 @@ public:
 	void SetResourceIconSize(int resourceIconSize);
 
 	void SetWindowOpacity(bool active, unsigned int percent);
+
+	inline QByteArray SessionToken() const
+	{
+		QMutexLocker lock(&m_muSessionToken);
+		return m_SessionToken;
+	}
+
+	inline void SetSessionToken(const QByteArray& token)
+	{
+		QMutexLocker lock(&m_muSessionToken);
+		m_SessionToken = token;
+	}
 
 	// 0=automatic
 	void SetWorkerThreadCount(int threadCount);

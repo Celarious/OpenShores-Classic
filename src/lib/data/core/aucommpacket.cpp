@@ -615,21 +615,30 @@ AuCommPacket* AuCommPacket::RxDecrypt(QDataStream& in, short int wKey)
 	// Decrypt the compressed/encrypted byte array.
 	dataCE.Crypt(wKey);
 
-	// Decompress the compressed byte array.
+	// Decompress the compressed byte array (2 MiB cap for comm packets).
 	QByteArray data;
 	if(!dataCE.isEmpty())
-		data = AuUncompress(dataCE, __FILE__, __LINE__,"");
+		data = AuUncompress(dataCE, __FILE__, __LINE__, "", 2 * 1024 * 1024);
 	if(data.isEmpty())
 		return 0;
 
 	// Stream this message object from the byte array.
 	QDataStream inStream(data);
 	inStream.setVersion(QDataStream::Qt_4_1);
-	quint8 commType;
+	quint8 commType = 0;
 	inStream >> commType;
+	if(inStream.status() != QDataStream::Ok)
+		return 0;
 	AuCommPacket* msg = CreateCommPacket((AuCommPacket::TYPE)commType);
 	if(msg)
+	{
 		inStream >> *msg;
+		if(inStream.status() != QDataStream::Ok)
+		{
+			delete msg;
+			return 0;
+		}
+	}
 	return msg;
 }
 
@@ -878,6 +887,11 @@ void AuCommAccept::operator>>(QDataStream& out) const
 }
 
 // Returns the text of the comm message.
+bool AuCommAccept::IsValid() const
+{
+	return m_Item && m_Item->IsValid() && AuCommPacket::IsValid();
+}
+
 QString AuCommAccept::Text() const
 {
 	if(!m_Item)
@@ -1043,10 +1057,15 @@ void AuCommAcceptBarter::operator>>(QDataStream& out) const
 }
 
 // Returns the text of the comm message.
+bool AuCommAcceptBarter::IsValid() const
+{
+	return m_Item && m_Item->IsValid() && m_OfferItem && m_OfferItem->IsValid() && AuCommPacket::IsValid();
+}
+
 QString AuCommAcceptBarter::Text() const
 {
-	Q_ASSERT(m_Item);
-	Q_ASSERT(m_OfferItem);
+	if(!m_Item || !m_OfferItem)
+		return QString();
 	return QObject::tr("%1. Trade for %2 accepted.")
 		.arg(m_Item->ListDesc(m_EmpireOfOrigin))
 		.arg(m_OfferItem->ListDesc(m_OfferEmpireOfOrigin));
@@ -1895,9 +1914,15 @@ void AuCommAcceptUpgradeInstall::operator>>(QDataStream& out) const
 }
 
 // Returns the text of the comm message.
+bool AuCommAcceptUpgradeInstall::IsValid() const
+{
+	return m_Item && m_Item->IsValid() && AuCommPacket::IsValid();
+}
+
 QString AuCommAcceptUpgradeInstall::Text() const
 {
-	Q_ASSERT(m_Item);
+	if(!m_Item)
+		return QString();
 	return QObject::tr("Offer to install %1 for %L6%7 accepted.")
 		.arg(m_Item->ListDesc(m_EmpireOfOrigin))
 		.arg(m_Price)
@@ -2001,9 +2026,15 @@ void AuCommAuction::operator>>(QDataStream& out) const
 }
 
 // Returns the text of the comm message.
+bool AuCommAuction::IsValid() const
+{
+	return m_Item && m_Item->IsValid() && AuCommPacket::IsValid();
+}
+
 QString AuCommAuction::Text() const
 {
-	Q_ASSERT(m_Item);
+	if(!m_Item)
+		return QString();
 	return QObject::tr("%1. Make an offer.").arg(m_Item->ListDesc(m_EmpireOfOrigin));
 }
 
@@ -3160,12 +3191,19 @@ AuCommPacket* AuCommBid::Clone() const
 	return new AuCommBid(*this);
 }
 
+bool AuCommBid::IsValid() const
+{
+	return m_Item && m_Item->IsValid() && AuCommPacket::IsValid();
+}
+
 bool AuCommBid::CorrespondsTo(const AuCommPacket* commPacket) const
 {
+	if(!m_Item)
+		return false;
 	const AuCommBid* bid = dynamic_cast<const AuCommBid*>(commPacket);
 	if(bid)
 	{
-		if(!m_Item->IsItem(*bid->Item()))
+		if(!bid->Item() || !m_Item->IsItem(*bid->Item()))
 			return false;
 		if(Price() != bid->Price())
 			return false;
@@ -3176,7 +3214,7 @@ bool AuCommBid::CorrespondsTo(const AuCommPacket* commPacket) const
 		const AuCommAccept* accept = dynamic_cast<const AuCommAccept*>(commPacket);
 		if(accept)
 		{
-			if(!m_Item->IsItem(*accept->Item()))
+			if(!accept->Item() || !m_Item->IsItem(*accept->Item()))
 				return false;
 			if(Price() != accept->Price())
 				return false;
@@ -3230,7 +3268,8 @@ void AuCommBid::operator>>(QDataStream& out) const
 // Returns the text of the comm message.
 QString AuCommBid::Text() const
 {
-	Q_ASSERT(m_Item);
+	if(!m_Item)
+		return QString();
 	QString text;
 	if(m_Price == 0)
 	{
@@ -3309,11 +3348,20 @@ AuCommPacket* AuCommBidBarter::Clone() const
 	return new AuCommBidBarter(*this);
 }
 
+bool AuCommBidBarter::IsValid() const
+{
+	return m_Item && m_Item->IsValid() && m_OfferItem && m_OfferItem->IsValid() && AuCommPacket::IsValid();
+}
+
 bool AuCommBidBarter::CorrespondsTo(const AuCommPacket* commPacket) const
 {
+	if(!m_Item || !m_OfferItem)
+		return false;
 	const AuCommBidBarter* bid = dynamic_cast<const AuCommBidBarter*>(commPacket);
 	if(bid)
 	{
+		if(!bid->Item() || !bid->OfferItem())
+			return false;
 		if(!m_Item->IsItem(*bid->Item()))
 			return false;
 		if(!m_OfferItem->IsItem(*bid->OfferItem()))
@@ -3325,6 +3373,8 @@ bool AuCommBidBarter::CorrespondsTo(const AuCommPacket* commPacket) const
 		const AuCommAcceptBarter* accept = dynamic_cast<const AuCommAcceptBarter*>(commPacket);
 		if(accept)
 		{
+			if(!accept->Item() || !accept->OfferItem())
+				return false;
 			if(!m_Item->IsItem(*accept->Item()))
 				return false;
 			if(!m_OfferItem->IsItem(*accept->OfferItem()))
@@ -3400,8 +3450,8 @@ void AuCommBidBarter::operator>>(QDataStream& out) const
 // Returns the text of the comm message.
 QString AuCommBidBarter::Text() const
 {
-	Q_ASSERT(m_Item);
-	Q_ASSERT(m_OfferItem);
+	if(!m_Item || !m_OfferItem)
+		return QString();
 	QString text = QObject::tr("%1. I offer to trade %2.")
 		.arg(m_Item->ListDesc(m_EmpireOfOrigin))
 		.arg(m_OfferItem->ListDesc(m_OfferEmpireOfOrigin));
@@ -5595,9 +5645,15 @@ void AuCommForSale::operator>>(QDataStream& out) const
 }
 
 // Returns the text of the comm message.
+bool AuCommForSale::IsValid() const
+{
+	return m_Item && m_Item->IsValid() && AuCommPacket::IsValid();
+}
+
 QString AuCommForSale::Text() const
 {
-	Q_ASSERT(m_Item);
+	if(!m_Item)
+		return QString();
 	if(m_Price == 0)
 	{
 		if(m_Item->Count() == 1)
@@ -5984,9 +6040,15 @@ void AuCommHarvest::operator>>(QDataStream& out) const
 }
 
 // Returns the text of the comm message.
+bool AuCommHarvest::IsValid() const
+{
+	return m_Item && m_Item->IsValid() && AuCommPacket::IsValid();
+}
+
 QString AuCommHarvest::Text() const
 {
-	Q_ASSERT(m_Item);
+	if(!m_Item)
+		return QString();
 	return QObject::tr("%1 harvested %2.")
 		.arg(g_Au.CommodityName(m_CIDModule))
 		.arg(m_Item->ListDesc(""));
@@ -6075,9 +6137,15 @@ void AuCommInventoryItem::operator>>(QDataStream& out) const
 }
 
 // Returns the text of the comm message.
+bool AuCommInventoryItem::IsValid() const
+{
+	return m_Item && m_Item->IsValid() && AuCommPacket::IsValid();
+}
+
 QString AuCommInventoryItem::Text() const
 {
-	Q_ASSERT(m_Item);
+	if(!m_Item)
+		return QString();
 	return m_Item->ListDesc(m_EmpireOfOrigin);
 }
 
@@ -6235,9 +6303,15 @@ void AuCommJettison::operator>>(QDataStream& out) const
 }
 
 // Returns the text of the comm message.
+bool AuCommJettison::IsValid() const
+{
+	return m_Item && m_Item->IsValid() && AuCommPacket::IsValid();
+}
+
 QString AuCommJettison::Text() const
 {
-	Q_ASSERT(m_Item);
+	if(!m_Item)
+		return QString();
 	return QObject::tr("Jettison %1.")
 		.arg(m_Item->ListDesc(m_EmpireOfOrigin));
 }
@@ -6781,8 +6855,15 @@ void AuCommMissionOrderAdd::operator>>(QDataStream& out) const
 }
 
 // Returns the text of the comm message.
+bool AuCommMissionOrderAdd::IsValid() const
+{
+	return m_MissionOrder != 0 && AuCommPacket::IsValid();
+}
+
 QString AuCommMissionOrderAdd::Text() const
 {
+	if(!m_MissionOrder)
+		return QString();
 	return m_MissionOrder->ListDescription();
 }
 
@@ -6869,8 +6950,15 @@ void AuCommMissionOrderInsert::operator>>(QDataStream& out) const
 }
 
 // Returns the text of the comm message.
+bool AuCommMissionOrderInsert::IsValid() const
+{
+	return m_MissionOrder != 0 && AuCommPacket::IsValid();
+}
+
 QString AuCommMissionOrderInsert::Text() const
 {
+	if(!m_MissionOrder)
+		return QString();
 	return m_MissionOrder->ListDescription();
 }
 
@@ -6957,8 +7045,15 @@ void AuCommMissionOrderNew::operator>>(QDataStream& out) const
 }
 
 // Returns the text of the comm message.
+bool AuCommMissionOrderNew::IsValid() const
+{
+	return m_MissionOrder != 0 && AuCommPacket::IsValid();
+}
+
 QString AuCommMissionOrderNew::Text() const
 {
+	if(!m_MissionOrder)
+		return QString();
 	return m_MissionOrder->ListDescription();
 }
 
@@ -7928,9 +8023,15 @@ void AuCommOfferUpgradeInstall::operator<<(QDataStream& in)
 }
 
 // Returns the text of the comm message.
+bool AuCommOfferUpgradeInstall::IsValid() const
+{
+	return m_Item && m_Item->IsValid() && AuCommPacket::IsValid();
+}
+
 QString AuCommOfferUpgradeInstall::Text() const
 {
-	Q_ASSERT(m_Item);
+	if(!m_Item)
+		return QString();
 	QString text;
 	if(m_Price == 0)
 		text = QObject::tr("Our repair shop offers to upgrade your %1 using %2 for free.")
@@ -12193,9 +12294,15 @@ void AuCommCombine::operator>>(QDataStream& out) const
 }
 
 // Returns the text of the comm message.
+bool AuCommCombine::IsValid() const
+{
+	return m_Item && m_Item->IsValid() && m_Item2 && m_Item2->IsValid() && AuCommPacket::IsValid();
+}
+
 QString AuCommCombine::Text() const
 {
-	Q_ASSERT(m_Item);
+	if(!m_Item || !m_Item2)
+		return QString();
 	return QObject::tr("Combine %1 with %2.")
 		.arg(m_Item->ListDesc(m_EmpireOfOrigin))
 		.arg(m_Item2->ListDesc(m_EmpireOfOrigin2));
@@ -12791,9 +12898,15 @@ void AuCommOpenTEU::operator>>(QDataStream& out) const
 }
 
 // Returns the text of the comm message.
+bool AuCommOpenTEU::IsValid() const
+{
+	return m_Item && m_Item->IsValid() && AuCommPacket::IsValid();
+}
+
 QString AuCommOpenTEU::Text() const
 {
-	Q_ASSERT(m_Item);
+	if(!m_Item)
+		return QString();
 	return QObject::tr("Open %1.")
 		.arg(m_Item->ListName());
 }
@@ -12874,9 +12987,15 @@ void AuCommOfferTEU::operator>>(QDataStream& out) const
 }
 
 // Returns the text of the comm message.
+bool AuCommOfferTEU::IsValid() const
+{
+	return m_Item && m_Item->IsValid() && AuCommPacket::IsValid();
+}
+
 QString AuCommOfferTEU::Text() const
 {
-	Q_ASSERT(m_Item);
+	if(!m_Item)
+		return QString();
 	return QObject::tr("%1 is ready for delivery.")
 		.arg(m_Item->ListName());
 }

@@ -6231,37 +6231,57 @@ void AuItemHash::operator<<(QDataStream& in)
 	Clear();
 
 	// Read the count.
-	quint32 cnt;
+	quint32 cnt = 0;
 	in >> cnt;
+	static const quint32 c_MaxItemHashCount = 100000;
+	if(in.status() != QDataStream::Ok || cnt > c_MaxItemHashCount)
+	{
+		in.setStatus(QDataStream::ReadCorruptData);
+		return;
+	}
 
 	quint8 itemType;
 	AuItem* item;
-	while(cnt--)
+	for(quint32 i = 0; i < cnt; ++i)
 	{
+		if(in.status() != QDataStream::Ok || in.atEnd())
+		{
+			in.setStatus(QDataStream::ReadCorruptData);
+			break;
+		}
 		in >> itemType;											// Read the item's class type.
+		if(in.status() != QDataStream::Ok)
+			break;
 
 		item = AuItem::Create(itemType);						// Create an item of the appropriate class type.
-		if(item)
+		if(!item)
 		{
-			in >> *item;										// Read the item's data.
-
-			Q_ASSERT(item->IsValid());
-			if(DbCommodity::IsObsolete(item->CommodityId()))
-			{
-				delete item;
-				continue;
-			}
-
-			// Items rarely change type. e.g. Computer changed from a regular item to a storage device.
-			AuItem* replacement = item->FixItem();
-			if(replacement)
-			{
-				delete item;
-				item = replacement;
-			}
-
-			insert(pair<COMMODITYID, AuItem*>(item->CommodityId(), item));					// Insert the item into my hash.
+			in.setStatus(QDataStream::ReadCorruptData);
+			break;
 		}
+		in >> *item;											// Read the item's data.
+
+		if(in.status() != QDataStream::Ok || !item->IsValid())
+		{
+			delete item;
+			in.setStatus(QDataStream::ReadCorruptData);
+			break;
+		}
+		if(DbCommodity::IsObsolete(item->CommodityId()))
+		{
+			delete item;
+			continue;
+		}
+
+		// Items rarely change type. e.g. Computer changed from a regular item to a storage device.
+		AuItem* replacement = item->FixItem();
+		if(replacement)
+		{
+			delete item;
+			item = replacement;
+		}
+
+		insert(pair<COMMODITYID, AuItem*>(item->CommodityId(), item));					// Insert the item into my hash.
 	}
 }
 
@@ -8973,7 +8993,23 @@ void AuItemContainer::operator>>(QDataStream& out) const
 
 void AuItemContainer::operator<<(QDataStream& in)
 {
+	static thread_local int s_ContainerDepth = 0;
+	static const int c_MaxContainerDepth = 16;
+	if(s_ContainerDepth >= c_MaxContainerDepth)
+	{
+		in.setStatus(QDataStream::ReadCorruptData);
+		return;
+	}
+	struct DepthGuard
+	{
+		int& depth;
+		explicit DepthGuard(int& d) : depth(d) { ++depth; }
+		~DepthGuard() { --depth; }
+	} depthGuard(s_ContainerDepth);
+
 	AuItem::operator<<(in);
+	if(in.status() != QDataStream::Ok)
+		return;
 	in >> m_Capacity;
 	in >> m_Contents;
 	if(g_Au.IsLegacyGeneration() && in.status() == QDataStream::Ok)

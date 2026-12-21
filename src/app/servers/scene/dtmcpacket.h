@@ -32,7 +32,8 @@ namespace DtMgrChannelPacket
 		P_MemoryUsage,
 		P_RestoreEmpire,
 		P_ReloadScript,					// Reloads a story script, or all.
-		P_Announcement
+		P_Announcement,
+		P_Challenge						// Server -> client 32-byte auth nonce challenge.
 	};
 
 	inline const char* PacketName(PACKET p)
@@ -60,6 +61,7 @@ namespace DtMgrChannelPacket
 			"P_RestoreEmpire",
 			"P_ReloadScripts",
 			"P_Announcement",
+			"P_Challenge",
 		};
 		const int count = (int)(sizeof(packetNames) / sizeof(packetNames[0]));
 		if((int)p < 0 || (int)p >= count)

@@ -21,6 +21,7 @@
 #include "auscdesignexchange.h"
 #include "ausceneserverapp.h"
 #include "auuniverseprf.h"
+#include "auutil.h"
 #include "daanimal.h"
 #include "daarena.h"
 #include "daasteroid.h"
@@ -81,15 +82,15 @@ DtDb::~DtDb()
 
 bool DtDb::OpenDatabase(QSqlDatabase& db)
 {
-	//qDebug("DtDb::OpenDatabase");
-	// auUniverse database
-	//   Owner: aumaster
-	//   Password: Light
-	//   User: audog
-	//   Password: Gold
+	const QString dbPass = AuUtil::DatabasePassword();
+	if(dbPass.isEmpty())
+	{
+		qWarning("AU_DB_PASSWORD is not set; refusing to open auUniverse database.");
+		return false;
+	}
 	db.setDatabaseName("auUniverse");			// NOTE: Name is case sensitive.
 	db.setHostName(qEnvironmentVariable("AU_UNIVERSE_DB_HOST", "UniverseDb.Hazeron.net"));
-	if(!db.open("audog", qEnvironmentVariable("AU_DB_PASSWORD", "Gold")))
+	if(!db.open("audog", dbPass))
 	{
 		QSqlError er = db.lastError();
 		QString sdv = er.driverText();
@@ -4196,15 +4197,16 @@ void DtDb::UpdateEmpires(DgData& gd, QSqlDatabase& db)
 	// be harmless. The person atom will eventually go away when it is handed-off to another server or the server farm is restarted.
 	// NOTE: This is painful to do here because I didn't want the scene server to know about the login database. Grrr, it's the
 	//       best solution for now without implementing more elaborate measures.
-	// auLogin database
-	//   Owner: aumaster
-	//   Password: Light
-	//   User: audog
-	//   Password: Gold
+	const QString dbPass = AuUtil::DatabasePassword();
+	if(dbPass.isEmpty())
+	{
+		qWarning("AU_DB_PASSWORD is not set; refusing to open auLogin database.");
+		return;
+	}
 	QSqlDatabase dbLogin = QSqlDatabase::database("AuLogin", false);
 	dbLogin.setDatabaseName("auLogin");			// NOTE: Name is case sensitive.
 	dbLogin.setHostName(qEnvironmentVariable("AU_LOGIN_DB_HOST", "LoginDb.Hazeron.net"));
-	if(!dbLogin.open("audog", qEnvironmentVariable("AU_DB_PASSWORD", "Gold")))
+	if(!dbLogin.open("audog", dbPass))
 	{
 		QSqlError er = dbLogin.lastError();
 		QString sdv = er.driverText();

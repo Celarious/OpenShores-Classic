@@ -53,12 +53,15 @@ void DtLoginServer::run()
 		emit error(tcpSocket.error());
 		return;
 	}
+	static const quint32 c_MaxLoginPacketSize = 256 * 1024;
+	tcpSocket.setReadBufferSize(c_MaxLoginPacketSize + 4);
 	//connect(&tcpSocket, SIGNAL(readyRead()), SLOT(RxData()));
 	//connect(&tcpSocket, SIGNAL(error(QAbstractSocket::SocketError)),
 			//SLOT(NetworkError(QAbstractSocket::SocketError)));
 
 	//qDebug("DtLoginServer::run - Connection established.");
-	QString peerAddr = tcpSocket.peerAddress().toString();
+	m_PeerAddr = tcpSocket.peerAddress().toString();
+	QString peerAddr = m_PeerAddr;
 	if(peerAddr.left(8) == "192.168." || peerAddr == "127.0.0.1" || peerAddr.left(15) == "::ffff:192.168.")
 		m_LocalClient = true;	// This is cheesy but it works for my purposes.
 	QString logmsg;
@@ -81,8 +84,24 @@ void DtLoginServer::run()
 			{
 				int packetSizeBytesRead = AuUtil::ReadPacketSize(tcpSocket, m_PacketSize, m_PacketSizeBytesLeft);
 				if(m_PacketSizeBytesLeft)
-					break;					// We don't have all of the packet size bytes yet.
+				{
+					if(tcpSocket.bytesAvailable() >= m_PacketSizeBytesLeft)
+						continue;				// Remaining size bytes are already buffered.
+					break;						// Wait for remaining packet size bytes.
+				}
 				m_BytesRx += packetSizeBytesRead;
+				if(m_PacketSize == 0)
+					continue;
+				if(m_PacketSize > c_MaxLoginPacketSize)
+				{
+					g_Au.Log(QObject::tr("%1 HACKER WARNING! Rejected oversized login packet size %2 from %3.")
+							.arg((unsigned long)currentThreadId()).arg(m_PacketSize).arg(peerAddr));
+					m_BadPackets++;
+					m_PacketSize = 0;
+					tcpSocket.abort();
+					done = true;
+					break;
+				}
 			}
 
 			// Wait until all of the bytes arrive.
@@ -99,6 +118,7 @@ void DtLoginServer::run()
 			m_PacketSize = 0;
 			ReadPacket(block, tcpSocket);	// Read the contents of the packet.
 			packetRead = true;
+			auLoginServerApp->m_LoginWorkCond.wakeOne();
 		}
 
 		// Check for any operations that have been resolved by the database
@@ -500,18 +520,18 @@ void DtLoginServer::run()
 									out << (quint8)(*it).m_UnitVisor[iu];
 								}
 								out << (*it).m_AccountExpiry;
+								out << (*it).m_SessionToken;
 							}
 							m_BytesTx += AuUtil::WritePacketSize(tcpSocket, ba.size());
 							m_BytesTx += tcpSocket.write(ba);
 							tcpSocket.waitForBytesWritten();
 
 							QString logmsg;
-							logmsg = QObject::tr("%1 Login %2 %3 confirm %4 type %5. "
-									"Units %6 %7, %8 %9, %10 %11, %12 %13, %14 %15, %16 %17")
+							logmsg = QObject::tr("%1 Login %2 %3 type %4. "
+									"Units %5 %6, %7 %8, %9 %10, %11 %12, %13 %14, %15 %16")
 									.arg((unsigned long)currentThreadId())
 									.arg((*it).m_PlayerId)
 									.arg((*it).m_Name)
-									.arg((*it).m_ConfirmNum)
 									.arg((*it).AccountTypeName())
 									.arg((*it).m_UnitId[0].GetID()).arg((*it).m_UnitName[0])
 									.arg((*it).m_UnitId[1].GetID()).arg((*it).m_UnitName[1])
@@ -610,16 +630,16 @@ void DtLoginServer::run()
 								out << (quint8)(*it).m_UnitVisor[iu];
 							}
 							out << (*it).m_AccountExpiry;
+							out << (*it).m_SessionToken;
 							m_BytesTx += AuUtil::WritePacketSize(tcpSocket, ba.size());
 							m_BytesTx += tcpSocket.write(ba);
 							tcpSocket.waitForBytesWritten();
 
 							QString logmsg;
-							logmsg = QObject::tr("%1 LoginSteam %2 confirm %4 type %5. "
-									"Units %6 %7, %8 %9, %10 %11, %12 %13, %14 %15, %16 %17")
+							logmsg = QObject::tr("%1 LoginSteam %2 type %3. "
+									"Units %4 %5, %6 %7, %8 %9, %10 %11, %12 %13, %14 %15")
 									.arg((unsigned long)currentThreadId())
 									.arg((*it).m_PlayerId)
-									.arg((*it).m_ConfirmNum)
 									.arg((*it).AccountTypeName())
 									.arg((*it).m_UnitId[0].GetID()).arg((*it).m_UnitName[0])
 									.arg((*it).m_UnitId[1].GetID()).arg((*it).m_UnitName[1])
@@ -713,9 +733,18 @@ void DtLoginServer::run()
 		if(!anyUnresolved && packetRead)
 			done = true;
 
-		// Wait for more data.
-		if(!packetRead && tcpSocket.state() == QAbstractSocket::ConnectedState)
-			tcpSocket.waitForReadyRead(1000);
+		// Wait for more data or for DtLoginDb to resolve our queued operation.
+		if(!done)
+		{
+			if(!packetRead && tcpSocket.state() == QAbstractSocket::ConnectedState)
+				tcpSocket.waitForReadyRead(1000);
+			else if(anyUnresolved)
+			{
+				auLoginServerApp->m_LoginMutex.lock();
+				auLoginServerApp->m_LoginResultCond.wait(&auLoginServerApp->m_LoginMutex, 50);
+				auLoginServerApp->m_LoginMutex.unlock();
+			}
+		}
 	}
 
 	// Close the socket.
@@ -756,20 +785,52 @@ void DtLoginServer::run()
 	g_Au.Log(logmsg);
 }
 
-void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
+void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket, bool internalAuth)
 {
 	//qDebug("DtLoginServer::ReadPacket - %d bytes rx'd", ba.count());
+	if(ba.isEmpty())
+	{
+		m_BadPackets++;
+		return;
+	}
 	QDataStream block(ba);
 	block.setVersion(QDataStream::Qt_4_1);
 
 	// The first byte is always the packet type.
 	QString logmsg;
-	unsigned char type;
+	unsigned char type = 0;
 	block >> type;
+	if(block.status() != QDataStream::Ok)
+	{
+		m_BadPackets++;
+		return;
+	}
 	//logmsg = QString("ReadPacket type %1 size %2").arg(type).arg(ba.size());
 	//g_Au.Log(logmsg);
 	switch((LOGIN_PACKET)type)
 	{
+	case P_InternalPacket:
+		{
+			if(internalAuth)
+			{
+				m_BadPackets++;
+				break;
+			}
+			QByteArray innerBa;
+			if(AuUtil::UnwrapInternalPacket(block, QByteArrayLiteral("login"), innerBa))
+			{
+				ReadPacket(innerBa, tcpSocket, true);
+			}
+			else
+			{
+				logmsg = QObject::tr("%1 HACKER WARNING! Rejected invalid or unauthenticated P_InternalPacket size %2.")
+					.arg((unsigned long)currentThreadId()).arg(ba.count());
+				g_Au.Log(logmsg);
+				m_BadPackets++;
+				tcpSocket.disconnectFromHost();
+			}
+		}
+		break;
 	case P_Login4:		// Login attempt.
 	case P_LoginTest:	// Login test for name and password validity.
 		// Client sent us their login name, password and software version.
@@ -865,16 +926,26 @@ void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 
 	case P_LoginQuery:	// Sent to server to validate login. Sent back to reply
+		if(!internalAuth)
+		{
+			logmsg = QObject::tr("%1 HACKER WARNING! Rejected unauthenticated P_LoginQuery size %2.")
+				.arg((unsigned long)currentThreadId()).arg(ba.count());
+			g_Au.Log(logmsg);
+			m_BadPackets++;
+			break;
+		}
 		{
 			quint32 idPlayer;
 			block >> idPlayer;
 			if(g_Au.IsLoginWorker())
 			{
 				quint32 confirmNum;
+				QByteArray sessionToken;
 				block >> confirmNum;
+				block >> sessionToken;
 
 				QString serverName = tcpSocket.peerAddress().toString();
-				AuLoginQuery query(m_Id, idPlayer, confirmNum, false, serverName);
+				AuLoginQuery query(m_Id, idPlayer, confirmNum, sessionToken, false, serverName);
 				auLoginServerApp->m_LoginMutex.lock();
 				auLoginServerApp->m_LoginQueries.append(query);
 				auLoginServerApp->m_LoginMutex.unlock();
@@ -887,16 +958,26 @@ void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 
 	case P_LoginQueryUnit:	// Sent to server to validate login. Sent back to
+		if(!internalAuth)
+		{
+			logmsg = QObject::tr("%1 HACKER WARNING! Rejected unauthenticated P_LoginQueryUnit size %2.")
+				.arg((unsigned long)currentThreadId()).arg(ba.count());
+			g_Au.Log(logmsg);
+			m_BadPackets++;
+			break;
+		}
 		{					// reply. Sent periodically by scene clients and
 			quint32 idPlayer;	// servers to insure status has not changed.
 			block >> idPlayer;
 			if(g_Au.IsLoginWorker())
 			{
 				quint32 confirmNum;
+				QByteArray sessionToken;
 				block >> confirmNum;
+				block >> sessionToken;
 
 				QString serverName = tcpSocket.peerAddress().toString();
-				AuLoginQuery query(m_Id, idPlayer, confirmNum, true, serverName);
+				AuLoginQuery query(m_Id, idPlayer, confirmNum, sessionToken, true, serverName);
 				auLoginServerApp->m_LoginMutex.lock();
 				auLoginServerApp->m_LoginQueries.append(query);
 				auLoginServerApp->m_LoginMutex.unlock();
@@ -914,10 +995,12 @@ void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			quint32 idPlayer;
 			block >> idPlayer;
 			quint32 confirmNum;
+			QByteArray sessionToken;
 			block >> confirmNum;
+			block >> sessionToken;
 
 			QString serverName = tcpSocket.peerAddress().toString();
-			AuLogoutAttempt logout(idPlayer, confirmNum, serverName);
+			AuLogoutAttempt logout(idPlayer, confirmNum, sessionToken, serverName);
 			auLoginServerApp->m_LoginMutex.lock();
 			auLoginServerApp->m_LogoutAttempts.append(logout);
 			auLoginServerApp->m_LoginMutex.unlock();
@@ -1022,115 +1105,71 @@ void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 
 	case P_ContactsAdd:
-		{
-			AuCrypt unameE;
-			QByteArray upass;
-			block >> unameE;
-			block >> upass;
-
-			// Get all of the contacts out of the packet that was sent
-			QList<AuContact> contacts;
-			contacts.clear();// is it necessary to clear a new list?
-
-			QByteArray bcomp;
-			block >> bcomp;
-			if(!bcomp.isEmpty())
-			{
-				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__, unameE.DecryptString(AuUtil::NetCryptKey(0x0303)));
-				QDataStream ds(&ba, QIODevice::ReadOnly);
-				ds.setVersion(QDataStream::Qt_4_1);
-				quint16 count;
-				ds >> count;
-				for(;count ;count--)
-				{
-					AuContact contact;
-					contact << ds;
-					contacts.append(contact);
-				}
-			}
-
-			// Software version checks out.
-			if(g_Au.IsLoginWorker())
-			{
-				// Running as login server; process the contacts request.
-				QString uname = unameE.DecryptString(AuUtil::NetCryptKey(0x0303));
-				QString serverName = tcpSocket.peerAddress().toString();
-				AuLoginContacts logincontacts(m_Id, serverName, uname, upass, &contacts);
-				auLoginServerApp->m_LoginContactsMutex.lock();
-				auLoginServerApp->m_ContactsAdds.append(logincontacts);
-				auLoginServerApp->m_LoginContactsMutex.unlock();
-
-				// Ack
-				QByteArray ba;
-				QDataStream out(&ba, QIODevice::WriteOnly);
-				out.setVersion(QDataStream::Qt_4_1);
-				out << (quint8)P_Ok;
-				m_BytesTx += AuUtil::WritePacketSize(tcpSocket, ba.size());
-				m_BytesTx += tcpSocket.write(ba);
-				tcpSocket.waitForBytesWritten();
-			}
-			else
-			{
-				// Running as login master; defer them to another server.
-				Defer(tcpSocket);
-			}
-		}
-		break;
-	
 	case P_ContactsDelete:
 		{
+			if(!g_Au.IsLoginWorker())
+			{
+				// Running as login master; defer before decompressing untrusted payloads.
+				Defer(tcpSocket);
+				break;
+			}
 			AuCrypt unameE;
 			QByteArray upass;
+			QByteArray bcomp;
 			block >> unameE;
 			block >> upass;
-
-			// Get all of the contacts out of the packet that was sent
-			QList<AuContact> contacts;
-			contacts.clear();// is it necessary to clear a new list?
-
-			QByteArray bcomp;
 			block >> bcomp;
+			if(block.status() != QDataStream::Ok || bcomp.size() > 64 * 1024)
+			{
+				m_BadPackets++;
+				tcpSocket.disconnectFromHost();
+				break;
+			}
+
+			QString uname = unameE.DecryptString(AuUtil::NetCryptKey(0x0303));
+			QList<AuContact> contacts;
 			if(!bcomp.isEmpty())
 			{
-				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__, unameE.DecryptString(AuUtil::NetCryptKey(0x0303)));
+				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__, uname, 512 * 1024);
+				if(ba.isEmpty())
+				{
+					m_BadPackets++;
+					tcpSocket.disconnectFromHost();
+					break;
+				}
 				QDataStream ds(&ba, QIODevice::ReadOnly);
 				ds.setVersion(QDataStream::Qt_4_1);
-				quint16 count;
+				quint16 count = 0;
 				ds >> count;
-				for(;count ;count--)
+				static const quint16 c_MaxContactsBatch = 4096;
+				if(count > c_MaxContactsBatch)
+					count = c_MaxContactsBatch;
+				for(; count && ds.status() == QDataStream::Ok && !ds.atEnd(); count--)
 				{
 					AuContact contact;
 					contact << ds;
-					contacts.append(contact);
+					if(ds.status() == QDataStream::Ok)
+						contacts.append(contact);
 				}
 			}
 
-			// Software version checks out.
-			if(g_Au.IsLoginWorker())
-			{
-				// Running as login server; process the contacts request.
-				QString uname = unameE.DecryptString(AuUtil::NetCryptKey(0x0303));
-				QString serverName = tcpSocket.peerAddress().toString();
-				AuLoginContacts logincontacts(m_Id, serverName, uname, upass, &contacts);
-				auLoginServerApp->m_LoginContactsMutex.lock();
-				auLoginServerApp->m_ContactsDeletes.append(logincontacts);
-				auLoginServerApp->m_LoginContactsMutex.unlock();
-
-				// Ack
-				QByteArray ba;
-				QDataStream out(&ba, QIODevice::WriteOnly);
-				out.setVersion(QDataStream::Qt_4_1);
-				out << (quint8)P_Ok;
-				m_BytesTx += AuUtil::WritePacketSize(tcpSocket, ba.size());
-				m_BytesTx += tcpSocket.write(ba);
-				tcpSocket.waitForBytesWritten();
-			}
+			QString serverName = m_PeerAddr.isEmpty() ? tcpSocket.peerAddress().toString() : m_PeerAddr;
+			AuLoginContacts logincontacts(m_Id, serverName, uname, upass, &contacts);
+			auLoginServerApp->m_LoginContactsMutex.lock();
+			if(type == P_ContactsAdd)
+				auLoginServerApp->m_ContactsAdds.append(logincontacts);
 			else
-			{
-				// Running as login master; defer them to another server.
-				Defer(tcpSocket);
-			}
-			
+				auLoginServerApp->m_ContactsDeletes.append(logincontacts);
+			auLoginServerApp->m_LoginContactsMutex.unlock();
+
+			// Ack
+			QByteArray ba;
+			QDataStream out(&ba, QIODevice::WriteOnly);
+			out.setVersion(QDataStream::Qt_4_1);
+			out << (quint8)P_Ok;
+			m_BytesTx += AuUtil::WritePacketSize(tcpSocket, ba.size());
+			m_BytesTx += tcpSocket.write(ba);
+			tcpSocket.waitForBytesWritten();
 		}
 		break;
 	
@@ -1193,21 +1232,35 @@ void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 	
 	case P_CheckIn:		// Sent by LoginServer to LoginMaster. No reply needed.
+		if(!internalAuth)
+		{
+			logmsg = QObject::tr("%1 HACKER WARNING! Rejected unauthenticated P_CheckIn size %2.")
+				.arg((unsigned long)currentThreadId()).arg(ba.count());
+			g_Au.Log(logmsg);
+			m_BadPackets++;
+			break;
+		}
 		if(!g_Au.IsLoginWorker())
 		{
 			// LoginMaster app keeps track of live LoginServers.
-			QString serverName = tcpSocket.peerAddress().toString();
+			QString serverName = m_PeerAddr.isEmpty() ? tcpSocket.peerAddress().toString() : m_PeerAddr;
 			if(!serverName.isEmpty())
 			{
 				DhLoginServer srv;
 				srv.m_PeerAddr = serverName;
 				block >> srv.m_NetName;
 				block >> srv.m_NetPort;
+				if(block.status() != QDataStream::Ok || srv.m_NetName.isEmpty() || srv.m_NetPort == 0)
+				{
+					m_BadPackets++;
+					break;
+				}
 				srv.m_CheckIn = g_Au.CurrentUTC();
 
 				QString serverKey = QString("%1:%2").arg(srv.m_PeerAddr).arg(srv.m_NetPort);
 				QMap<QString, DhLoginServer>& serverMap = auLoginServerApp->LockServerMap();
-				serverMap.insert(serverKey, srv);
+				if(serverMap.contains(serverKey) || serverMap.size() < 256)
+					serverMap.insert(serverKey, srv);
 				auLoginServerApp->UnlockServerMap();
 
 				logmsg = QObject::tr("%1 CheckIn peer %2 name %3 port %4")
@@ -1236,18 +1289,28 @@ void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 
 	case P_Unit4:
+		if(!internalAuth)
+		{
+			logmsg = QObject::tr("%1 HACKER WARNING! Rejected unauthenticated P_Unit4 size %2.")
+				.arg((unsigned long)currentThreadId()).arg(ba.count());
+			g_Au.Log(logmsg);
+			m_BadPackets++;
+			break;
+		}
 		if(g_Au.IsLoginWorker())
 		{
 			quint32 idPlayer;
 			quint32 confirmNum;
+			QByteArray sessionToken;
 			AuId idUnit;
 
 			block >> idPlayer;
 			block >> confirmNum;
+			block >> sessionToken;
 			block >> idUnit;
 
 			QString serverName = tcpSocket.peerAddress().toString();
-			AuSetUnit setUnit(serverName, idPlayer, confirmNum, idUnit, false);
+			AuSetUnit setUnit(serverName, idPlayer, confirmNum, sessionToken, idUnit, false);
 			auLoginServerApp->m_LoginMutex.lock();
 			auLoginServerApp->m_SetUnit.append(setUnit);
 			auLoginServerApp->m_LoginMutex.unlock();
@@ -1273,14 +1336,16 @@ void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		{
 			quint32 idPlayer;
 			quint32 confirmNum;
+			QByteArray sessionToken;
 			AuId idUnit;
 
 			block >> idPlayer;
 			block >> confirmNum;
+			block >> sessionToken;
 			block >> idUnit;
 
 			QString serverName = tcpSocket.peerAddress().toString();
-			AuSetUnit setUnit(serverName, idPlayer, confirmNum, idUnit, true);
+			AuSetUnit setUnit(serverName, idPlayer, confirmNum, sessionToken, idUnit, true);
 			auLoginServerApp->m_LoginMutex.lock();
 			auLoginServerApp->m_SetUnit.append(setUnit);
 			auLoginServerApp->m_LoginMutex.unlock();
@@ -1302,6 +1367,14 @@ void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 
 	case P_UnitBorn4:
+		if(!internalAuth)
+		{
+			logmsg = QObject::tr("%1 HACKER WARNING! Rejected unauthenticated P_UnitBorn4 size %2.")
+				.arg((unsigned long)currentThreadId()).arg(ba.count());
+			g_Au.Log(logmsg);
+			m_BadPackets++;
+			break;
+		}
 		if(g_Au.IsLoginWorker())
 		{
 			AuId motherUnit;
@@ -1327,6 +1400,14 @@ void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 
 	case P_UnitDied:
+		if(!internalAuth)
+		{
+			logmsg = QObject::tr("%1 HACKER WARNING! Rejected unauthenticated P_UnitDied size %2.")
+				.arg((unsigned long)currentThreadId()).arg(ba.count());
+			g_Au.Log(logmsg);
+			m_BadPackets++;
+			break;
+		}
 		if(g_Au.IsLoginWorker())
 		{
 			AuId idUnit;
@@ -1335,7 +1416,7 @@ void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			block >> idUnit;
 			block >> idHaxus;
 
-			if(idHaxus == AuId::Haxus())
+			if(!idUnit.IsNull())
 			{
 				QString serverName = tcpSocket.peerAddress().toString();
 				AuUnitDied unitDied(serverName, idUnit);
@@ -1361,6 +1442,14 @@ void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 
 	case P_UnitTransfer:
+		if(!internalAuth)
+		{
+			logmsg = QObject::tr("%1 HACKER WARNING! Rejected unauthenticated P_UnitTransfer size %2.")
+				.arg((unsigned long)currentThreadId()).arg(ba.count());
+			g_Au.Log(logmsg);
+			m_BadPackets++;
+			break;
+		}
 		if(g_Au.IsLoginWorker())
 		{
 			AuId avatar;
@@ -1371,7 +1460,7 @@ void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			block >> accepter;
 			block >> idHaxus;
 
-			if(idHaxus == AuId::Haxus())
+			if(!avatar.IsNull() && !accepter.IsNull())
 			{
 				QString serverName = tcpSocket.peerAddress().toString();
 				AuUnitTransfer unitTransfer(serverName, avatar, accepter);
@@ -1406,11 +1495,26 @@ void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			block >> acctName;
 			block >> password;
 			block >> newEmail;
+			if(block.status() != QDataStream::Ok || acctName.isEmpty() || acctName.length() > 64 ||
+					password.size() != 20 || !AuUtil::IsValidEmailAddress(newEmail))
+			{
+				m_BadPackets++;
+				break;
+			}
 
 			AuSetEmail setEmail(acctName, password, newEmail);
 			auLoginServerApp->m_LoginMutex.lock();
 			auLoginServerApp->m_SetEmail.append(setEmail);
 			auLoginServerApp->m_LoginMutex.unlock();
+
+			// Ack receipt so CGI callers can verify the worker accepted the update.
+			QByteArray ack;
+			QDataStream out(&ack, QIODevice::WriteOnly);
+			out.setVersion(QDataStream::Qt_4_1);
+			out << (quint8)P_Ok;
+			m_BytesTx += AuUtil::WritePacketSize(tcpSocket, ack.size());
+			m_BytesTx += tcpSocket.write(ack);
+			tcpSocket.waitForBytesWritten();
 		}
 		else
 		{
@@ -1423,8 +1527,16 @@ void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		}
 		break;
 
-	case P_AccountNew:					// Sent to worker by client with new account info.
+	case P_AccountNew:					// Sent to worker by AuAcctNew CGI with new account info.
 										// Sent to client with new acct create result.
+		if(!internalAuth)
+		{
+			logmsg = QObject::tr("%1 HACKER WARNING! Rejected unauthenticated P_AccountNew size %2.")
+				.arg((unsigned long)currentThreadId()).arg(ba.count());
+			g_Au.Log(logmsg);
+			m_BadPackets++;
+			break;
+		}
 		if(g_Au.IsLoginWorker())
 		{
 			QString acctName, email;
@@ -1484,11 +1596,26 @@ void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			block >> acctName;
 			block >> password;
 			block >> newPass;
+			if(block.status() != QDataStream::Ok || acctName.isEmpty() || acctName.length() > 64 ||
+					password.size() != 20 || newPass.size() != 20)
+			{
+				m_BadPackets++;
+				break;
+			}
 
 			AuSetPassword setPass(acctName, password, newPass);
 			auLoginServerApp->m_LoginMutex.lock();
 			auLoginServerApp->m_SetPassword.append(setPass);
 			auLoginServerApp->m_LoginMutex.unlock();
+
+			// Ack receipt so CGI callers can verify the worker accepted the update.
+			QByteArray ack;
+			QDataStream out(&ack, QIODevice::WriteOnly);
+			out.setVersion(QDataStream::Qt_4_1);
+			out << (quint8)P_Ok;
+			m_BytesTx += AuUtil::WritePacketSize(tcpSocket, ack.size());
+			m_BytesTx += tcpSocket.write(ack);
+			tcpSocket.waitForBytesWritten();
 		}
 		else
 		{
@@ -1501,29 +1628,23 @@ void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		}
 		break;
 
-	case P_AccountResetPass:	// Sent to worker by client requesting password reset and result sent via e-mail to account address.
-		if(g_Au.IsLoginWorker())
-		{
-			QString acctName;
-			block >> acctName;
-
-			AuResetPassword sendPass(acctName);
-			auLoginServerApp->m_LoginMutex.lock();
-			auLoginServerApp->m_ResetPassword.append(sendPass);
-			auLoginServerApp->m_LoginMutex.unlock();
-		}
-		else
-		{
-			logmsg = QObject::tr("%1 HACKER WARNING! Received TCP packet "
-					"P_AccountPassword size %2. "
-					"Master server should never receive this.")
-					.arg((unsigned long)currentThreadId()).arg(ba.count());
-			g_Au.Log(logmsg);
-			m_BadPackets++;
-		}
+	case P_AccountResetPass:	// Disabled: password reset via unauthenticated TCP packet is unsupported.
+		logmsg = QObject::tr("%1 WARNING! Received disabled TCP packet "
+				"P_AccountResetPass size %2.")
+				.arg((unsigned long)currentThreadId()).arg(ba.count());
+		g_Au.Log(logmsg);
+		m_BadPackets++;
 		break;
 
 	case P_UnitQuery:
+		if(!internalAuth)
+		{
+			logmsg = QObject::tr("%1 HACKER WARNING! Rejected unauthenticated P_UnitQuery size %2.")
+				.arg((unsigned long)currentThreadId()).arg(ba.count());
+			g_Au.Log(logmsg);
+			m_BadPackets++;
+			break;
+		}
 		{
 			AuId queryUnit;
 			block >> queryUnit;
@@ -1561,6 +1682,14 @@ void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 
 	case P_QueryAvatars:
+		if(!internalAuth)
+		{
+			logmsg = QObject::tr("%1 HACKER WARNING! Rejected unauthenticated P_QueryAvatars size %2.")
+				.arg((unsigned long)currentThreadId()).arg(ba.count());
+			g_Au.Log(logmsg);
+			m_BadPackets++;
+			break;
+		}
 		{
 			if(g_Au.IsLoginWorker())
 			{
@@ -1578,17 +1707,27 @@ void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		break;
 
 	case P_QueryAccountAvatars:
+		if(!internalAuth)
+		{
+			logmsg = QObject::tr("%1 HACKER WARNING! Rejected unauthenticated P_QueryAccountAvatars size %2.")
+				.arg((unsigned long)currentThreadId()).arg(ba.count());
+			g_Au.Log(logmsg);
+			m_BadPackets++;
+			break;
+		}
 		{
 			if(g_Au.IsLoginWorker())
 			{
 				quint32 accountId;
 				quint32 confirmNum;
+				QByteArray sessionToken;
 
 				block >> accountId;
 				block >> confirmNum;
+				block >> sessionToken;
 
 				QString serverName = tcpSocket.peerAddress().toString();
-				AuQueryAccountAvatars query(m_Id, serverName, accountId, confirmNum);
+				AuQueryAccountAvatars query(m_Id, serverName, accountId, confirmNum, sessionToken);
 				auLoginServerApp->m_LoginMutex.lock();
 				auLoginServerApp->m_QueryAccountAvatars.append(query);
 				auLoginServerApp->m_LoginMutex.unlock();
@@ -1681,13 +1820,22 @@ void DtLoginServer::CheckIn()
 		QString netName = g_Au.InternetName();
 		quint16 netPort = auLoginServerApp->AdvertisedPort();
 
-		// Transmit the probe to the server and wait for a reply.
-		QByteArray ba;
-		QDataStream out(&ba, QIODevice::WriteOnly);
-		out.setVersion(QDataStream::Qt_4_1);
-		out << (quint8)P_CheckIn;
-		out << netName;
-		out << netPort;
+		// Transmit the authenticated check-in envelope to the master server.
+		QByteArray innerBa;
+		{
+			QDataStream out(&innerBa, QIODevice::WriteOnly);
+			out.setVersion(QDataStream::Qt_4_1);
+			out << (quint8)P_CheckIn;
+			out << netName;
+			out << netPort;
+		}
+		QByteArray ba = AuUtil::WrapInternalPacket((quint8)P_InternalPacket, QByteArrayLiteral("login"), innerBa);
+		if(ba.isEmpty())
+		{
+			g_Au.Log(QObject::tr("ERROR! AU_INTERNAL_SECRET is not set; cannot check in with login master."));
+			tcpSocket.disconnectFromHost();
+			return;
+		}
 		AuUtil::WritePacketSize(tcpSocket, ba.size());
 		tcpSocket.write(ba);
 		tcpSocket.waitForBytesWritten();

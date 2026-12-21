@@ -82,12 +82,21 @@ void AuScPathSegList::operator>>(QDataStream& out) const
 void AuScPathSegList::operator<<(QDataStream& in)
 {
 	clear();
-	quint16 c;
+	quint16 c = 0;
 	in >> c;
-	while(c--)
+	if(in.status() != QDataStream::Ok)
+		return;
+	for(quint16 i = 0; i < c; ++i)
 	{
+		if(in.status() != QDataStream::Ok || in.atEnd())
+		{
+			in.setStatus(QDataStream::ReadCorruptData);
+			break;
+		}
 		AuScPathSeg v;
 		in >> v;
+		if(in.status() != QDataStream::Ok)
+			break;
 		append(v);
 	}
 }
@@ -708,29 +717,46 @@ void AuScParts::operator<<(QDataStream& in)
 {
 	Clear();
 
-	quint16 c;
-
+	quint16 c = 0;
 	in >> c;
+	if(in.status() != QDataStream::Ok)
+		return;
 
 	quint8 readVersion = 0;
 	quint16 id;
 	quint8 type;
 	AuScPart* s;
-	while(c--)
+	for(quint16 i = 0; i < c; ++i)
 	{
+		if(in.status() != QDataStream::Ok || in.atEnd())
+		{
+			in.setStatus(QDataStream::ReadCorruptData);
+			break;
+		}
 		in >> id;
 		in >> type;
+		if(in.status() != QDataStream::Ok)
+			break;
 		s = AuScPart::Create((AuScPart::PART_TYPE)type);
 		if(s)
 		{
 			//qDebug() << "AuScParts::operator<<" << id << type << s->TypeName();
 			in >> *s;
+			if(in.status() != QDataStream::Ok)
+			{
+				delete s;
+				break;
+			}
 			insert(id, s);
 			if(!readVersion)
 				readVersion = s->ReadVersion();
 		}
 		else
-			qWarning() << "error: AuScParts::operator<< invalid part type" << type << "id" << id << "c" << c;
+		{
+			qWarning() << "error: AuScParts::operator<< invalid part type" << type << "id" << id << "i" << i;
+			in.setStatus(QDataStream::ReadCorruptData);
+			break;
+		}
 	}
 
 	// Set next part id based on current highest part id.

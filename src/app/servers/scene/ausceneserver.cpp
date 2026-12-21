@@ -10,7 +10,9 @@
 #include "ausceneserverapp.h"
 #include "dtsceneserver.h"
 
-AuSceneServer::AuSceneServer(QObject* parent) : QTcpServer(parent)
+AuSceneServer::AuSceneServer(QObject* parent) :
+	QTcpServer(parent),
+	m_ConnLimiter(512, 16, 128)
 {
 	m_NextId = 0;
 }
@@ -18,12 +20,23 @@ AuSceneServer::AuSceneServer(QObject* parent) : QTcpServer(parent)
 void AuSceneServer::incomingConnection(qintptr socketDescriptor)
 {
 	//qDebug("AuSceneServer::incomingConnection socketDesc %d", socketDescriptor);
+	QString peerKey;
+	QString limitReason;
+	if(!m_ConnLimiter.TryAcquire(socketDescriptor, peerKey, &limitReason))
+	{
+		const QString msg = QString("SCENE: Rejected connection from %1 (%2).").arg(peerKey).arg(limitReason);
+		qWarning().noquote() << msg;
+		g_Au.LogConnect(auSceneServerApp->LoginName(), msg);
+		AuConnectionLimiter::CloseDescriptor(socketDescriptor);
+		return;
+	}
 
 	// Create a thread to handle the client connection.
 	m_NextId++;
 	while(!m_NextId)
 		m_NextId++;	// skip zero
 	DtSceneServer* tserver = new DtSceneServer(m_NextId, socketDescriptor, this);
+	connect(tserver, &QThread::finished, this, [this, peerKey]() { m_ConnLimiter.Release(peerKey); });
 
 	connect(tserver, SIGNAL(AddCitizenToEmpire(quint32, quint32, AuId, QString, quint8)),
 			auSceneServerApp, SLOT(AddCitizenToEmpire(quint32, quint32, AuId, QString, quint8)));
@@ -56,9 +69,6 @@ void AuSceneServer::incomingConnection(qintptr socketDescriptor)
 	connect(auSceneServerApp, SIGNAL(DisconnectUnit(AuId)), tserver, SLOT(DisconnectUnit(AuId)));
 
 	connect(auSceneServerApp, SIGNAL(DisconnectUnitTransferred(AuId)), tserver, SLOT(DisconnectUnitTransferred(AuId)));
-
-	connect(auSceneServerApp, SIGNAL(UdpPacketReceived(quint32, QByteArray)),
-			tserver, SLOT(UdpPacketReceived(quint32, QByteArray)));
 
 	connect(auSceneServerApp, SIGNAL(AtomPresenceResolved(AuId, quint32, QString, quint16, QString)),
 			tserver, SLOT(AtomPresenceResolved(AuId, quint32, QString, quint16, QString)));

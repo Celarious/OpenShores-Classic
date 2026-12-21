@@ -255,15 +255,17 @@ void AuLoginComm::ReadPacket(const QByteArray& ba)
 				block >> visor[iu];
 			}
 			block >> acctExpiry;
+			QByteArray sessionToken;
+			block >> sessionToken;
 
-			if(m_AccountId)
+			if(m_AccountId && block.status() == QDataStream::Ok && AuUtil::IsValidSessionToken(sessionToken))
 			{
 				//for(int iu=0; iu<6; iu++)
 					//qDebug("%d unit id %d name %s",
 							//iu, idUnit[iu].GetID(), (const char*)name[iu].toAscii());
 				DgData& gd = g_Au.LockDataForWrite();
 				gd.SetClientInfo(confirmNum, m_AccountId, idUnit, name, dna, chroma, hand, clothes, armor, hat, visor, hair, shave,
-						(ACCOUNT)acctType, acctExpiry);
+						(ACCOUNT)acctType, acctExpiry, sessionToken);
 				g_Au.UnlockData();
 				m_Result = 0;	// Success
 			}
@@ -387,6 +389,7 @@ void AuLoginComm::ReadPacket(const QByteArray& ba)
 	case DtLoginServer::P_UnitDied:	
 	case DtLoginServer::P_UnitQuery:
 	case DtLoginServer::P_UnitTransfer:
+	case DtLoginServer::P_InternalPacket:
 		// Client should never get this packet type.
 		m_Result = 1;	// Error
 		qWarning("AuLoginComm::ReadPacket - ERROR! Unexpected packet type %d",
@@ -426,11 +429,11 @@ int AuLoginComm::Logout()
 		if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 		{
 			g_Au.SetNet3Uploading(100);
-			// Send player id and confirmation number.
-			// This makes it more difficult for hackers to randomly log people off.
+			// Send player id, confirmation number, and session token.
 			const DgData& gd = g_Au.LockDataForRead();
 			quint32 idPlayer = gd.PlayerId();
 			quint32 confirmNum = gd.ConfirmationNumber();
+			QByteArray sessionToken = gd.SessionToken();
 			g_Au.UnlockData();
 
 			QByteArray ba;
@@ -439,6 +442,7 @@ int AuLoginComm::Logout()
 			out << (quint8)DtLoginServer::P_Logout;
 			out << idPlayer;
 			out << confirmNum;
+			out << sessionToken;
 			AuUtil::WritePacketSize(tcpSocket, ba.size());
 			tcpSocket.write(ba);
 			tcpSocket.waitForBytesWritten();
@@ -465,10 +469,16 @@ int AuLoginComm::Logout()
 		}
 	}
 	while(m_Result == 4);	// Try again when deferred to another login server.
+	if(m_Result == 0)
+	{
+		DgData& gd = g_Au.LockDataForWrite();
+		gd.SetSessionToken(QByteArray());
+		g_Au.UnlockData();
+	}
 	return m_Result;
 }
 
-void AuLoginComm::SetPlayerUnit(unsigned int idPlayer, unsigned int confirmNum, const AuId& idUnit)
+void AuLoginComm::SetPlayerUnit(unsigned int idPlayer, unsigned int confirmNum, const QByteArray& sessionToken, const AuId& idUnit)
 {
 	// We always start at the login master for deferral to a login worker. If we cache the worker name we get stuck if it crashes.
 	m_LoginServerName = g_Au.LoginMasterName();
@@ -484,14 +494,24 @@ void AuLoginComm::SetPlayerUnit(unsigned int idPlayer, unsigned int confirmNum, 
 		if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 		{
 			g_Au.SetNet3Uploading(100);
-			// Send player id and confirmation number.
-			QByteArray ba;
-			QDataStream out(&ba, QIODevice::WriteOnly);
-			out.setVersion(QDataStream::Qt_4_1);
-			out << (quint8)DtLoginServer::P_Unit4;
-			out << idPlayer;
-			out << confirmNum;
-			out << idUnit;
+			// Send player id, confirmation number, and session token inside authenticated internal envelope.
+			QByteArray innerBa;
+			{
+				QDataStream out(&innerBa, QIODevice::WriteOnly);
+				out.setVersion(QDataStream::Qt_4_1);
+				out << (quint8)DtLoginServer::P_Unit4;
+				out << idPlayer;
+				out << confirmNum;
+				out << sessionToken;
+				out << idUnit;
+			}
+			QByteArray ba = AuUtil::WrapInternalPacket((quint8)DtLoginServer::P_InternalPacket,
+					QByteArrayLiteral("login"), innerBa);
+			if(ba.isEmpty())
+			{
+				qWarning("AuLoginComm::SetPlayerUnit - AU_INTERNAL_SECRET is not set.");
+				break;
+			}
 			AuUtil::WritePacketSize(tcpSocket, ba.size());
 			tcpSocket.write(ba);
 			tcpSocket.waitForBytesWritten();
@@ -536,12 +556,21 @@ void AuLoginComm::PlayerUnitBorn(const AuId& motherUnit, const AuId& idUnit)
 		if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 		{
 			g_Au.SetNet3Uploading(100);
-			QByteArray ba;
-			QDataStream out(&ba, QIODevice::WriteOnly);
-			out.setVersion(QDataStream::Qt_4_1);
-			out << (quint8)DtLoginServer::P_UnitBorn4;
-			out << motherUnit;
-			out << idUnit;
+			QByteArray innerBa;
+			{
+				QDataStream out(&innerBa, QIODevice::WriteOnly);
+				out.setVersion(QDataStream::Qt_4_1);
+				out << (quint8)DtLoginServer::P_UnitBorn4;
+				out << motherUnit;
+				out << idUnit;
+			}
+			QByteArray ba = AuUtil::WrapInternalPacket((quint8)DtLoginServer::P_InternalPacket,
+					QByteArrayLiteral("login"), innerBa);
+			if(ba.isEmpty())
+			{
+				qWarning("AuLoginComm::PlayerUnitBorn - AU_INTERNAL_SECRET is not set.");
+				break;
+			}
 			AuUtil::WritePacketSize(tcpSocket, ba.size());
 			tcpSocket.write(ba);
 			tcpSocket.waitForBytesWritten();
@@ -586,12 +615,21 @@ void AuLoginComm::PlayerUnitDied(const AuId& avatar)
 		if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 		{
 			g_Au.SetNet3Uploading(100);
-			QByteArray ba;
-			QDataStream out(&ba, QIODevice::WriteOnly);
-			out.setVersion(QDataStream::Qt_4_1);
-			out << (quint8)DtLoginServer::P_UnitDied;
-			out << avatar;
-			out << AuId::Haxus();				// A little weak verification for the server.
+			QByteArray innerBa;
+			{
+				QDataStream out(&innerBa, QIODevice::WriteOnly);
+				out.setVersion(QDataStream::Qt_4_1);
+				out << (quint8)DtLoginServer::P_UnitDied;
+				out << avatar;
+				out << AuId::Haxus();				// Kept for wire layout compatibility; auth is via P_InternalPacket.
+			}
+			QByteArray ba = AuUtil::WrapInternalPacket((quint8)DtLoginServer::P_InternalPacket,
+					QByteArrayLiteral("login"), innerBa);
+			if(ba.isEmpty())
+			{
+				qWarning("AuLoginComm::PlayerUnitDied - AU_INTERNAL_SECRET is not set.");
+				break;
+			}
 			AuUtil::WritePacketSize(tcpSocket, ba.size());
 			tcpSocket.write(ba);
 			tcpSocket.waitForBytesWritten();
@@ -620,7 +658,7 @@ void AuLoginComm::PlayerUnitDied(const AuId& avatar)
 	while(m_Result == 4);	// Try again when deferred to another login server.
 }
 
-void AuLoginComm::DeletePlayerUnit(unsigned int idPlayer, unsigned int confirmNum, const AuId& idUnit)
+void AuLoginComm::DeletePlayerUnit(unsigned int idPlayer, unsigned int confirmNum, const QByteArray& sessionToken, const AuId& idUnit)
 {
 	// We always start at the login master for deferral to a login worker. If we cache the worker name we get stuck if it crashes.
 	m_LoginServerName = g_Au.LoginMasterName();
@@ -636,13 +674,14 @@ void AuLoginComm::DeletePlayerUnit(unsigned int idPlayer, unsigned int confirmNu
 		if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 		{
 			g_Au.SetNet3Uploading(100);
-			// Send player id and confirmation number.
+			// Send player id, confirmation number, and session token.
 			QByteArray ba;
 			QDataStream out(&ba, QIODevice::WriteOnly);
 			out.setVersion(QDataStream::Qt_4_1);
 			out << (quint8)DtLoginServer::P_UnitDelete;
 			out << idPlayer;
 			out << confirmNum;
+			out << sessionToken;
 			idUnit >> out;
 			AuUtil::WritePacketSize(tcpSocket, ba.size());
 			tcpSocket.write(ba);
@@ -827,13 +866,22 @@ void AuLoginComm::TransferPlayerUnit(const AuId& avatar, const AuId& accepter)
 		if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 		{
 			g_Au.SetNet3Uploading(100);
-			QByteArray ba;
-			QDataStream out(&ba, QIODevice::WriteOnly);
-			out.setVersion(QDataStream::Qt_4_1);
-			out << (quint8)DtLoginServer::P_UnitTransfer;
-			out << avatar;
-			out << accepter;
-			out << AuId::Haxus();				// A little weak verification for the server.
+			QByteArray innerBa;
+			{
+				QDataStream out(&innerBa, QIODevice::WriteOnly);
+				out.setVersion(QDataStream::Qt_4_1);
+				out << (quint8)DtLoginServer::P_UnitTransfer;
+				out << avatar;
+				out << accepter;
+				out << AuId::Haxus();				// Kept for wire layout compatibility; auth is via P_InternalPacket.
+			}
+			QByteArray ba = AuUtil::WrapInternalPacket((quint8)DtLoginServer::P_InternalPacket,
+					QByteArrayLiteral("login"), innerBa);
+			if(ba.isEmpty())
+			{
+				qWarning("AuLoginComm::TransferPlayerUnit - AU_INTERNAL_SECRET is not set.");
+				break;
+			}
 			AuUtil::WritePacketSize(tcpSocket, ba.size());
 			tcpSocket.write(ba);
 			tcpSocket.waitForBytesWritten();
@@ -871,6 +919,7 @@ void AuLoginComm::QueryAvatars(AuIdList& activeIds, AuIdList& inactiveIds)
 
 	// This will be our return result.
 	bool deferred;
+	int deferCount = 0;
 	do
 	{
 		// Connect to the login server.
@@ -884,10 +933,19 @@ void AuLoginComm::QueryAvatars(AuIdList& activeIds, AuIdList& inactiveIds)
 			// The connection attempt succeeded.
 			// Transmit the name and password to the server and wait for a reply.
 			// We also send the version so it can be verified right off.
-			QByteArray ba;
-			QDataStream out(&ba, QIODevice::WriteOnly);
-			out.setVersion(QDataStream::Qt_4_1);
-			out << (quint8)DtLoginServer::P_QueryAvatars;
+			QByteArray innerBa;
+			{
+				QDataStream out(&innerBa, QIODevice::WriteOnly);
+				out.setVersion(QDataStream::Qt_4_1);
+				out << (quint8)DtLoginServer::P_QueryAvatars;
+			}
+			QByteArray ba = AuUtil::WrapInternalPacket((quint8)DtLoginServer::P_InternalPacket,
+					QByteArrayLiteral("login"), innerBa);
+			if(ba.isEmpty())
+			{
+				qWarning("AuLoginComm::QueryAvatars - AU_INTERNAL_SECRET is not set.");
+				break;
+			}
 			AuUtil::WritePacketSize(tcpSocket, ba.size());
 			tcpSocket.write(ba);
 			tcpSocket.waitForBytesWritten(10000);
@@ -964,7 +1022,7 @@ void AuLoginComm::QueryAvatars(AuIdList& activeIds, AuIdList& inactiveIds)
 						{
 							block >> loginServerName;
 							block >> loginPort;
-							deferred = true;
+							deferred = (++deferCount <= 3);
 						}
 						break;
 
@@ -995,7 +1053,7 @@ void AuLoginComm::QueryAvatars(AuIdList& activeIds, AuIdList& inactiveIds)
 }
 
 //static
-void AuLoginComm::ListPlayerUnits(unsigned int idPlayer, unsigned int confirmNum, AuId unitIds[6], QString unitNames[6])
+void AuLoginComm::ListPlayerUnits(unsigned int idPlayer, unsigned int confirmNum, const QByteArray& sessionToken, AuId unitIds[6], QString unitNames[6])
 {
 	// We always start at the login master for deferral to a login worker. If we cache the worker name we get stuck if it crashes.
 	QString loginServerName = g_Au.LoginMasterName();
@@ -1003,6 +1061,7 @@ void AuLoginComm::ListPlayerUnits(unsigned int idPlayer, unsigned int confirmNum
 
 	// This will be our return result.
 	bool deferred;
+	int deferCount = 0;
 	do
 	{
 		// Connect to the login server.
@@ -1014,14 +1073,22 @@ void AuLoginComm::ListPlayerUnits(unsigned int idPlayer, unsigned int confirmNum
 		{
 			g_Au.SetNet3Uploading(100);
 			// The connection attempt succeeded.
-			// Transmit the name and password to the server and wait for a reply.
-			// We also send the version so it can be verified right off.
-			QByteArray ba;
-			QDataStream out(&ba, QIODevice::WriteOnly);
-			out.setVersion(QDataStream::Qt_4_1);
-			out << (quint8)DtLoginServer::P_QueryAccountAvatars;
-			out << (quint32)idPlayer;
-			out << (quint32)confirmNum;
+			QByteArray innerBa;
+			{
+				QDataStream out(&innerBa, QIODevice::WriteOnly);
+				out.setVersion(QDataStream::Qt_4_1);
+				out << (quint8)DtLoginServer::P_QueryAccountAvatars;
+				out << (quint32)idPlayer;
+				out << (quint32)confirmNum;
+				out << sessionToken;
+			}
+			QByteArray ba = AuUtil::WrapInternalPacket((quint8)DtLoginServer::P_InternalPacket,
+					QByteArrayLiteral("login"), innerBa);
+			if(ba.isEmpty())
+			{
+				qWarning("AuLoginComm::ListPlayerUnits - AU_INTERNAL_SECRET is not set.");
+				break;
+			}
 			AuUtil::WritePacketSize(tcpSocket, ba.size());
 			tcpSocket.write(ba);
 			tcpSocket.waitForBytesWritten(10000);
@@ -1040,7 +1107,11 @@ void AuLoginComm::ListPlayerUnits(unsigned int idPlayer, unsigned int confirmNum
 					{
 						AuUtil::ReadPacketSize(tcpSocket, packetSize, packetSizeBytesLeft);
 						if(packetSizeBytesLeft)
+						{
+							if(tcpSocket.bytesAvailable() >= packetSizeBytesLeft)
+								continue;
 							break;					// We don't have all of the packet size bytes yet.
+						}
 					}
 
 					// Wait until all of the bytes arrive.
@@ -1083,7 +1154,7 @@ void AuLoginComm::ListPlayerUnits(unsigned int idPlayer, unsigned int confirmNum
 						{
 							block >> loginServerName;
 							block >> loginPort;
-							deferred = true;
+							deferred = (++deferCount <= 3);
 						}
 						break;
 

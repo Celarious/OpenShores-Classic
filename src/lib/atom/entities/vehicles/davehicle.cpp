@@ -5274,7 +5274,7 @@ void DaVehicle::ProcessControlInput(const DiControlInputArray &aActiveControls, 
 {
 	Q_UNUSED(pos);
 	Q_UNUSED(msElapsed);
-	if(!pSceneAtom)
+	if(!pSceneAtom || pSceneAtom->Parent() != this || pSceneAtom->IsBodyDead())
 		return;
 	if(!IsNormal())
 		return;

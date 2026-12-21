@@ -154,9 +154,16 @@ void SendPassword(const QString& acctname)
 	// Login to the login server.
 	QString loginName = "WebMaster.Hazeron.com";
 
+	const QString webmasterPassword = qEnvironmentVariable("AU_WEBMASTER_PASSWORD");
+	if(webmasterPassword.isEmpty())
+	{
+		qWarning("AU_WEBMASTER_PASSWORD is not set; refusing to authenticate.");
+		return;
+	}
+
 	// Create a SHA-1 hash key from the webmaster's password.
 	QByteArray loginPassCrypt;
-	loginPassCrypt.append(QString("web*master").toUtf8());
+	loginPassCrypt.append(webmasterPassword.toUtf8());
 	QCryptographicHash loginPassCryptHash(QCryptographicHash::Sha1);
 	loginPassCryptHash.addData(loginPassCrypt);
 	loginPassCrypt = loginPassCryptHash.result();

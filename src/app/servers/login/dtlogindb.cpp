@@ -13,16 +13,12 @@
 #include "aupasshash.h"
 #include "auplayerrec.h"
 #include "aucontactrec.h"
+#include "auutil.h"
 #include "dhdna.h"
 #include <QCryptographicHash>
-#include <QFile>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
-#include <QTextStream>
-#if !defined(Q_OS_WIN)
-#include <unistd.h>
-#endif
 
 DtLoginDb::DtLoginDb(QObject* parent) : QThread(parent), m_semAlive(1)
 {
@@ -36,15 +32,15 @@ DtLoginDb::~DtLoginDb()
 
 bool DtLoginDb::OpenDatabase(QSqlDatabase& db)
 {
-	//qDebug("DtLoginDb::OpenDatabase");
-	// auLogin database
-	//   Owner: aumaster
-	//   Password: Light
-	//   User: audog
-	//   Password: Gold
+	const QString dbPass = AuUtil::DatabasePassword();
+	if(dbPass.isEmpty())
+	{
+		qWarning("AU_DB_PASSWORD is not set; refusing to open auLogin database.");
+		return false;
+	}
 	db.setDatabaseName("auLogin");			// NOTE: Name is case sensitive.
 	db.setHostName(qEnvironmentVariable("AU_LOGIN_DB_HOST", "LoginDb.Hazeron.net"));
-	if(!db.open("audog", qEnvironmentVariable("AU_DB_PASSWORD", "Gold")))
+	if(!db.open("audog", dbPass))
 	{
 		QSqlError er = db.lastError();
 		QString sdv = er.driverText();
@@ -60,14 +56,15 @@ bool DtLoginDb::OpenDatabase(QSqlDatabase& db)
 
 bool DtLoginDb::OpenUniverseDatabase(QSqlDatabase& db)
 {
-	// auLogin database
-	//   Owner: aumaster
-	//   Password: Light
-	//   User: audog
-	//   Password: Gold
+	const QString dbPass = AuUtil::DatabasePassword();
+	if(dbPass.isEmpty())
+	{
+		qWarning("AU_DB_PASSWORD is not set; refusing to open auUniverse database.");
+		return false;
+	}
 	db.setDatabaseName("auUniverse");			// NOTE: Name is case sensitive.
 	db.setHostName(qEnvironmentVariable("AU_UNIVERSE_DB_HOST", "UniverseDb.Hazeron.net"));
-	if(!db.open("audog", qEnvironmentVariable("AU_DB_PASSWORD", "Gold")))
+	if(!db.open("audog", dbPass))
 	{
 		QSqlError er = db.lastError();
 		QString sdv = er.driverText();
@@ -97,7 +94,12 @@ void DtLoginDb::run()
 		// Decay the login cache items.
 		DecayLoginCache();
 
-		msleep(100);
+		if(!auLoginServerApp->HasQueuedOperations())
+		{
+			auLoginServerApp->m_LoginMutex.lock();
+			auLoginServerApp->m_LoginWorkCond.wait(&auLoginServerApp->m_LoginMutex, 100);
+			auLoginServerApp->m_LoginMutex.unlock();
+		}
 	}
 
 	// Remove the database.
@@ -115,93 +117,352 @@ void DtLoginDb::PerformQueuedOperations()
 	// Universe database is only opened when needed.
 	QSqlDatabase udb = QSqlDatabase::database("AuUniverse", false);
 
+	// Snapshot PBKDF2-heavy queues under lock so slow password hashing runs without holding m_LoginMutex.
+	QVector<AuNewPlayer> pendingNewPlayers;
+	QVector<AuSetEmail> localSetEmail;
+	QVector<AuSetPassword> localSetPassword;
+	QVector<AuLoginAttempt> pendingLoginAttempts;
+
 	auLoginServerApp->m_LoginMutex.lock();
-
-	// New player create requests.
-	for(QVector<AuNewPlayer>::iterator it = auLoginServerApp->m_NewPlayers.begin();
-			it != auLoginServerApp->m_NewPlayers.end(); it++)
+	for(QVector<AuNewPlayer>::const_iterator it = auLoginServerApp->m_NewPlayers.constBegin();
+			it != auLoginServerApp->m_NewPlayers.constEnd(); ++it)
 	{
-		if((*it).IsResolved())
-			continue;
+		if(!(*it).IsResolved())
+			pendingNewPlayers.append(*it);
+	}
+	localSetEmail.swap(auLoginServerApp->m_SetEmail);
+	localSetPassword.swap(auLoginServerApp->m_SetPassword);
+	for(QVector<AuLoginAttempt>::const_iterator it = auLoginServerApp->m_LoginAttempts.constBegin();
+			it != auLoginServerApp->m_LoginAttempts.constEnd(); ++it)
+	{
+		if(!(*it).IsResolved())
+			pendingLoginAttempts.append(*it);
+	}
+	auLoginServerApp->m_LoginMutex.unlock();
 
-		// Validate data
-		if((*it).m_Name.isEmpty())
+	// New player create requests (runs PBKDF2 outside m_LoginMutex).
+	if(!pendingNewPlayers.isEmpty())
+	{
+		for(QVector<AuNewPlayer>::iterator it = pendingNewPlayers.begin();
+				it != pendingNewPlayers.end(); ++it)
 		{
-			(*it).m_Result = AuNewPlayer::BadBlankName;
-			continue;
-		}
-		else if((*it).m_PassCrypt.isEmpty())
-		{
-			(*it).m_Result = AuNewPlayer::BadBlankPassword;
-			continue;
-		}
-		else if((*it).m_Email.isEmpty())
-		{
-			(*it).m_Result = AuNewPlayer::BadBlankEmail;
-			continue;
-		}
-		else if((*it).m_Email.count('@') != 1 ||
-			(*it).m_Email.count(' ') > 0 ||
-			(*it).m_Email.count('.') == 0)
-		{
-			(*it).m_Result = AuNewPlayer::BadEmail;
-			continue;
-		}
-
-		// Check for existing player with same name pending add.
-		for(QVector<AuNewPlayer>::const_iterator ic = auLoginServerApp->m_NewPlayers.constBegin();
-				ic != auLoginServerApp->m_NewPlayers.constEnd(); ic++)
-		{
-			if((*ic).m_Name == (*it).m_Name)
+			// Validate data
+			if((*it).m_Name.isEmpty() || (*it).m_Name.length() > 64 || (*it).m_Name.trimmed() != (*it).m_Name)
 			{
-				// Ignore the 'it' at the same index as 'ic'.
-				if(it - auLoginServerApp->m_NewPlayers.begin() == ic - auLoginServerApp->m_NewPlayers.constBegin())
-					continue;
-				(*it).m_Result = AuNewPlayer::BadAccountExistsPending;
-				break;
+				(*it).m_Result = AuNewPlayer::BadBlankName;
+				continue;
+			}
+			else if((*it).m_PassCrypt.size() != 20)
+			{
+				(*it).m_Result = AuNewPlayer::BadBlankPassword;
+				continue;
+			}
+			else if((*it).m_Email.isEmpty())
+			{
+				(*it).m_Result = AuNewPlayer::BadBlankEmail;
+				continue;
+			}
+			else if(!AuUtil::IsValidEmailAddress((*it).m_Email))
+			{
+				(*it).m_Result = AuNewPlayer::BadEmail;
+				continue;
+			}
+
+			// Check for existing player with same name pending add.
+			for(QVector<AuNewPlayer>::const_iterator ic = pendingNewPlayers.constBegin();
+					ic != pendingNewPlayers.constEnd(); ++ic)
+			{
+				if((*ic).m_Name == (*it).m_Name)
+				{
+					if(it - pendingNewPlayers.begin() == ic - pendingNewPlayers.constBegin())
+						continue;
+					(*it).m_Result = AuNewPlayer::BadAccountExistsPending;
+					break;
+				}
+			}
+			if((*it).IsResolved())
+				continue;
+
+			// Query database for existing player record with the same name.
+			AuPlayerRec exPlayer;
+			if(exPlayer.Select((*it).m_Name))
+			{
+				(*it).m_Result = AuNewPlayer::BadAccountExists;
+				continue;
+			}
+
+			// Attempt to add the new account to the user database.
+			AuPlayerRec player((*it).m_Name, (*it).m_PassCrypt, (*it).m_Email, (*it).m_AccountType);
+			int result = player.Create(db);
+			if(result == 0)
+			{
+				(*it).m_Result = AuNewPlayer::Success;
+				(*it).m_AcctId = player.Id();
+			}
+			else if(result == 2)
+			{
+				(*it).m_Result = AuNewPlayer::BadAccountExists;
+			}
+			else if(result != 1)
+			{
+				(*it).m_Result = AuNewPlayer::BadDbErr;
+				QSqlError er = db.lastError();
+				QString sdv = er.driverText();
+				QString sdb = er.databaseText();
+				qWarning() << "error: PerformQueuedOperations" << sdv << sdb << "Failed to exec database query.";
 			}
 		}
-		if((*it).IsResolved())
+
+		auLoginServerApp->m_LoginMutex.lock();
+		for(QVector<AuNewPlayer>::const_iterator res = pendingNewPlayers.constBegin();
+				res != pendingNewPlayers.constEnd(); ++res)
+		{
+			for(QVector<AuNewPlayer>::iterator dst = auLoginServerApp->m_NewPlayers.begin();
+					dst != auLoginServerApp->m_NewPlayers.end(); ++dst)
+			{
+				if(!(*dst).IsResolved() && (*dst).m_ServerId == (*res).m_ServerId)
+				{
+					(*dst).m_Result = (*res).m_Result;
+					(*dst).m_AcctId = (*res).m_AcctId;
+					break;
+				}
+			}
+		}
+		auLoginServerApp->m_LoginMutex.unlock();
+		auLoginServerApp->m_LoginResultCond.wakeAll();
+	}
+
+	// Player email address changes (runs PBKDF2 outside m_LoginMutex).
+	for(QVector<AuSetEmail>::iterator it = localSetEmail.begin(); it != localSetEmail.end(); ++it)
+	{
+		if(!AuUtil::IsValidEmailAddress((*it).m_Email))
 			continue;
 
-		// Query database for existing player record with the same name.
-		AuPlayerRec exPlayer;
-		if(exPlayer.Select((*it).m_Name))
+		AuPlayerRec player;
+		if(player.Select((*it).m_Name, (*it).m_PassCrypt) && player.Email() != (*it).m_Email)
 		{
-			(*it).m_Result = AuNewPlayer::BadAccountExists;
-			continue;
-		}
-
-		// Attempt to add the new account to the user database.
-		AuPlayerRec player((*it).m_Name, (*it).m_PassCrypt, (*it).m_Email, (*it).m_AccountType);
-		int result = player.Create(db);
-		if(result == 0)
-		{
-			// It looks like all went well.
-			(*it).m_Result = AuNewPlayer::Success;
-			(*it).m_AcctId = player.Id();
-		}
-		else if(result == 2)
-		{
-			(*it).m_Result = AuNewPlayer::BadAccountExists;
-		}
-		else if(result != 1)
-		{
-			(*it).m_Result = AuNewPlayer::BadDbErr;
-			QSqlError er = db.lastError();
-			QString sdv = er.driverText();
-			QString sdb = er.databaseText();
-			qWarning() << "error: PerformQueuedOperations" << sdv << sdb << "Failed to exec database query.";
+			QString sq;
+			QSqlQuery ql(QString(), db);
+			sq = QObject::tr("UPDATE g_Player SET email=? WHERE id=%1;").arg(player.Id());
+			ql.prepare(sq);
+			ql.addBindValue((*it).m_Email);
+			if(!ql.exec())
+				qWarning("ERROR! PerformQueuedOperations - Player %d Email %s UPDATE FAILED.",
+						player.Id(), (const char*)(*it).m_Email.toLatin1());
 		}
 	}
+
+	// Player password changes (runs PBKDF2 outside m_LoginMutex).
+	for(QVector<AuSetPassword>::iterator it = localSetPassword.begin();
+			it != localSetPassword.end(); ++it)
+	{
+		if((*it).m_NewPassCrypt.size() != 20)
+			continue;
+
+		AuPlayerRec player;
+		if(player.Select((*it).m_Name, (*it).m_PassCrypt) && player.PassCrypt() != (*it).m_NewPassCrypt)
+		{
+			const QByteArray protectedHash = AuPassHash::Protect((*it).m_NewPassCrypt);
+			if(protectedHash.isEmpty())
+				continue;
+
+			QString sq;
+			QSqlQuery ql(QString(), db);
+			sq = QObject::tr("UPDATE g_Player SET passcrypt=? WHERE id=%1;").arg(player.Id());
+			ql.prepare(sq);
+			ql.addBindValue(protectedHash);
+			if(!ql.exec())
+				qWarning() << "ERROR! PerformQueuedOperations - Player" << player.Id() << "password UPDATE FAILED.";
+
+			// The player record must be flushed from the login cache due to this change.
+			DeleteLoginCacheItem(player.Id());
+		}
+	}
+
+	// Resolve player login attempts (runs PBKDF2 and universe avatar lookup outside m_LoginMutex).
+	if(!pendingLoginAttempts.isEmpty())
+	{
+		for(QVector<AuLoginAttempt>::iterator it = pendingLoginAttempts.begin();
+				it != pendingLoginAttempts.end(); ++it)
+		{
+			// Attempt to load the player account record.
+			AuPlayerRec player;
+			CheckLoginCache((*it).m_Name, (*it).m_PassCrypt, (*it).m_ClientName, player);	// Try to load it from the cache.
+			if(!player.Id())
+				player.Select((*it).m_Name, (*it).m_PassCrypt);	// Load from db.
+
+			if(!player.Id())
+			{
+				// Failed to select player record or the account is disabled.
+				(*it).m_Result = AuLoginAttempt::Failure;
+			}
+			else if(player.AccountType() == ACCT_LockedOut)
+			{
+				(*it).m_Result = AuLoginAttempt::LockedOut;
+			}
+			else if((*it).m_TestCredentialsOnly)
+			{
+				(*it).m_Result = AuLoginAttempt::Success;
+				(*it).m_PlayerId = player.Id();
+
+#if defined(Free2Play)
+				ACCOUNT status;
+				if(player.AccountType() == ACCT_Expired)
+					status = ACCT_Active;
+				else
+					status = player.AccountType();
+				QString sq;
+				QSqlQuery ql(QString(), db);
+				sq = QString("UPDATE g_Player SET status=%2, activated=?, days=30 WHERE id=%1;")
+					.arg(player.Id())
+					.arg(status);
+				ql.prepare(sq);
+				ql.addBindValue(QDateTime::currentDateTimeUtc());
+				ql.exec();
+#endif
+			}
+			else
+			{
+				const QByteArray rawSessionToken = player.InitConfirmation();
+
+				QString sq;
+				QSqlQuery ql(QString(), db);
+#if defined(Free2Play)
+				ACCOUNT status;
+				if(player.AccountType() == ACCT_Expired)
+					status = ACCT_Active;
+				else
+					status = player.AccountType();
+				sq = QString("UPDATE g_Player SET status=%2, isLoggedIn='y', confirm=?, session_token=?, activated=?, days=30 WHERE id=%1;")
+					.arg(player.Id())
+					.arg(status);
+				ql.prepare(sq);
+				ql.addBindValue(player.ConfirmationNumber());
+				ql.addBindValue(player.SessionTokenHash());
+				ql.addBindValue(QDateTime::currentDateTimeUtc());
+#else
+				sq = QString("UPDATE g_Player SET isLoggedIn='y', confirm=?, session_token=? WHERE id=%1;").arg(player.Id());
+				ql.prepare(sq);
+				ql.addBindValue(player.ConfirmationNumber());
+				ql.addBindValue(player.SessionTokenHash());
+#endif
+				if(ql.exec())
+				{
+					(*it).m_Result = AuLoginAttempt::Success;
+					player.SetLoggedIn(true);
+
+					(*it).m_AccountExpiry = player.AccountExpiry();
+					(*it).m_AccountType = player.AccountType();
+					(*it).m_ConfirmNum = player.ConfirmationNumber();
+					(*it).m_SessionToken = rawSessionToken;
+					(*it).m_PlayerId = player.Id();
+					for(int iu=0; iu<6; iu++)
+						(*it).m_UnitId[iu] = player.AvatarId(iu);
+
+					if(!udb.isOpen())
+						OpenUniverseDatabase(udb);
+					if(udb.isOpen())
+					{
+						for(int iu=0; iu<6; iu++)
+						{
+							if((*it).m_UnitId[iu].IsNull())
+								continue;
+							QString sq;
+							QSqlQuery qu(QString(), udb);
+							sq = QString("SELECT name, sex, isLefty, hair, shave, dna, dna4, inv FROM a_Person WHERE id=%1;")
+								.arg((*it).m_UnitId[iu].GetID());
+							qu.prepare(sq);
+							if(!qu.exec())
+								qWarning() << "error: DtLoginDb::PerformQueuedOperations sq" << sq << "err" << qu.lastError();
+							if(qu.next())
+							{
+								int qv = 0;
+								(*it).m_UnitName[iu] = qu.value(qv++).toString();
+								(*it).m_UnitGender[iu] = (GENDER)qu.value(qv++).toInt();
+								(*it).m_UnitHand[iu] = qu.value(qv++).toBool() ? LeftHanded : RightHanded;
+								(*it).m_UnitHair[iu] = qu.value(qv++).toInt();
+								(*it).m_UnitShave[iu] = qu.value(qv++).toInt();
+
+								QByteArray baol = qu.value(qv++).toByteArray();
+								QByteArray banu = qu.value(qv++).toByteArray();
+								if(banu.isEmpty())
+									(*it).m_UnitDNA[iu] = new DhDNA(baol);
+								else
+								{
+									QDataStream in(banu);
+									in.setVersion(QDataStream::Qt_5_7);
+									(*it).m_UnitDNA[iu] = AuDNABase::ReadDynamic(in);
+								}
+
+								QByteArray ba = qu.value(qv++).toByteArray();
+								if(!ba.isEmpty())
+								{
+									QDataStream in(ba);
+									in.setVersion(QDataStream::Qt_4_1);
+									AuGear gear;
+									in >> gear;
+									(*it).m_UnitArmor[iu] = gear.ArmorWorn();
+									(*it).m_UnitClothes[iu] = gear.ClothingWorn();
+									(*it).m_UnitHat[iu] = gear.HelmetOrHatWorn();
+									const AuItem* item = gear.HelmetItemWorn();
+									if(item)
+										(*it).m_UnitVisor[iu] = item->State();
+									else
+										(*it).m_UnitVisor[iu] = 0;
+								}
+							}
+							else
+							{
+								QSqlQuery qdel(QString(), db);
+								QString sqdel = QString("UPDATE g_Player SET idu%2=0 WHERE id=%1;").arg(player.Id()).arg(iu+1);
+								qdel.prepare(sqdel);
+								qdel.exec();
+								(*it).m_UnitId[iu] = AuId();
+							}
+						}
+					}
+				}
+				else
+				{
+					(*it).m_Result = AuLoginAttempt::Failure;
+				}
+			}
+
+			if(player.Id())
+				CacheLoginAttempt((*it).m_ClientName, player);
+		}
+
+		auLoginServerApp->m_LoginMutex.lock();
+		for(QVector<AuLoginAttempt>::const_iterator res = pendingLoginAttempts.constBegin();
+				res != pendingLoginAttempts.constEnd(); ++res)
+		{
+			for(QVector<AuLoginAttempt>::iterator dst = auLoginServerApp->m_LoginAttempts.begin();
+					dst != auLoginServerApp->m_LoginAttempts.end(); ++dst)
+			{
+				if(!(*dst).IsResolved() && (*dst).m_ServerId == (*res).m_ServerId)
+				{
+					*dst = *res;
+					break;
+				}
+			}
+		}
+		auLoginServerApp->m_LoginMutex.unlock();
+		auLoginServerApp->m_LoginResultCond.wakeAll();
+	}
+
+	auLoginServerApp->m_LoginMutex.lock();
 
 	// Player unit assignment.
 	if(!auLoginServerApp->m_SetUnit.isEmpty())
 	{
 		for(QVector<AuSetUnit>::iterator it = auLoginServerApp->m_SetUnit.begin(); it != auLoginServerApp->m_SetUnit.end(); it++)
 		{
+			if((*it).m_UnitId.IsNull())
+				continue;
+
 			AuPlayerRec player;
-			if(player.Select((*it).m_PlayerId, (*it).m_ConfirmNum))
+			if(player.Select((*it).m_PlayerId, (*it).m_ConfirmNum, (*it).m_SessionToken) &&
+					player.IsLoggedIn() && player.AccountType() != ACCT_LockedOut)
 			{
 				// Selected the player record from the database.
 				bool changedPlayerRec = false;
@@ -230,6 +491,15 @@ void DtLoginDb::PerformQueuedOperations()
 				}
 				else
 				{
+					// Reject binding an avatar ID that is already owned by another account.
+					AuPlayerRec existingOwner;
+					if(existingOwner.Select((*it).m_UnitId) && existingOwner.Id() != player.Id())
+					{
+						qWarning("ERROR! PerformQueuedOperations - Refusing to bind unit %d to player %d; already owned by player %d.",
+								(*it).m_UnitId.GetID(), (*it).m_PlayerId, existingOwner.Id());
+						continue;
+					}
+
 					// Find an available unit id slot; that is one with a null unit id.
 					int iu = player.AddAvatar((*it).m_UnitId);
 					if(iu >= 0)
@@ -406,317 +676,12 @@ void DtLoginDb::PerformQueuedOperations()
 		auLoginServerApp->m_UnitTransfer.clear();
 	}
 
-	// Player email address changes.
-	if(!auLoginServerApp->m_SetEmail.isEmpty())
-	{
-		for(QVector<AuSetEmail>::iterator it = auLoginServerApp->m_SetEmail.begin(); it != auLoginServerApp->m_SetEmail.end(); it++)
-		{
-			AuPlayerRec player;
-			if(player.Select((*it).m_Name, (*it).m_PassCrypt) && player.Email() != (*it).m_Email)
-			{
-				QString sq;
-				QSqlQuery ql(QString(), db);
-				sq = QObject::tr("UPDATE g_Player SET email=? WHERE id=%1;").arg(player.Id());
-				ql.prepare(sq);
-				ql.addBindValue((*it).m_Email);
-				if(!ql.exec())
-					qWarning("ERROR! PerformQueuedOperations - Player %d Email %s UPDATE FAILED.",
-							player.Id(), (const char*)(*it).m_Email.toLatin1());
-			}
-		}
-		auLoginServerApp->m_SetEmail.clear();
-	}
-
-	// Player password changes.
-	if(!auLoginServerApp->m_SetPassword.isEmpty())
-	{
-		for(QVector<AuSetPassword>::iterator it = auLoginServerApp->m_SetPassword.begin();
-				it != auLoginServerApp->m_SetPassword.end(); it++)
-		{
-			AuPlayerRec player;
-			if(player.Select((*it).m_Name, (*it).m_PassCrypt) && player.PassCrypt() != (*it).m_NewPassCrypt)
-			{
-				QString sq;
-				QSqlQuery ql(QString(), db);
-				sq = QObject::tr("UPDATE g_Player SET passcrypt=? WHERE id=%1;").arg(player.Id());
-				ql.prepare(sq);
-				ql.addBindValue(AuPassHash::Protect((*it).m_NewPassCrypt));
-				if(!ql.exec())
-					qWarning() << "ERROR! PerformQueuedOperations - Player" << player.Id() << "password UPDATE FAILED.";
-
-				// The player record must be flushed from the login cache due to this change.
-				DeleteLoginCacheItem(player.Id());
-			}
-		}
-		auLoginServerApp->m_SetPassword.clear();
-	}
-
-	// Player password reset.
+	// Player password reset is disabled (no shell/mail delivery configured).
 	if(!auLoginServerApp->m_ResetPassword.isEmpty())
 	{
-		// Seed dice for generating random passwords.
-		AuDice dice;
-		dice.TimeSeed();
-
-		for(QVector<AuResetPassword>::iterator it = auLoginServerApp->m_ResetPassword.begin();
-				it != auLoginServerApp->m_ResetPassword.end(); it++)
-		{
-			AuPlayerRec player;
-			if(player.Select((*it).m_Name))
-			{
-				// Generate a new password randomly.
-				QString password = dice.RandomPassword(10);
-
-				// Put password into a byte array.
-				QByteArray passBytes;
-				passBytes.append(password.toUtf8());
-
-				// Create a SHA-1 hash from the password.
-				QCryptographicHash passHash(QCryptographicHash::Sha1);
-				passHash.addData(passBytes);
-				player.SetPassCrypt(passHash.result());
-
-				// Store the new password.
-				QString sq;
-				QSqlQuery ql(QString(), db);
-				sq = QObject::tr("UPDATE g_Player SET passcrypt=? WHERE id=%1;").arg(player.Id());
-				ql.prepare(sq);
-				ql.addBindValue(AuPassHash::Protect(player.PassCrypt()));
-				if(!ql.exec())
-					qWarning() << "ERROR! PerformQueuedOperations - Player" << player.Id() << "password reset UPDATE FAILED.";
-
-				// The player record must be flushed from the login cache due to this change.
-				DeleteLoginCacheItem(player.Id());
-
-				// Slip a little "unix" shell code in here to deal with the
-				// mail easily. 'sure glad this doesn't have to run on Windows.
-				char tmpname[64];
-				strcpy(tmpname, "/tmp/AuLoginServerXXXXXX");
-				int fd = mkstemp(tmpname);
-				if(fd != -1)
-				{
-					QFile file;
-					if(file.open(fd, QIODevice::WriteOnly, QFileDevice::AutoCloseHandle))
-					{
-						// Write the message into the file.
-						QTextStream mailbody(&file);
-						mailbody << (*it).m_Name << ",\n\n";
-						mailbody << tr("This message was sent by the Shores of Hazeron account server at your request. "
-							"Contact us directly for further assistance or to report abuse of this automated system.\n\n");
-						mailbody << tr("Your Shores of Hazeron password is ") <<
-							password << ".\n\n";
-						mailbody << tr("Thanks for playing.\n\n");
-						mailbody << tr("Hazeron Freehold LLC\n");
-						mailbody << tr("3900 N. 37th St.\n");
-						mailbody << tr("Norfolk, NE 68701\n");
-						mailbody << tr("402-379-0181\n");
-						mailbody << tr("Shores@Hazeron.com\n");
-						mailbody << tr("https://Hazeron.com\n");
-						mailbody.flush();
-						file.close();
-
-						// Mail the file to the address.
-						QString mailcmd = QString("mail -s 'Shores of Hazeron Password' %1 < %2").arg(player.Email()).arg(tmpname);
-						//sprintf(mailcmd, "mail -s 'Shores of Hazeron Password' "
-						//		"%s < %s", (const char*)player.m_email.toLatin1(),
-						//		tmpname);
-						if(system((const char*)mailcmd.toLatin1()) == -1)
-						{
-							QString logmsg = QObject::tr("Password NOT sent to %1 at %2 due to system error")
-								.arg((*it).m_Name).arg(player.Email());
-							g_Au.Log(logmsg);
-						}
-						else
-						{
-							QString logmsg = QObject::tr("Password sent to %1 at %2").arg((*it).m_Name).arg(player.Email());
-							g_Au.Log(logmsg);
-						}
-					}
-					else
-					{
-#if !defined(Q_OS_WIN)
-						::close(fd);
-#endif
-						qWarning("%lu Failed to open temp file %d", (unsigned long)currentThreadId(), fd);
-					}
-
-					// Delete the temporary file.
-					remove(tmpname);
-				}
-				else
-				{
-					qWarning("%lu mkstemp failed.", (unsigned long)currentThreadId());
-				}
-			}
-		}
+		g_Au.Log(QObject::tr("Ignoring %1 disabled password reset request(s).")
+			.arg(auLoginServerApp->m_ResetPassword.size()));
 		auLoginServerApp->m_ResetPassword.clear();
-	}
-
-	// Resolve player login attempts
-	for(QVector<AuLoginAttempt>::iterator it = auLoginServerApp->m_LoginAttempts.begin();
-			it != auLoginServerApp->m_LoginAttempts.end(); it++)
-	{
-		if(!(*it).IsResolved())
-		{
-			// Attempt to load the player account record.
-			AuPlayerRec player;
-			CheckLoginCache((*it).m_Name, (*it).m_PassCrypt, (*it).m_ClientName, player);	// Try to load it from the cache.
-			if(!player.Id())
-				player.Select((*it).m_Name, (*it).m_PassCrypt);	// Load from db.
-
-			if(!player.Id())
-			{
-				// Failed to select player record or the account is disabled.
-				(*it).m_Result = AuLoginAttempt::Failure;
-			}
-			else if((*it).m_TestCredentialsOnly)
-			{
-				// Password check succeeded. We won't actually login.
-				// We don't include unit id, confirmation number, or authority
-				// to create empires with this result. The caller doesn't need
-				// to know it.
-				(*it).m_Result = AuLoginAttempt::Success;
-				(*it).m_PlayerId = player.Id();
-
-#if defined(Free2Play)
-				// Simply logging in activates an account for the next 30 days while free to play.
-				ACCOUNT status;
-				if(player.AccountType() == ACCT_Expired)
-					status = ACCT_Active;
-				else
-					status = player.AccountType();
-				QString sq;
-				QSqlQuery ql(QString(), db);
-				sq = QString("UPDATE g_Player SET status=%2, activated=?, days=30 WHERE id=%1;")
-					.arg(player.Id())
-					.arg(status);
-				ql.prepare(sq);
-				ql.addBindValue(QDateTime::currentDateTimeUtc());
-				ql.exec();
-#endif
-			}
-			else
-			{
-				// Password check succeeded.
-				player.InitConfirmation();
-
-				// Login to the database.
-				QString sq;
-				QSqlQuery ql(QString(), db);
-#if defined(Free2Play)
-				// Simply logging in activates an account for the next 30 days while free to play.
-				ACCOUNT status;
-				if(player.AccountType() == ACCT_Expired)
-					status = ACCT_Active;
-				else
-					status = player.AccountType();
-				sq = QString("UPDATE g_Player SET status=%2, isLoggedIn='y', confirm=?, activated=?, days=30 WHERE id=%1;")
-					.arg(player.Id())
-					.arg(status);
-				ql.prepare(sq);
-				ql.addBindValue(player.ConfirmationNumber());
-				ql.addBindValue(QDateTime::currentDateTimeUtc());
-#else
-				sq = QString("UPDATE g_Player SET isLoggedIn='y', confirm=? WHERE id=%1;").arg(player.Id());
-				ql.prepare(sq);
-				ql.addBindValue(player.ConfirmationNumber());
-#endif
-				if(ql.exec())
-				{
-					(*it).m_Result = AuLoginAttempt::Success;
-					player.SetLoggedIn(true);
-
-					// Include unit id, confirmation number, and authority
-					// to create empires with this result.
-					(*it).m_AccountExpiry = player.AccountExpiry();
-					(*it).m_AccountType = player.AccountType();
-					(*it).m_ConfirmNum = player.ConfirmationNumber();
-					(*it).m_PlayerId = player.Id();
-					for(int iu=0; iu<6; iu++)
-						(*it).m_UnitId[iu] = player.AvatarId(iu);
-
-					// Query universe database for avatar information.
-					if(!udb.isOpen())
-						OpenUniverseDatabase(udb);
-					if(udb.isOpen())
-					{
-						for(int iu=0; iu<6; iu++)
-						{
-							if((*it).m_UnitId[iu].IsNull())
-								continue;
-							QString sq;
-							QSqlQuery qu(QString(), udb);
-							sq = QString("SELECT name, sex, isLefty, hair, shave, dna, dna4, inv FROM a_Person WHERE id=%1;")
-								.arg((*it).m_UnitId[iu].GetID());
-							qu.prepare(sq);
-							if(!qu.exec())
-								qWarning() << "error: DtLoginDb::PerformQueuedOperations sq" << sq << "err" << qu.lastError();
-							if(qu.next())
-							{
-								int qv = 0;	// query value index
-								(*it).m_UnitName[iu] = qu.value(qv++).toString();
-								(*it).m_UnitGender[iu] = (GENDER)qu.value(qv++).toInt();
-								(*it).m_UnitHand[iu] = qu.value(qv++).toBool() ? LeftHanded : RightHanded;
-								(*it).m_UnitHair[iu] = qu.value(qv++).toInt();
-								(*it).m_UnitShave[iu] = qu.value(qv++).toInt();
-
-								// DNA - nu style DNA takes precedence over the old style.
-								QByteArray baol = qu.value(qv++).toByteArray();
-								QByteArray banu = qu.value(qv++).toByteArray();
-								if(banu.isEmpty())
-								{
-									// Nu is empty so assume old is ok.
-									(*it).m_UnitDNA[iu] = new DhDNA(baol);
-								}
-								else
-								{
-									// Nu is not empty so use it.
-									QDataStream in(banu);
-									in.setVersion(QDataStream::Qt_5_7);
-									(*it).m_UnitDNA[iu] = AuDNABase::ReadDynamic(in);
-								}
-
-								// Gear
-								QByteArray ba = qu.value(qv++).toByteArray();
-								if(!ba.isEmpty())
-								{
-									QDataStream in(ba);
-									in.setVersion(QDataStream::Qt_4_1);
-									AuGear gear;
-									in >> gear;
-									(*it).m_UnitArmor[iu] = gear.ArmorWorn();
-									(*it).m_UnitClothes[iu] = gear.ClothingWorn();
-									(*it).m_UnitHat[iu] = gear.HelmetOrHatWorn();
-									const AuItem* item = gear.HelmetItemWorn();
-									if(item)
-										(*it).m_UnitVisor[iu] = item->State();
-									else
-										(*it).m_UnitVisor[iu] = 0;
-								}
-							}
-							else
-							{
-								// The avatar was not found. The universe database was opened successfully. We must assume the
-								// avatar no longer exists and delete the login database reference to the defunct atom id.
-								QSqlQuery qdel(QString(), db);
-								QString sqdel = QString("UPDATE g_Player SET idu%2=0 WHERE id=%1;").arg(player.Id()).arg(iu+1);
-								qdel.prepare(sqdel);
-								qdel.exec();
-								(*it).m_UnitId[iu] = AuId();
-							}
-						}
-					}
-				}
-				else
-				{
-					(*it).m_Result = AuLoginAttempt::Failure;
-				}
-			}
-
-			// Cache successful attempts.
-			if(player.Id())
-				CacheLoginAttempt((*it).m_ClientName, player);
-		}
 	}
 
 #if defined(AUSTEAM)
@@ -764,9 +729,9 @@ void DtLoginDb::PerformQueuedOperations()
 				//}
 			}
 
-			if(!player.Id())
+			if(!player.Id() || player.AccountType() == ACCT_LockedOut)
 			{
-				// Failed to select or create player record.
+				// Failed to select or create player record, or account is locked out.
 				(*it).m_Result = AuLoginSteamAttempt::Failure;
 			}
 			else if((*it).m_TestCredentialsOnly)
@@ -781,24 +746,26 @@ void DtLoginDb::PerformQueuedOperations()
 			else
 			{
 				// Password check succeeded.
-				player.InitConfirmation();
+				const QByteArray rawSessionToken = player.InitConfirmation();
 
 				// Login to the database.
 				QString sq;
 				QSqlQuery ql(QString(), db);
-				sq = QString("UPDATE g_Player SET isLoggedIn='y', confirm=? WHERE id=%1;").arg(player.Id());
+				sq = QString("UPDATE g_Player SET isLoggedIn='y', confirm=?, session_token=? WHERE id=%1;").arg(player.Id());
 				ql.prepare(sq);
 				ql.addBindValue(player.ConfirmationNumber());
+				ql.addBindValue(player.SessionTokenHash());
 				if(ql.exec())
 				{
 					(*it).m_Result = AuLoginSteamAttempt::Success;
 					player.SetLoggedIn(true);
 
-					// Include unit id, confirmation number, and authority
+					// Include unit id, confirmation number, session token, and authority
 					// to create empires with this result.
 					(*it).m_AccountExpiry = player.AccountExpiry();
 					(*it).m_AccountType = player.AccountType();
 					(*it).m_ConfirmNum = player.ConfirmationNumber();
+					(*it).m_SessionToken = rawSessionToken;
 					(*it).m_PlayerId = player.Id();
 					for(int iu=0; iu<6; iu++)
 						(*it).m_UnitId[iu] = player.AvatarId(iu);
@@ -896,15 +863,15 @@ void DtLoginDb::PerformQueuedOperations()
 		{
 			// Attempt to load the player account record.
 			AuPlayerRec player;
-			CheckLoginCache((*it).m_PlayerId, (*it).m_ConfirmNum, (*it).m_ClientName, player);
+			CheckLoginCache((*it).m_PlayerId, (*it).m_ConfirmNum, (*it).m_SessionToken, (*it).m_ClientName, player);
 			if(!player.Id())
-				player.Select((*it).m_PlayerId, (*it).m_ConfirmNum);
+				player.Select((*it).m_PlayerId, (*it).m_ConfirmNum, (*it).m_SessionToken);
 
 			if(player.Id() && player.IsLoggedIn())
 			{
 				QString sq;
 				QSqlQuery ql(QString(), db);
-				sq = QObject::tr("UPDATE g_Player SET isLoggedIn='n' WHERE id=%1;").arg(player.Id());
+				sq = QObject::tr("UPDATE g_Player SET isLoggedIn='n', confirm=0, session_token=NULL WHERE id=%1;").arg(player.Id());
 				ql.prepare(sq);
 				if(!ql.exec())
 					qWarning("ERROR! PerformQueuedOperations - Player %d logout UPDATE FAILED.", player.Id());
@@ -924,14 +891,14 @@ void DtLoginDb::PerformQueuedOperations()
 		{
 			// Attempt to load the player account record.
 			AuPlayerRec player;
-			CheckLoginCache((*it).m_PlayerId, (*it).m_ConfirmNum, (*it).m_ClientName, player);
+			CheckLoginCache((*it).m_PlayerId, (*it).m_ConfirmNum, (*it).m_SessionToken, (*it).m_ClientName, player);
 			if(!player.Id())
-				player.Select((*it).m_PlayerId, (*it).m_ConfirmNum);
+				player.Select((*it).m_PlayerId, (*it).m_ConfirmNum, (*it).m_SessionToken);
 
 			if(player.Id())
 			{
 				// Player record was selected.
-				if(!player.IsLoggedIn())
+				if(!player.IsLoggedIn() || player.AccountType() == ACCT_LockedOut)
 					(*it).m_Result = AuLoginQuery::NotLoggedIn;
 				else
 				{
@@ -1003,11 +970,11 @@ void DtLoginDb::PerformQueuedOperations()
 		{
 			// Attempt to load the player account record.
 			AuPlayerRec player;
-			CheckLoginCache((*it).m_AccountId, (*it).m_ConfirmNum, (*it).m_ClientName, player);
+			CheckLoginCache((*it).m_AccountId, (*it).m_ConfirmNum, (*it).m_SessionToken, (*it).m_ClientName, player);
 			if(!player.Id())
-				player.Select((*it).m_AccountId, (*it).m_ConfirmNum);
+				player.Select((*it).m_AccountId, (*it).m_ConfirmNum, (*it).m_SessionToken);
 
-			if(player.Id())
+			if(player.Id() && player.IsLoggedIn() && player.AccountType() != ACCT_LockedOut)
 			{
 				// Player record was selected.
 				(*it).m_Result = AuQueryAccountAvatars::Done;
@@ -1050,16 +1017,36 @@ void DtLoginDb::PerformQueuedOperations()
 	}
 
 	auLoginServerApp->m_LoginMutex.unlock();
+	auLoginServerApp->m_LoginResultCond.wakeAll();
+
+	// Snapshot contacts queues so PBKDF2/DB work runs outside m_LoginContactsMutex.
+	QVector<AuLoginContacts> pendingContactsQueries;
+	QVector<AuLoginContacts> localContactsUpdates;
+	QVector<AuLoginContacts> localContactsAdds;
+	QVector<AuLoginContacts> localContactsDeletes;
+	QVector<AuLoginContacts> localContactAdds;
+	QVector<AuLoginContacts> localContactDeletes;
 
 	auLoginServerApp->m_LoginContactsMutex.lock();
+	for(QVector<AuLoginContacts>::const_iterator it = auLoginServerApp->m_ContactsQueries.constBegin();
+			it != auLoginServerApp->m_ContactsQueries.constEnd(); ++it)
+	{
+		if(!(*it).IsResolved())
+			pendingContactsQueries.append(*it);
+	}
+	localContactsUpdates.swap(auLoginServerApp->m_ContactsUpdates);
+	localContactsAdds.swap(auLoginServerApp->m_ContactsAdds);
+	localContactsDeletes.swap(auLoginServerApp->m_ContactsDeletes);
+	localContactAdds.swap(auLoginServerApp->m_ContactAdds);
+	localContactDeletes.swap(auLoginServerApp->m_ContactDeletes);
+	auLoginServerApp->m_LoginContactsMutex.unlock();
 
 	// Requests for the Contacts list (buddies and squelchies)
-	if(!auLoginServerApp->m_ContactsQueries.isEmpty())
+	if(!pendingContactsQueries.isEmpty())
 	{
-		for(QVector<AuLoginContacts>::iterator it = auLoginServerApp->m_ContactsQueries.begin();
-				it != auLoginServerApp->m_ContactsQueries.end(); it++)
+		for(QVector<AuLoginContacts>::iterator it = pendingContactsQueries.begin();
+				it != pendingContactsQueries.end(); ++it)
 		{
-			// Attempt to load the player account record.
 			AuPlayerRec player;
 			CheckLoginCache((*it).m_Name, (*it).m_PassCrypt, (*it).m_ClientName, player);
 			if(!player.Id())
@@ -1068,138 +1055,112 @@ void DtLoginDb::PerformQueuedOperations()
 			if(player.Id() && player.IsLoggedIn())
 			{
 				(*it).m_Contacts.clear();
-				
 				AuContactRec contactrec;
-				contactrec.Select(player.Id(), (*it).m_Contacts); // Select the player's contacts into the list of contacts
-				
-				(*it).m_Result = AuLoginContacts::Success;		
+				contactrec.Select(player.Id(), (*it).m_Contacts);
+				(*it).m_Result = AuLoginContacts::Success;
 			}
 			else
 				(*it).m_Result = AuLoginContacts::Failure;
 		}
+
+		auLoginServerApp->m_LoginContactsMutex.lock();
+		for(QVector<AuLoginContacts>::const_iterator res = pendingContactsQueries.constBegin();
+				res != pendingContactsQueries.constEnd(); ++res)
+		{
+			for(QVector<AuLoginContacts>::iterator dst = auLoginServerApp->m_ContactsQueries.begin();
+					dst != auLoginServerApp->m_ContactsQueries.end(); ++dst)
+			{
+				if(!(*dst).IsResolved() && (*dst).m_ServerId == (*res).m_ServerId)
+				{
+					(*dst).m_Contacts = (*res).m_Contacts;
+					(*dst).m_Result = (*res).m_Result;
+					break;
+				}
+			}
+		}
+		auLoginServerApp->m_LoginContactsMutex.unlock();
+		auLoginServerApp->m_LoginResultCond.wakeAll();
 	}
 
 	// Player contacts updates. Replaces all current with new list
-	if(!auLoginServerApp->m_ContactsUpdates.isEmpty())
+	for(QVector<AuLoginContacts>::iterator it = localContactsUpdates.begin();
+			it != localContactsUpdates.end(); ++it)
 	{
-		for(QVector<AuLoginContacts>::iterator it = auLoginServerApp->m_ContactsUpdates.begin(); 
-				it != auLoginServerApp->m_ContactsUpdates.end(); it++)
+		AuPlayerRec player;
+		CheckLoginCache((*it).m_Name, (*it).m_PassCrypt, (*it).m_ClientName, player);
+		if(!player.Id())
+			player.Select((*it).m_Name, (*it).m_PassCrypt);
+
+		if(player.Id() && player.IsLoggedIn())
 		{
-			AuPlayerRec player;
-			CheckLoginCache((*it).m_Name, (*it).m_PassCrypt, (*it).m_ClientName, player);
-			if(!player.Id())
-				player.Select((*it).m_Name, (*it).m_PassCrypt);
-
-			if(player.Id() && player.IsLoggedIn())
-			{
-				AuContactRec contactrec;
-				contactrec.Update(player.Id(), (*it).m_Contacts);
-
-				(*it).m_Result = AuLoginContacts::Success;		
-			}
-			else
-				(*it).m_Result = AuLoginContacts::Failure;
+			AuContactRec contactrec;
+			contactrec.Update(player.Id(), (*it).m_Contacts);
 		}
-		auLoginServerApp->m_ContactsUpdates.clear();
 	}
 
 	// Player contacts updates. Add the list to the player's contacts
-	if(!auLoginServerApp->m_ContactsAdds.isEmpty())
+	for(QVector<AuLoginContacts>::iterator it = localContactsAdds.begin();
+			it != localContactsAdds.end(); ++it)
 	{
-		for(QVector<AuLoginContacts>::iterator it = auLoginServerApp->m_ContactsAdds.begin(); 
-				it != auLoginServerApp->m_ContactsAdds.end(); it++)
+		AuPlayerRec player;
+		CheckLoginCache((*it).m_Name, (*it).m_PassCrypt, (*it).m_ClientName, player);
+		if(!player.Id())
+			player.Select((*it).m_Name, (*it).m_PassCrypt);
+
+		if(player.Id() && player.IsLoggedIn())
 		{
-			AuPlayerRec player;
-			CheckLoginCache((*it).m_Name, (*it).m_PassCrypt, (*it).m_ClientName, player);
-			if(!player.Id())
-				player.Select((*it).m_Name, (*it).m_PassCrypt);
-
-			if(player.Id() && player.IsLoggedIn())
-			{
-				AuContactRec contactrec;
-				contactrec.Add(player.Id(), (*it).m_Contacts);
-
-				(*it).m_Result = AuLoginContacts::Success;		
-			}
-			else
-				(*it).m_Result = AuLoginContacts::Failure;
+			AuContactRec contactrec;
+			contactrec.Add(player.Id(), (*it).m_Contacts);
 		}
-		auLoginServerApp->m_ContactsAdds.clear();
 	}
 
 	// Player contacts updates. Delete the list of contacts from the player's contacts
-	if(!auLoginServerApp->m_ContactsDeletes.isEmpty())
+	for(QVector<AuLoginContacts>::iterator it = localContactsDeletes.begin();
+			it != localContactsDeletes.end(); ++it)
 	{
-		for(QVector<AuLoginContacts>::iterator it = auLoginServerApp->m_ContactsDeletes.begin(); 
-				it != auLoginServerApp->m_ContactsDeletes.end(); it++)
+		AuPlayerRec player;
+		CheckLoginCache((*it).m_Name, (*it).m_PassCrypt, (*it).m_ClientName, player);
+		if(!player.Id())
+			player.Select((*it).m_Name, (*it).m_PassCrypt);
+
+		if(player.Id() && player.IsLoggedIn())
 		{
-			AuPlayerRec player;
-			CheckLoginCache((*it).m_Name, (*it).m_PassCrypt, (*it).m_ClientName, player);
-			if(!player.Id())
-				player.Select((*it).m_Name, (*it).m_PassCrypt);
-
-			if(player.Id() && player.IsLoggedIn())
-			{
-				AuContactRec contactrec;
-				contactrec.Delete(player.Id(), (*it).m_Contacts);
-
-				(*it).m_Result = AuLoginContacts::Success;		
-			}
-			else
-				(*it).m_Result = AuLoginContacts::Failure;
+			AuContactRec contactrec;
+			contactrec.Delete(player.Id(), (*it).m_Contacts);
 		}
-		auLoginServerApp->m_ContactsDeletes.clear();
 	}
 
 	// Player contacts updates. Add a single contact to the player's contacts
-	if(!auLoginServerApp->m_ContactAdds.isEmpty())
+	for(QVector<AuLoginContacts>::iterator it = localContactAdds.begin();
+			it != localContactAdds.end(); ++it)
 	{
-		for(QVector<AuLoginContacts>::iterator it = auLoginServerApp->m_ContactAdds.begin(); 
-				it != auLoginServerApp->m_ContactAdds.end(); it++)
+		AuPlayerRec player;
+		CheckLoginCache((*it).m_Name, (*it).m_PassCrypt, (*it).m_ClientName, player);
+		if(!player.Id())
+			player.Select((*it).m_Name, (*it).m_PassCrypt);
+
+		if(player.Id() && player.IsLoggedIn())
 		{
-			AuPlayerRec player;
-			CheckLoginCache((*it).m_Name, (*it).m_PassCrypt, (*it).m_ClientName, player);
-			if(!player.Id())
-				player.Select((*it).m_Name, (*it).m_PassCrypt);
-
-			if(player.Id() && player.IsLoggedIn())
-			{
-				AuContactRec contactrec;
-				contactrec.Add(player.Id(), (*it).m_Contact);
-
-				(*it).m_Result = AuLoginContacts::Success;		
-			}
-			else
-				(*it).m_Result = AuLoginContacts::Failure;
+			AuContactRec contactrec;
+			contactrec.Add(player.Id(), (*it).m_Contact);
 		}
-		auLoginServerApp->m_ContactAdds.clear();
 	}
 
 	// Player contacts updates. Delete a single contact from the player's contacts
-	if(!auLoginServerApp->m_ContactDeletes.isEmpty())
+	for(QVector<AuLoginContacts>::iterator it = localContactDeletes.begin();
+			it != localContactDeletes.end(); ++it)
 	{
-		for(QVector<AuLoginContacts>::iterator it = auLoginServerApp->m_ContactDeletes.begin(); 
-				it != auLoginServerApp->m_ContactDeletes.end(); it++)
+		AuPlayerRec player;
+		CheckLoginCache((*it).m_Name, (*it).m_PassCrypt, (*it).m_ClientName, player);
+		if(!player.Id())
+			player.Select((*it).m_Name, (*it).m_PassCrypt);
+
+		if(player.Id() && player.IsLoggedIn())
 		{
-			AuPlayerRec player;
-			CheckLoginCache((*it).m_Name, (*it).m_PassCrypt, (*it).m_ClientName, player);
-			if(!player.Id())
-				player.Select((*it).m_Name, (*it).m_PassCrypt);
-
-			if(player.Id() && player.IsLoggedIn())
-			{
-				AuContactRec contactrec;
-				contactrec.Delete(player.Id(), (*it).m_ContactId);
-
-				(*it).m_Result = AuLoginContacts::Success;		
-			}
-			else
-				(*it).m_Result = AuLoginContacts::Failure;
+			AuContactRec contactrec;
+			contactrec.Delete(player.Id(), (*it).m_ContactId);
 		}
-		auLoginServerApp->m_ContactDeletes.clear();
 	}
-
-	auLoginServerApp->m_LoginContactsMutex.unlock();
 
 	db.close();		// We don't keep the real database open.
 
@@ -1243,17 +1204,21 @@ void DtLoginDb::CheckLoginCache(const QString& name, const QByteArray& passCrypt
 }
 
 // Try to load player record from the cache.
-void DtLoginDb::CheckLoginCache(unsigned int playerId, unsigned int confirmNum, const QString& clientName,
-		AuPlayerRec& player) const
+void DtLoginDb::CheckLoginCache(unsigned int playerId, unsigned int confirmNum, const QByteArray& sessionToken,
+		const QString& clientName, AuPlayerRec& player) const
 {
+	const QByteArray tokenHash = AuUtil::HashSessionToken(sessionToken);
+	if(tokenHash.size() != 32)
+		return;
 	for(QMap<QString, AuLoginCacheItem>::const_iterator lci = m_LoginCache.begin(); lci != m_LoginCache.constEnd(); lci++)
 	{
 		if((*lci).m_PlayerRec.Id() == playerId)
 		{
 			// The player id is in the cache.
-			// Check the confirm number and client name to insure two different
+			// Check the confirm number, session token hash, and client name to insure two different
 			// clients aren't checking in.
 			if((*lci).m_PlayerRec.ConfirmationNumber() == confirmNum &&
+					AuUtil::ConstantTimeEquals((*lci).m_PlayerRec.SessionTokenHash(), tokenHash) &&
 					(*lci).m_ClientName == clientName)
 			{
 				// Password and client name matches. Retrieve the record.

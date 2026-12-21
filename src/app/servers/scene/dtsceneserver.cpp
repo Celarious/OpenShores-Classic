@@ -16,8 +16,12 @@
 #include "ausceneserverapp.h"
 #include "austarmapdata.h"
 #include "ausynccontroller.h"
+#include "daanimal.h"
+#include "daarena.h"
 #include "daasteroid.h"
 #include "daatomlist.h"
+#include "dabd.h"
+#include "dalegacycity.h"
 #include "dadesigner.h"
 #include "dagalaxy.h"
 #include "daperson.h"
@@ -29,6 +33,7 @@
 #include "dauniverse.h"
 #include "davehicle.h"
 #include "davessel.h"
+#include "daworldgasgiant.h"
 #include "daworldglobe.h"
 #include "dgdata.h"
 #include "dicontrolinput.h"
@@ -63,6 +68,107 @@ DaSc* LegacyShipAncestor(DaAtom* atom)
 bool FiniteLegacyPoint(const AuPoint& point)
 {
 	return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z);
+}
+
+bool FiniteAtomPos(const AuAtomPos& pos)
+{
+	if(!FiniteLegacyPoint(pos.Translation()) || !FiniteLegacyPoint(pos.Rotation()))
+		return false;
+	const AuMatrix4x4 transform = pos.Transform();
+	for(int i = 0; i < 16; ++i)
+		if(!std::isfinite(transform[i]))
+			return false;
+	return true;
+}
+
+bool IsSameOrDescendant(const DaAtom* candidate, const DaAtom* ancestor)
+{
+	for(const DaAtom* cur = candidate; cur; cur = cur->Parent())
+		if(cur == ancestor)
+			return true;
+	return false;
+}
+
+bool IsValidPersonParent(const DaAtom* candidate)
+{
+	return dynamic_cast<const DaSolarSystem*>(candidate) ||
+		dynamic_cast<const DaWorld*>(candidate) ||
+		dynamic_cast<const DaVessel*>(candidate) ||
+		dynamic_cast<const DaVehicle*>(candidate) ||
+		dynamic_cast<const DaAnimal*>(candidate) ||
+		dynamic_cast<const DaBd*>(candidate) ||
+		dynamic_cast<const DaTeleporter*>(candidate) ||
+		dynamic_cast<const DaDesigner*>(candidate) ||
+		dynamic_cast<const DaArena*>(candidate);
+}
+
+bool IsValidControlParent(const DaAtom* candidate)
+{
+	return dynamic_cast<const DaSolarSystem*>(candidate) ||
+		dynamic_cast<const DaWorld*>(candidate) ||
+		dynamic_cast<const DaVessel*>(candidate) ||
+		dynamic_cast<const DaBd*>(candidate) ||
+		dynamic_cast<const DaTeleporter*>(candidate) ||
+		dynamic_cast<const DaArena*>(candidate);
+}
+
+bool IsControlledByPerson(const DaPerson* person, const DaAtom* atom)
+{
+	if(!person || !atom || !person->IsNormal() || !atom->IsNormal())
+		return false;
+	return atom == person || atom == person->ParentControlAtom();
+}
+
+AuPoint ClampPointLength(const AuPoint& vec, double maxLength)
+{
+	if(maxLength <= 0.0)
+		return AuPoint(0, 0);
+	const double len2 = vec.Length2();
+	if(len2 <= maxLength * maxLength)
+		return vec;
+	const double len = std::sqrt(len2);
+	if(!(len > 0.0) || !std::isfinite(len))
+		return AuPoint(0, 0);
+	return vec * (maxLength / len);
+}
+
+bool IsValidParentTransition(const DaAtom& mover, const DaAtom* currentParent, const DaAtom* requestedParent)
+{
+	if(!currentParent || !requestedParent || !requestedParent->IsNormal())
+		return false;
+	if(IsSameOrDescendant(requestedParent, &mover))
+		return false;
+	if(requestedParent == currentParent)
+		return true;
+	// Direct parent exit (e.g. Ship -> Planet, Planet -> SolarSystem) or direct child entry (Planet -> Ship/Vehicle).
+	if(requestedParent == currentParent->Parent() || requestedParent->Parent() == currentParent)
+	{
+		// Boarding a vehicle, mount, or teleporter requires reasonable proximity.
+		if(requestedParent->Parent() == currentParent &&
+				(dynamic_cast<const DaVehicle*>(requestedParent) ||
+				 dynamic_cast<const DaAnimal*>(requestedParent) ||
+				 dynamic_cast<const DaTeleporter*>(requestedParent)))
+		{
+			const double maxDist = requestedParent->ApproxRadius() + 25.0 * FeetPerMeter();
+			if(requestedParent->DistanceToAtom2(&mover, 0) > maxDist * maxDist)
+				return false;
+		}
+		return true;
+	}
+	// Sibling transition (e.g. stepping between adjacent ships/vehicles or ringworld sections):
+	// never allow direct planet-to-planet jumps, and require proximity for non-ringworld siblings.
+	if(currentParent->Parent() && requestedParent->Parent() == currentParent->Parent())
+	{
+		if(dynamic_cast<const DaWorld*>(currentParent) && dynamic_cast<const DaWorld*>(requestedParent))
+		{
+			if(dynamic_cast<const DaWorldGlobe*>(requestedParent) || dynamic_cast<const DaWorldGasGiant*>(requestedParent))
+				return false;
+			return true;
+		}
+		const double maxDist = requestedParent->ApproxRadius() + 100.0 * FeetPerMeter();
+		return requestedParent->DistanceToAtom2(&mover, 0) <= maxDist * maxDist;
+	}
+	return false;
 }
 
 bool ClientPosesMayApply(const DaCreature& creature, const AuPose poses[DpBody::PS_Count])
@@ -388,6 +494,7 @@ LegacyMovementCheck CheckLegacyClientMovement(DaAtom& actor, DaAtom* requestedPa
 
 DtSceneServer::DtSceneServer(unsigned int id, int socketDesc, QObject* parent) : QThread(parent)//, m_semAlive(1)
 {
+	m_Authenticated = false;
 	m_AccountType = ACCT_Count;
 	m_BadPackets = 0;
 	m_BytesRx = 0;
@@ -414,6 +521,7 @@ DtSceneServer::DtSceneServer(unsigned int id, int socketDesc, QObject* parent) :
 	m_SyncTotalBytes = 0;
 	m_ThreadId = 0;
 	m_TxBufferFlush = false;
+	m_HasUdpSequence = false;
 	m_UdpSequence = 0;
 	m_WordSize = 0;
 	m_confirmNum = 0;
@@ -462,9 +570,12 @@ void DtSceneServer::run()
 		emit error(tcpSocket.error());
 		return;
 	}
+	static const quint32 c_MaxScenePacketSize = 2 * 1024 * 1024;
+	tcpSocket.setReadBufferSize(c_MaxScenePacketSize + 4);
 
 	m_tmConnect.Set();
-	QString peerAddr = tcpSocket.peerAddress().toString();
+	m_PeerAddress = tcpSocket.peerAddress();
+	QString peerAddr = m_PeerAddress.toString();
 	//if(peerAddr.left(8) == "192.168." || peerAddr == "127.0.0.1" || peerAddr.right(9) == "127.0.0.1" ||
 			//peerAddr.left(15) == "::ffff:192.168.")
 		//m_LocalClient = true;	// This is cheesy but it works for my purposes.
@@ -508,12 +619,20 @@ void DtSceneServer::run()
 		// thread, which causes us grief. It's better for us to get the data
 		// when it's there.
 		RxData(tcpSocket);
+		DrainUdpQueue();
 		if(tcpSocket.state() != QAbstractSocket::ConnectedState)
 			break;
 
 		// Check to see if the login server still thinks this guy is logged in.
 		if(!gp_AuGlobal)
 			break;
+		if(!m_Authenticated && m_tmConnect.ElapsedSec() >= 30)
+		{
+			g_Au.LogConnect(auSceneServerApp->LoginName(),
+					tr("SCENE:%1 DISCONNECT! Pre-auth timeout from %2.").arg(m_Id).arg(peerAddr));
+			tcpSocket.disconnectFromHost();
+			break;
+		}
 		if(m_tmLoginCheck.isValid() && m_tmLoginCheck.elapsed()/d_MSecPerSec > loginCheckInterval)
 		{
 			CheckLoginStatus();
@@ -611,14 +730,30 @@ void DtSceneServer::run()
 void DtSceneServer::RxData(QTcpSocket& tcpSocket)
 {
 	//qDebug("DtSceneServer::RxData");
-	while(tcpSocket.bytesAvailable())
+	while(tcpSocket.bytesAvailable() && !IsDisconnecting())
 	{
 		if(!m_PacketSize || m_PacketSizeBytesLeft)
 		{
 			int packetSizeBytesRead = AuUtil::ReadPacketSize(tcpSocket, m_PacketSize, m_PacketSizeBytesLeft);
 			if(m_PacketSizeBytesLeft)
+			{
+				if(tcpSocket.bytesAvailable() >= m_PacketSizeBytesLeft)
+					continue;
 				break;					// We don't have all of the packet size bytes yet.
+			}
 			m_BytesRx += packetSizeBytesRead;
+			const quint32 maxPacketSize = m_Authenticated ? (2 * 1024 * 1024) : (256 * 1024);
+			if(m_PacketSize == 0 || m_PacketSize > maxPacketSize)
+			{
+				g_Au.LogConnect(auSceneServerApp->LoginName(),
+						QString("SCENE:%99 DISCONNECT! Rejected invalid/oversized packet size %1 from %2.")
+						.arg(m_PacketSize).arg(tcpSocket.peerAddress().toString()).arg(m_Id));
+				m_BadPackets++;
+				m_PacketSize = 0;
+				tcpSocket.abort();
+				Disconnect();
+				return;
+			}
 		}
 
 		// Wait until all of the bytes arrive.
@@ -633,30 +768,63 @@ void DtSceneServer::RxData(QTcpSocket& tcpSocket)
 	}
 }
 
-void DtSceneServer::UdpPacketReceived(quint32 playerId, QByteArray packet)
+void DtSceneServer::EnqueueUdpPacket(quint32 playerId, const QHostAddress& sender, const QByteArray& packet,
+		const QByteArray& mac)
 {
-	if(m_idPlayer == playerId)
-		ReadUdpPacket(packet);
+	QMutexLocker lock(&m_muUdpQueue);
+	static const int c_MaxQueuedUdpPackets = 128;
+	if(m_UdpQueue.size() >= c_MaxQueuedUdpPackets)
+		return;
+	UdpQueuedDatagram item;
+	item.playerId = playerId;
+	item.sender = sender;
+	item.packet = packet;
+	item.mac = mac;
+	m_UdpQueue.append(item);
+}
+
+void DtSceneServer::DrainUdpQueue()
+{
+	QList<UdpQueuedDatagram> pending;
+	{
+		QMutexLocker lock(&m_muUdpQueue);
+		if(m_UdpQueue.isEmpty())
+			return;
+		pending.swap(m_UdpQueue);
+	}
+	for(QList<UdpQueuedDatagram>::const_iterator it = pending.cbegin(); it != pending.cend(); ++it)
+	{
+		if(!m_Authenticated || IsDisconnecting() || m_idPlayer != (*it).playerId)
+			continue;
+		if(!(*it).sender.isEqual(m_PeerAddress, QHostAddress::ConvertV4MappedToIPv4))
+			continue;
+		const QByteArray expectedMac = AuUtil::ComputeUdpPacketMac(m_SessionToken, m_idPlayer, (*it).packet);
+		if(expectedMac.size() != 32 || !AuUtil::ConstantTimeEquals((*it).mac, expectedMac))
+			continue;
+		ReadUdpPacket((*it).packet);
+	}
 }
 
 void DtSceneServer::ReadUdpPacket(const QByteArray& ba)
 {
-	if(IsDisconnecting())
-		return;							// Ignore packets when preparing to disconnect.
+	if(!m_Authenticated || IsDisconnecting())
+		return;							// Ignore packets before auth or when preparing to disconnect.
 
 	m_BytesRx += ba.count();
 	QDataStream block(ba);
 	block.setVersion(QDataStream::Qt_4_1);
 
 	// The first byte is always the packet type.
-	unsigned char type;
+	unsigned char type = 0;
 	block >> type;
 
 	// Datagrams may arrive out of order.
-	quint16 seq;
+	quint16 seq = 0;
 	AuTime sent;
 	block >> seq;
 	block >> sent;
+	if(block.status() != QDataStream::Ok)
+		return;
 	//qDebug() << "DtSceneServer::ReadUdpPacket type" << type << "seq" << seq << "sent" << sent;
 
 	// Milliseconds from time sent by client to time recieved by me.
@@ -667,35 +835,38 @@ void DtSceneServer::ReadUdpPacket(const QByteArray& ba)
 	if(udpDecayMs > 2000)
 		udpDecayMs = 2000;
 
-	// We really don't want old udp packets so they just get ignored.
-	if(msecs > udpDecayMs)
+	// Reject stale or future-dated datagrams.
+	if(msecs < -2000 || msecs > udpDecayMs)
 	{
-		//qDebug() << "DtSceneServer::ReadUdpPacket player" << m_idPlayer << "unit" << m_idUnit << "msecs" << msecs
-			//<< "udpDecayMs" << udpDecayMs;
-		return;													// Packet is too old. This is not logged as a "bad" packet.
+		return;													// Packet is too old or future-dated.
 	}
 
-	int diff = (int)seq - (int)m_UdpSequence;
-	if((diff > 0 && diff < 2000) ||						// later without rollover (unlikely) OR
-			(diff < -63000))							// probably acceptable rollover
+	if(!m_HasUdpSequence)
 	{
-		// It doesn't look like we got an earlier packet.
-		// Remember this one's sequence number for the next datagram.
 		m_UdpSequence = seq;
+		m_HasUdpSequence = true;
+		m_LastUdpPacketTimer.restart();
 	}
 	else
 	{
-		if(seq != 0 || m_UdpSequence != 0)
+		int diff = (int)seq - (int)m_UdpSequence;
+		if((diff > 0 && diff < 2000) ||							// later without rollover OR
+				(diff < -63000))								// acceptable rollover
 		{
-			g_Au.LogConnect(auSceneServerApp->LoginName(),
-					QString("SCENE:%99 ERROR! Player %1 unit %2 %3: UDP packet type %4 sequence mismatch "
-						"packet=%5 server=%6")
-				.arg(m_idPlayer).arg(m_idUnit.GetID()).arg(UnitName())
-				.arg(type).arg(seq).arg(m_UdpSequence).arg(m_Id));
-			m_BadPackets++;
+			m_UdpSequence = seq;
+			m_LastUdpPacketTimer.restart();
 		}
-		m_UdpSequence = seq;	// Try to recover.
-		return;
+		else if(m_LastUdpPacketTimer.isValid() && m_LastUdpPacketTimer.elapsed() > 3000)
+		{
+			// Allow resync for an authenticated client after >3s of UDP silence (e.g. UDP reconnect).
+			m_UdpSequence = seq;
+			m_LastUdpPacketTimer.restart();
+		}
+		else
+		{
+			// Drop out-of-order/replay packet without altering m_UdpSequence.
+			return;
+		}
 	}
 
 	// The udp packet can be processed.
@@ -706,7 +877,7 @@ void DtSceneServer::ReadUdpPacket(const QByteArray& ba)
 			// Control input comes to us as a datagram.
 			AuId idto;
 			idto << block;
-			quint8 hasWhat;
+			quint8 hasWhat = 0;
 			block >> hasWhat;
 
 			AuGearPos pos;
@@ -721,7 +892,8 @@ void DtSceneServer::ReadUdpPacket(const QByteArray& ba)
 
 			DiControlInputArray ac;
 			ac.Rx(block);
-			ProcessControlInput(idto, ac, pos, selValue);
+			if(block.status() == QDataStream::Ok)
+				ProcessControlInput(idto, ac, pos, selValue);
 		}
 		break;
 
@@ -736,7 +908,7 @@ void DtSceneServer::ReadUdpPacket(const QByteArray& ba)
 
 void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 {
-	if(IsDisconnecting())
+	if(IsDisconnecting() || ba.isEmpty())
 		return;							// Ignore packets when preparing to disconnect.
 	QDataStream block(ba);
 	block.setVersion(QDataStream::Qt_4_1);
@@ -747,6 +919,36 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 	// The first byte is always the packet type.
 	quint8 type;
 	block >> type;
+	if(block.status() != QDataStream::Ok)
+	{
+		m_BadPackets++;
+		Disconnect();
+		return;
+	}
+	if(!m_Authenticated)
+	{
+		const bool allowedPreAuth =
+			type == DtSceneServerPacket::PL_Generation ||
+			type == DtSceneServerPacket::PL_Login ||
+			type == DtSceneServerPacket::PL_KeepAlive ||
+			type == DtSceneServerPacket::PL_Logout ||
+			type == DtSceneServerPacket::PZ_StatusQuery ||
+			(g_Au.IsSceneMaster() && (
+				type == DtSceneServerPacket::PZ_PlayersQuery ||
+				type == DtSceneServerPacket::PG_StarMap ||
+				type == DtSceneServerPacket::PG_Data ||
+				type == DtSceneServerPacket::PG_EmpiresAll ||
+				type == DtSceneServerPacket::PG_EmpiresJoinable));
+		if(!allowedPreAuth)
+		{
+			g_Au.LogConnect(auSceneServerApp->LoginName(),
+					QString("SCENE:%99 DISCONNECT! Rejected pre-auth packet type %1 from %2.")
+					.arg(type).arg(tcpSocket.peerAddress().toString()).arg(m_Id));
+			m_BadPackets++;
+			Disconnect();
+			return;
+		}
+	}
 	//qDebug() << "DtSceneServer::ReadPacket type" << DtSceneServerPacket::PacketName((DtSceneServerPacket::PACKET)type);
 	if(g_Au.IsLegacyGeneration() && !m_GenerationNegotiated
 		&& type != DtSceneServerPacket::PL_Generation && type != DtSceneServerPacket::PL_Login
@@ -799,7 +1001,7 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			block >> travId;
 			block >> departureLoc;
 
-			if(departingSystemId == m_idSystem)
+			if(block.status() == QDataStream::Ok && departingSystemId == m_idSystem)
 				ClientDeadheaded(travId, departureLoc);
 
 			// Disconnect from the client when they deadhead to another system.
@@ -832,7 +1034,8 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			block >> hitResultVec;
 			block >> hitShield;
 
-			ClientCollision(myId, myChange, myHitLoc, hitId, hitChange, hitFromLoc, hitResultVec, hitShield);
+			if(block.status() == QDataStream::Ok)
+				ClientCollision(myId, myChange, myHitLoc, hitId, hitChange, hitFromLoc, hitResultVec, hitShield);
 		}
 		break;
 
@@ -846,7 +1049,8 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			block >> hitsDamage;
 			block >> stopReason;
 
-			ClientFell(fellId, hitsDamage, stopReason);
+			if(block.status() == QDataStream::Ok)
+				ClientFell(fellId, hitsDamage, stopReason);
 		}
 		break;
 
@@ -862,7 +1066,7 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			block >> wh;
 			block >> entryAngle;
 
-			if(systemId == m_idSystem)
+			if(block.status() == QDataStream::Ok && systemId == m_idSystem)
 				ClientEnteredWormhole(travId, wh, entryAngle);
 
 			// Disconnect from the client when they enter a wormhole.
@@ -983,6 +1187,7 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		if(g_Au.IsSceneMaster())
 		{
 			quint32 idPlayer, confirmNum, empireId;
+			QByteArray sessionToken;
 			AuId personId, sectorId, personSystemId;
 			quint8 query;	// 0=universe, 1=galaxy, 2=sector
 			quint8 galaxy = GALAXY_Count;
@@ -992,6 +1197,7 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 
 			block >> idPlayer;
 			block >> confirmNum;
+			block >> sessionToken;
 			block >> personId;
 			block >> empireId;
 			block >> personSystemId;
@@ -1004,14 +1210,31 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				block >> range;
 			}
 			block >> empireCount;
-			while(empireCount--)
+			while(empireCount-- && block.status() == QDataStream::Ok && !block.atEnd())
 			{
 				quint32 empireId;
 				block >> empireId;
 				empires.append(empireId);
 			}
 
-			if(AuGlobal::TestConfirmationValidity(confirmNum))
+			AuId idUnits[6];
+			ACCOUNT acctType = ACCT_Count;
+			AuTime acctExpiry;
+			bool validSession = (block.status() == QDataStream::Ok &&
+					g_Au.IsPlayerLoggedIn(idPlayer, confirmNum, sessionToken, idUnits, acctType, acctExpiry));
+			bool ownsPerson = false;
+			if(validSession)
+			{
+				for(int iu = 0; iu < 6; iu++)
+				{
+					if(personId == idUnits[iu])
+					{
+						ownsPerson = true;
+						break;
+					}
+				}
+			}
+			if(validSession && (ownsPerson || AcctIsAgent(acctType)))
 			{
 				DgEmpire empire;
 				empire.m_id = empireId;
@@ -1122,12 +1345,34 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		// Sent to master to get a list of all players currently on-line.
 		if(g_Au.IsSceneMaster())
 		{
-			// Client doesn't have to be logged in to this server to make this request. We'll expect at least a valid
-			// confirmation number.
+			// Client doesn't have to be logged in to this server to make this request,
+			// but must present either an active login session token or a signed server-status envelope.
 			quint32 idPlayer, confirmNum;
+			QByteArray sessionToken;
 			block >> idPlayer;
 			block >> confirmNum;
-			if(AuGlobal::TestConfirmationValidity(confirmNum))
+			block >> sessionToken;
+			bool authorized = (block.status() == QDataStream::Ok &&
+					g_Au.IsPlayerLoggedIn(idPlayer, confirmNum, sessionToken));
+			if(!authorized && block.status() == QDataStream::Ok && !sessionToken.isEmpty())
+			{
+				const QByteArray secret = AuUtil::ManagerChannelSecret();
+				if(!secret.isEmpty())
+				{
+					QDataStream authStream(sessionToken);
+					authStream.setVersion(QDataStream::Qt_4_1);
+					quint8 envType = 0;
+					authStream >> envType;
+					QByteArray inner;
+					if(authStream.status() == QDataStream::Ok && envType == 0 &&
+							AuUtil::UnwrapInternalPacket(authStream, QByteArrayLiteral("scene-players"), inner, secret) &&
+							inner == QByteArrayLiteral("players"))
+					{
+						authorized = true;
+					}
+				}
+			}
+			if(authorized)
 			{
 				// Collect players list.
 				AuPlayerOnlineStatusVector players;
@@ -1266,14 +1511,16 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		//qDebug("PL_Login:");
 		// Client sent us their login player id and confirmation number issued by the login server.
 		{
-			// Read player id and login confirmation number from packet.
+			// Read player id, confirmation number, and session token from packet.
 			QString sver;
 			quint32 idPlayer, confirmNum;
+			QByteArray sessionToken;
 			AuId idUnit;
 
 			block >> sver;
 			block >> idPlayer;
 			block >> confirmNum;
+			block >> sessionToken;
 			block >> idUnit;
 
 			// Client OS Information
@@ -1303,8 +1550,10 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			if(sver != AuUtil::SceneVersion())
 			{
 				// Disconnect wrong version without logging it.
+				m_Authenticated = false;
 				m_AccountType = ACCT_Count;
 				m_confirmNum = 0;
+				m_SessionToken.clear();
 				m_idPlayer = 0;
 				m_idUnit = AuId(0);
 				// Clear the unit name.
@@ -1326,11 +1575,12 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				break;
 			}
 
-			g_Au.LogConnect(auSceneServerApp->LoginName(), QString("SCENE:%99 Login Player %1 Confirmation Number %2 Unit %3")
-					.arg(idPlayer).arg(confirmNum).arg(idUnit.GetID()).arg(m_Id));
+			g_Au.LogConnect(auSceneServerApp->LoginName(), QString("SCENE:%99 Login Player %1 Unit %2")
+					.arg(idPlayer).arg(idUnit.GetID()).arg(m_Id));
 
 			AuId idUnits[6];
-			if(g_Au.IsPlayerLoggedIn(idPlayer, confirmNum, idUnits, m_AccountType, m_AccountExpiry))
+			if(block.status() == QDataStream::Ok &&
+					g_Au.IsPlayerLoggedIn(idPlayer, confirmNum, sessionToken, idUnits, m_AccountType, m_AccountExpiry))
 			{
 				m_tmLoginCheck.start();
 
@@ -1338,7 +1588,9 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				emit PlayerConnecting(idPlayer, (unsigned long)m_ThreadId);
 
 				m_confirmNum = confirmNum;
+				m_SessionToken = sessionToken;
 				m_idPlayer = idPlayer;
+				m_Authenticated = true;
 				//qDebug("PL_Login playerId %d unitId %d", idPlayer, idUnit.GetID());
 
 				// Verify the client passed us a valid unit id. It must be listed in the array of six ids that belong to the
@@ -1408,9 +1660,8 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				QString osVerName = AuPlayerOnlineStatus::OsVersionName(m_OsType, m_OsVer);
 				if(g_Au.IsSceneWorker())
 					g_Au.LogConnect(auSceneServerApp->LoginName(),
-							QString("SCENE:%99 Login player %2 confirm %3. Unit %4 %5 type %6. %7 %8 ×%9 bits")
+							QString("SCENE:%99 Login player %2. Unit %3 %4 type %5. %6 %7 ×%8 bits")
 							.arg(idPlayer)
-							.arg(confirmNum)
 							.arg(m_idUnit.GetID())
 							.arg(m_UnitName)
 							.arg(AcctTypeName(m_AccountType))
@@ -1420,9 +1671,8 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 							.arg(m_Id));
 				else
 					g_Au.LogConnect(auSceneServerApp->LoginName(),
-							QString("SCENE:%99 Login player %2 confirm %3. Unit %4 type %6. %7 %8 ×%9 bits")
+							QString("SCENE:%99 Login player %2. Unit %3 type %4. %5 %6 ×%7 bits")
 							.arg(idPlayer)
-							.arg(confirmNum)
 							.arg(m_idUnit.GetID())
 							.arg(AcctTypeName(m_AccountType))
 							.arg(osTypeName)
@@ -1452,8 +1702,10 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			}
 			else
 			{
+				m_Authenticated = false;
 				m_AccountType = ACCT_Count;
 				m_confirmNum = 0;
+				m_SessionToken.clear();
 				m_idPlayer = 0;
 				m_idUnit = AuId(0);
 				// Clear the unit name.
@@ -1473,8 +1725,8 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				SendPacket(ba);
 				Disconnect();
 
-				g_Au.LogConnect(auSceneServerApp->LoginName(), tr("SCENE:%99 DISCONNECT! Login failed: player %2 confirm %3 TCP %4")
-						.arg(idPlayer).arg(confirmNum).arg(tcpSocket.peerAddress().toString()).arg(m_Id));
+				g_Au.LogConnect(auSceneServerApp->LoginName(), tr("SCENE:%99 DISCONNECT! Login failed: player %2 TCP %3")
+						.arg(idPlayer).arg(tcpSocket.peerAddress().toString()).arg(m_Id));
 			}
 		}
 		break;
@@ -1501,9 +1753,9 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		{
 			// SceneMaster is the first step in establishing a nu empire.
 			// If all goes well, the client will be deferred to the scene manager in charge of their nu home sector.
-			quint8 proximity;	// 0=near, 1=far
-			quint8 galaxy;		// GALAXY
-			quint8 scenario;
+			quint8 proximity = 0;	// 0=near, 1=far
+			quint8 galaxy = 0;		// GALAXY
+			quint8 scenario = 0;
 			AuId joinSectorId;
 
 			block >> proximity;
@@ -1511,7 +1763,10 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			block >> scenario;
 			block >> joinSectorId;
 
-			result = EstablishSector(proximity, (GALAXY)galaxy, (SCENARIO)scenario, joinSectorId);
+			if(block.status() == QDataStream::Ok)
+				result = EstablishSector(proximity, (GALAXY)galaxy, (SCENARIO)scenario, joinSectorId);
+			else
+				result = 1;
 		}
 		else if(g_Au.IsSceneManager())
 		{
@@ -1521,7 +1776,10 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 
 			block >> idSector;
 
-			result = EstablishHomeWorld(idSector);
+			if(block.status() == QDataStream::Ok)
+				result = EstablishHomeWorld(idSector);
+			else
+				result = 1;
 		}
 		else
 		{
@@ -1534,15 +1792,17 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 
 			// Extract avatar data from the byte array.
 			QString charname;
-			quint8 chroma;
-			quint8 hand;
-			AuDNABase* dna;
-			quint8 scenario;
+			quint8 chroma = 0;
+			quint8 hand = 0;
+			AuDNABase* dna = 0;
+			quint8 scenario = 0;
 			AuTime asteroidImpact;
-			quint32 joinEmpire;
+			quint32 joinEmpire = 0;
 			QByteArray joinPassCrypt;
 			AuId joinSectorId;
+			bool streamOk = (block.status() == QDataStream::Ok);
 
+			if(streamOk)
 			{
 				QDataStream in(baAvatar);
 				in.setVersion(QDataStream::Qt_5_7);
@@ -1555,16 +1815,20 @@ void DtSceneServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				in >> joinEmpire;
 				in >> joinPassCrypt;
 				in >> joinSectorId;
+				streamOk = (in.status() == QDataStream::Ok);
 			}
 
-			if(dna)
+			if(streamOk && dna)
 			{
 				result = CreateAvatar(charname, dna, (AuDNABase::CHROMATID)chroma, (HANDEDNESS)hand, idHomeWorld,
 						(SCENARIO)scenario, asteroidImpact, joinEmpire, joinPassCrypt);
 				delete dna;
 			}
 			else
+			{
+				delete dna;
 				result = 21;
+			}
 		}
 		if(result)
 		{
@@ -2475,13 +2739,35 @@ void DtSceneServer::ProcessControlInput(const AuId& toAtom, const DiControlInput
 //  11 = galaxy missing
 //  12 = failed to create nu sector
 //  20 = invalid galaxy
+bool DtSceneServer::HasAvailableAvatarSlot() const
+{
+	if(!m_Authenticated || !m_idUnit.IsNull())
+		return false;
+	AuId idUnits[6];
+	ACCOUNT acctType = ACCT_Count;
+	AuTime expiry;
+	if(!g_Au.IsPlayerLoggedIn(m_idPlayer, m_confirmNum, m_SessionToken, idUnits, acctType, expiry))
+		return false;
+	for(int i = 0; i < 6; ++i)
+		if(idUnits[i].IsNull())
+			return true;
+	return false;
+}
+
 unsigned char DtSceneServer::EstablishSector(unsigned char proximity, GALAXY galaxy, SCENARIO scenario, const AuId& joinSectorId)
 {
 	//Q_ASSERT(g_Au.IsSceneMaster());
+	if(!HasAvailableAvatarSlot())
+		return 1;
+	if(!AcctIsAgent(m_AccountType) && !AcctIsProgrammer(m_AccountType)
+			&& !auSceneServerApp->AllowEstablishSector(m_idPlayer))
+		return 1;
 
 	// Validate passed parameter values
 	if(proximity > 8)
 		return 4;		// invalid proximity value
+	if(scenario >= SCENARIO_Count)
+		return 1;
 	if(scenario != CitizenOfTheGalaxy && galaxy != ShoresOfHazeron)
 		return 20;		// invalid start galaxy value
 
@@ -2569,6 +2855,8 @@ unsigned char DtSceneServer::EstablishSector(unsigned char proximity, GALAXY gal
 unsigned char DtSceneServer::EstablishHomeWorld(const AuId& idSector)
 {
 	//Q_ASSERT(g_Au.IsSceneManager());
+	if(!HasAvailableAvatarSlot())
+		return 1;
 	// Locate the sector. It should have been assigned to me already.
 	quint8 result;
 	AuEther& ether = g_Au.LockEtheriumDelete();
@@ -2647,6 +2935,8 @@ quint8 DtSceneServer::CreateAvatar(const QString& charname, const AuDNABase* dna
 		const AuId& idHomeWorld, SCENARIO scenario, const AuTime& asteroidImpact, quint32 joinEmpire,
 		const QByteArray& joinPassCrypt)
 {
+	if(!HasAvailableAvatarSlot() || scenario >= SCENARIO_Count)
+		return 1;
 	if(!dna || (g_Au.IsLegacyGeneration() && dna->Version() != 3))
 		return 19;
 
@@ -2664,11 +2954,16 @@ quint8 DtSceneServer::CreateAvatar(const QString& charname, const AuDNABase* dna
 
 	if(scenario == CitizenOfTheGalaxy)
 	{
-		// Verify password for joining the empire.
+		// Verify joinEmpire exists, is joinable, and password matches if restricted.
+		DgEmpire emp;
+		emp.m_id = joinEmpire;
 		const DgData& gd = g_Au.LockDataForRead();
-		bool restricted = gd.EmpireJoinRestricted(joinEmpire);
-		bool passOk = gd.EmpireTestJoinPassCrypt(joinEmpire, joinPassCrypt);
+		const bool empExists = joinEmpire != 0 && gd.Empire(emp);
+		const bool restricted = empExists && gd.EmpireJoinRestricted(joinEmpire);
+		const bool passOk = empExists && gd.EmpireTestJoinPassCrypt(joinEmpire, joinPassCrypt);
 		g_Au.UnlockData();
+		if(!empExists || emp.IsPirate() || emp.IsArenaEmpire() || emp.IsAgentEmpire())
+			return 21;
 		if(restricted && !passOk)
 			return 22;
 	}
@@ -2720,41 +3015,80 @@ quint8 DtSceneServer::CreateAvatar(const QString& charname, const AuDNABase* dna
 		DaWorldGlobe* pStartAt = dynamic_cast<DaWorldGlobe*>(ether.FindNormalAtom(idHomeWorld));
 		if(pStartAt)
 		{
+			// Verify the target world is an uncolonized homeworld so clients cannot spawn on
+			// or drop doomsday asteroids onto arbitrary planets.
+			DaSolarSystem* system = pStartAt->FindParentSolarSystem();
+			bool validHomeWorld = system && system->GenHab() == HABITABLE_HomeWorld
+					&& pStartAt->IsHabitable(HABITABLE_HomeWorld);
+			if(validHomeWorld)
+			{
+				DaAtomList subs;
+				pStartAt->ListNormalSubatoms(subs);
+				for(DaAtomList::const_iterator si = subs.cbegin(); si != subs.cend(); ++si)
+				{
+					if(dynamic_cast<const DaLegacyCity*>(*si) ||
+							dynamic_cast<const DaBd*>(*si) ||
+							dynamic_cast<const DaPerson*>(*si))
+					{
+						validHomeWorld = false;
+						break;
+					}
+				}
+			}
+			if(!validHomeWorld)
+			{
+				g_Au.UnlockEtheriumDelete();
+				return 18;
+			}
+
 			// Get id of solar system.
 			AuTime now(AuTime::Now());
-			DaSolarSystem* system = pStartAt->FindParentSolarSystem();
 			if(system)
 			{
 				m_idSystem = system->Id();
 
-				// Start the doomsday asteroid.
-				AuPoint startAt = AuParticleSystem::GetRandomVector();
+				// Only ReachForTheStars spawns a doomsday asteroid, within the legitimate 6-8 day window,
+				// and never if an asteroid is already targeting this world.
+				AuPoint existingRoidLoc;
+				if(scenario == ReachForTheStars && system->AsteroidImpactTime(pStartAt->Id(), existingRoidLoc).IsNull())
+				{
+					const AuTime minImpact = now.AddDays(6);
+					const AuTime maxImpact = now.AddDays(8);
+					AuTime effectiveImpact = asteroidImpact;
+					if(effectiveImpact.IsNull() || effectiveImpact < minImpact)
+						effectiveImpact = minImpact;
+					else if(effectiveImpact > maxImpact)
+						effectiveImpact = maxImpact;
 
-				// Calculate the distance so normal speed gets the asteroid to the target on time. The asteroid continuously
-				// modulates its speed to arrive at the target on time. This calc will make it modulate to a speed close to
-				// normal asteroid speed.
-				quint32 minutesToImpact = now.MinsTo(asteroidImpact);
-				double distance = minutesToImpact * 60 * DaAsteroid::TargetPursueSpeed();
-				if(distance > FeetPerParsec()/2)
-					distance = FeetPerParsec()/2;	// Don't fall into the next solar system.
-				startAt.Unit(distance);
-				AuMatrix4x4 t;
-				t.Translate(startAt);
+					// Start the doomsday asteroid.
+					AuPoint startAt = AuParticleSystem::GetRandomVector();
 
-				// Calculate release time so asteroid comes screaming in at high speed, instead of crawling. Slow asteroids are
-				// boring. Too fast and they strike too quickly to have any fun.
-				qint64 secsTravel = (qint64)(distance / DaAsteroid::TargetPursueSpeed());	// Time to travel the distance at TPS.
-				AuTime timeOfRelease = asteroidImpact.AddSecs(-secsTravel);	// If earlier than now, the asteroid will start now.
+					// Calculate the distance so normal speed gets the asteroid to the target on time. The asteroid continuously
+					// modulates its speed to arrive at the target on time. This calc will make it modulate to a speed close to
+					// normal asteroid speed.
+					quint32 minutesToImpact = now.MinsTo(effectiveImpact);
+					double distance = minutesToImpact * 60 * DaAsteroid::TargetPursueSpeed();
+					if(distance > FeetPerParsec()/2)
+						distance = FeetPerParsec()/2;	// Don't fall into the next solar system.
+					startAt.Unit(distance);
+					AuMatrix4x4 t;
+					t.Translate(startAt);
 
-				DaAsteroid* roid = new DaAsteroid(pStartAt->Id(), asteroidImpact, timeOfRelease);
-				roid->ConnectSignals();
-				roid->Create();
-				roid->SetPosAndOrient(AuAtomPos(system->Id(), t));
-				ether.AddAtom(roid);
+					// Calculate release time so asteroid comes screaming in at high speed, instead of crawling. Slow asteroids are
+					// boring. Too fast and they strike too quickly to have any fun.
+					qint64 secsTravel = (qint64)(distance / DaAsteroid::TargetPursueSpeed());	// Time to travel the distance at TPS.
+					AuTime timeOfRelease = effectiveImpact.AddSecs(-secsTravel);	// If earlier than now, the asteroid will start now.
 
-				g_Au.AtomAdded(roid->Id());
-				roid->SetNormal();	// New atom is ready for normal thread processing.
-				roid->TickTock();
+					DaAsteroid* roid = new DaAsteroid(pStartAt->Id(), effectiveImpact, timeOfRelease);
+					roid->ConnectSignals();
+					roid->Create();
+					roid->SetPosAndOrient(AuAtomPos(system->Id(), t));
+					ether.AddAtom(roid);
+
+					g_Au.AtomAdded(roid->Id());
+					roid->SetNormal();	// New atom is ready for normal thread processing.
+					roid->TickTock();
+				}
 			}
 
 			// Grab name of starting planet for log message.
@@ -2805,7 +3139,7 @@ quint8 DtSceneServer::CreateAvatar(const QString& charname, const AuDNABase* dna
 
 			// Login server needs to know player's nu unit assignment.
 			AuLoginComm login;
-			login.SetPlayerUnit(m_idPlayer, m_confirmNum, m_idUnit);
+			login.SetPlayerUnit(m_idPlayer, m_confirmNum, m_SessionToken, m_idUnit);
 
 			emit PersonSystemChanged(m_idSystem, m_idPlayer);	// Notify our sibling DtChatChannel of the unit's system.
 
@@ -2844,7 +3178,7 @@ void DtSceneServer::DeletePerson(const AuId& personId)
 	//qDebug("DtSceneServer::DeletePerson");
 	// Login server needs to know player's unit assignment.
 	AuLoginComm login;
-	login.DeletePlayerUnit(m_idPlayer, m_confirmNum, personId);
+	login.DeletePlayerUnit(m_idPlayer, m_confirmNum, m_SessionToken, personId);
 }
 
 void DtSceneServer::SolarSystemChanged(AuId /*systemId*/, AuId sectorId)
@@ -2912,8 +3246,9 @@ void DtSceneServer::CheckLoginStatus()
 	if(!m_confirmNum)
 		return;
 	AuId pIdUnit[6];
-	if(!g_Au.IsPlayerLoggedIn(m_idPlayer, m_confirmNum, pIdUnit, m_AccountType, m_AccountExpiry))
+	if(!g_Au.IsPlayerLoggedIn(m_idPlayer, m_confirmNum, m_SessionToken, pIdUnit, m_AccountType, m_AccountExpiry))
 	{
+		m_Authenticated = false;
 		// This player is no longer logged in or the confirmation number is incorrect.
 		QByteArray ba;
 		QDataStream out(&ba, QIODevice::WriteOnly);
@@ -3124,7 +3459,7 @@ void DtSceneServer::SwitchToCharacter(const AuId& personId)
 		return;													// That IS the current unit.
 
 	AuId idUnits[6];
-	if(g_Au.IsPlayerLoggedIn(m_idPlayer, m_confirmNum, idUnits, m_AccountType, m_AccountExpiry))
+	if(g_Au.IsPlayerLoggedIn(m_idPlayer, m_confirmNum, m_SessionToken, idUnits, m_AccountType, m_AccountExpiry))
 	{
 		// Insure the unit is actually one of their dudes.
 		for(int iu=0; iu<6; iu++)
@@ -3197,6 +3532,10 @@ void DtSceneServer::ClientPositionUpdate(bool atRest, float headTilt, AuAtomPos&
 		qDebug() << "DtSceneServer::ClientPositionUpdate null parent id, ignoring";
 		return;
 	}
+	if(!std::isfinite(headTilt) || !FiniteLegacyPoint(vec) || !FiniteAtomPos(pos))
+		return;
+	if(parentAlso && (!FiniteLegacyPoint(parentVec) || !FiniteAtomPos(parentPos)))
+		return;
 	if(m_idSystem.IsNull())
 		return;
 
@@ -3260,6 +3599,17 @@ void DtSceneServer::ClientPositionUpdate(bool atRest, float headTilt, AuAtomPos&
 				updatePerson = false;
 			else if(!requestedParent || crossesLegacyStudio)
 				updatePerson = false;
+			else if(!IsValidPersonParent(requestedParent) || !IsValidParentTransition(*person, parent, requestedParent))
+				updatePerson = false;
+			else if(requestedParent != parent)
+			{
+				if(const DaVehicle* targetVehicle = dynamic_cast<const DaVehicle*>(requestedParent))
+				{
+					if(targetVehicle->IsControlSeat(seatIndex) &&
+							targetVehicle->IsClientControlledNoReset() && !targetVehicle->IsControllerNoReset(m_idUnit))
+						updatePerson = false;
+				}
+			}
 
 			LegacyMovementCheck legacyCheck;
 			DaUnit* rejectedControl = 0;
@@ -3589,7 +3939,8 @@ void DtSceneServer::ClientPositionUpdate(bool atRest, float headTilt, AuAtomPos&
 				}
 
 				// Check if client is controlling their parent atom also.
-				if(parentAlso && system->FindIdRecursive(parentPos.ParentId()))
+				DaAtom* requestedControlParent = parentAlso ? system->FindIdRecursive(parentPos.ParentId()) : 0;
+				if(parentAlso && requestedControlParent)
 				{
 					// Determine which atom the local person is controlling. This must be acquired after reparenting the person.
 					DaUnit* parentControl = person->ParentControlAtom();
@@ -3598,6 +3949,9 @@ void DtSceneServer::ClientPositionUpdate(bool atRest, float headTilt, AuAtomPos&
 						updateControl = false;					// Server returns no atom under their control.
 					else if(dynamic_cast<DaTeleporter*>(parentControl->Parent()))
 						updateControl = false;					// Controlled atom's parent is a teleporter.
+					else if(!IsValidControlParent(requestedControlParent) ||
+							!IsValidParentTransition(*parentControl, parentControl->Parent(), requestedControlParent))
+						updateControl = false;
 					else if(!parentControl->IsClientControlledNoReset())
 					{
 						// First frame of control is ignored because it is sometimes wrong, like when emerging from a wormhole.
@@ -3810,20 +4164,47 @@ void DtSceneServer::ClientPositionUpdate(bool atRest, float headTilt, AuAtomPos&
 
 void DtSceneServer::ClientEnteredWormhole(const AuId& travId, const AuWormhole& wh, float entryAngle)
 {
-	if(m_idSystem.IsNull())
+	if(m_idSystem.IsNull() || m_idUnit.IsNull() || !std::isfinite(entryAngle) || !wh.IsValid())
 		return;
+	if(entryAngle < 0.0f)
+		entryAngle = 0.0f;
+	else if(entryAngle > PIf)
+		entryAngle = PIf;
 
 	AuId systemId(m_idSystem);
 	AuEther& ether = g_Au.LockEtheriumDelete();
 	DaSolarSystem* system = auSceneServerApp->AssignedSolarSystem(systemId, ether);
 	if(system)
 	{
+		DaPerson* person = dynamic_cast<DaPerson*>(system->FindIdRecursive(m_idUnit));
 		DaStar* star = system->FindPrimaryStar();
-		if(star)
+		if(person && person->IsNormal() && star)
 		{
 			DaVessel* ship = dynamic_cast<DaVessel*>(star->FindIdRecursive(travId));
-			if(ship)
-				star->TraverseWormhole(ship, wh, entryAngle);
+			if(ship && ship->IsNormal() && person->ParentControlAtom() == ship && ship->IsReadyToWormhole())
+			{
+				DaStar* entryStar = dynamic_cast<DaStar*>(ship->Parent());
+				if(!entryStar)
+					entryStar = star;
+
+				AuWormhole serverWh;
+				bool resolved = entryStar->FindWormholeForEntry(wh, serverWh);
+				if(!resolved && wh.IsStargate())
+				{
+					DaStar* sgStar = system->FindStargateStar(wh.Polarity() == AuWormhole::StargatePositive);
+					if(sgStar && sgStar != entryStar)
+						resolved = sgStar->FindWormholeForEntry(wh, serverWh);
+				}
+
+				if(resolved && serverWh.IsValid())
+				{
+					const AuPoint whLoc = serverWh.Location(system);
+					const double maxWhDist = serverWh.ObstacleRadius() + ship->ApproxRadius()
+						+ qMax(50000.0 * FeetPerMeter(), ship->Vector().Length() * 5.0);
+					if(ship->EnvLocation().Distance(whLoc) <= maxWhDist)
+						star->TraverseWormhole(ship, serverWh, entryAngle);
+				}
+			}
 		}
 	}
 	g_Au.UnlockEtheriumDelete();
@@ -3832,7 +4213,10 @@ void DtSceneServer::ClientEnteredWormhole(const AuId& travId, const AuWormhole& 
 void DtSceneServer::ClientCollision(const AuId& myId, const AuPoint& myChange, const AuPoint& myHitLoc, const AuId& hitId,
 		const AuPoint& hitChange, const AuPoint& hitFromLoc, const AuPoint& hitResultVec, bool hitShield)
 {
-	if(m_idSystem.IsNull())
+	if(m_idSystem.IsNull() || m_idUnit.IsNull())
+		return;
+	if(!FiniteLegacyPoint(myChange) || !FiniteLegacyPoint(myHitLoc) || !FiniteLegacyPoint(hitChange)
+			|| !FiniteLegacyPoint(hitFromLoc) || !FiniteLegacyPoint(hitResultVec))
 		return;
 
 	AuId systemId(m_idSystem);
@@ -3840,17 +4224,47 @@ void DtSceneServer::ClientCollision(const AuId& myId, const AuPoint& myChange, c
 	DaSolarSystem* system = auSceneServerApp->AssignedSolarSystem(systemId, ether);
 	if(system)
 	{
+		DaPerson* person = dynamic_cast<DaPerson*>(system->FindIdRecursive(m_idUnit));
 		DaAtom* me = system->FindIdRecursive(myId);
 		DaAtom* hit = system->FindIdRecursive(hitId);
-		if(me && hit)
-			me->Collide(myChange, myHitLoc, hit, hitChange, hitFromLoc, hitResultVec, hitShield);
+		if(IsControlledByPerson(person, me) && hit && hit != me && hit->IsNormal())
+		{
+			bool withinRange = (me->Parent() == hit || hit->Parent() == me);
+			if(!withinRange)
+			{
+				const double maxDist = me->ApproxRadius() + hit->ApproxRadius() + 200.0 * FeetPerMeter();
+				withinRange = (me->DistanceToAtom2(hit, 0) <= maxDist * maxDist);
+			}
+			if(withinRange)
+			{
+				const double myMass = qMax(0.0, double(me->Mass()));
+				const double hitMass = qMax(0.0, double(hit->Mass()));
+				const double totalMass = myMass + hitMass;
+				const double maxRelSpeed = qMin(2.5 * (me->Vector().Length() + hit->Vector().Length())
+						+ 150.0 * FeetPerMeter(), 100000.0 * FeetPerMeter());
+				const double maxMyDeltaV = totalMass > 0.0 ? maxRelSpeed * (hitMass / totalMass) : maxRelSpeed;
+				const double maxHitDeltaV = totalMass > 0.0 ? maxRelSpeed * (myMass / totalMass) : 0.0;
+				const double maxHitResultSpeed = qMin(hit->Vector().Length() + maxHitDeltaV, 100000.0 * FeetPerMeter());
+
+				const AuPoint clampedMyChange = ClampPointLength(myChange, maxMyDeltaV);
+				const AuPoint clampedHitChange = ClampPointLength(hitChange, maxHitDeltaV);
+				const AuPoint clampedHitResultVec = ClampPointLength(hitResultVec, maxHitResultSpeed);
+
+				bool effectiveHitShield = hitShield;
+				const DaSc* hitShip = dynamic_cast<const DaSc*>(hit);
+				if(hitShip && hitShip->ShieldsWorkingAndUp() && me->Parent() != hitShip)
+					effectiveHitShield = true;
+
+				me->Collide(clampedMyChange, myHitLoc, hit, clampedHitChange, hitFromLoc, clampedHitResultVec, effectiveHitShield);
+			}
+		}
 	}
 	g_Au.UnlockEtheriumDelete();
 }
 
 void DtSceneServer::ClientFell(const AuId& fellId, quint32 hitsDamage, int stopReason)
 {
-	if(m_idSystem.IsNull())
+	if(m_idSystem.IsNull() || m_idUnit.IsNull() || stopReason < 0 || stopReason >= 3)
 		return;
 
 	AuId systemId(m_idSystem);
@@ -3858,8 +4272,9 @@ void DtSceneServer::ClientFell(const AuId& fellId, quint32 hitsDamage, int stopR
 	DaSolarSystem* system = auSceneServerApp->AssignedSolarSystem(systemId, ether);
 	if(system)
 	{
+		DaPerson* person = dynamic_cast<DaPerson*>(system->FindIdRecursive(m_idUnit));
 		DaAtom* fellAtom = system->FindIdRecursive(fellId);
-		if(fellAtom)
+		if(IsControlledByPerson(person, fellAtom))
 			fellAtom->Fell(hitsDamage, stopReason);
 	}
 	g_Au.UnlockEtheriumDelete();
@@ -3867,7 +4282,7 @@ void DtSceneServer::ClientFell(const AuId& fellId, quint32 hitsDamage, int stopR
 
 void DtSceneServer::ClientDeadheaded(const AuId& travId, const AuPoint& departureLoc)
 {
-	if(m_idSystem.IsNull())
+	if(m_idSystem.IsNull() || m_idUnit.IsNull() || !FiniteLegacyPoint(departureLoc))
 		return;
 
 	AuId systemId(m_idSystem);
@@ -3875,9 +4290,20 @@ void DtSceneServer::ClientDeadheaded(const AuId& travId, const AuPoint& departur
 	DaSolarSystem* system = auSceneServerApp->AssignedSolarSystem(systemId, ether);
 	if(system)
 	{
+		DaPerson* person = dynamic_cast<DaPerson*>(system->FindIdRecursive(m_idUnit));
 		DaAtom* travAtom = system->FindIdRecursive(travId);
-		if(travAtom)
-			system->DepartedOnDeadHeading(travAtom, departureLoc);
+		if(IsControlledByPerson(person, travAtom)
+				&& (travAtom->Parent() == system || travAtom->Parent() == system->FindPrimaryStar()))
+		{
+			AuMatrix4x4 travToSys;
+			if(travAtom->GetTransformRelativeToParent(travToSys, system))
+			{
+				const AuPoint serverLoc = travToSys.Translation();
+				if(departureLoc.Length() <= FeetPerSector() * 2.5
+						&& departureLoc.Distance(serverLoc) <= FeetPerSector() * 0.5)
+					system->DepartedOnDeadHeading(travAtom, departureLoc);
+			}
+		}
 	}
 	g_Au.UnlockEtheriumDelete();
 }

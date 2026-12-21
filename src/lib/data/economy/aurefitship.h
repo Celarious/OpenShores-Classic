@@ -36,7 +36,7 @@ public:
 public:	// Operators
 	const AuRefitShip& operator=(const AuRefitShip& c);
 
-	const AuRefitShip& operator==(const AuRefitShip& c);
+	bool operator==(const AuRefitShip& c) const;
 
 	void operator>>(QDataStream& out) const;
 

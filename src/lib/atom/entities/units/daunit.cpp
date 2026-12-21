@@ -5,6 +5,7 @@
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
 #include "daunit.h"
+#include <cmath>
 //
 #include "auatomrenderinfo.h"
 #include "aucommpacket.h"
@@ -2016,6 +2017,8 @@ double DaUnit::InsuranceBounty() const
 
 void DaUnit::PayInsuranceBounty(double amount)
 {
+	if(!std::isfinite(amount) || amount <= 0.0)
+		return;
 	bool anyPaid = false;
 	m_ConditionsLock.lockForWrite();
 	AuConditionList::iterator ci = m_Conditions.begin();

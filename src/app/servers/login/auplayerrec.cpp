@@ -8,8 +8,10 @@
 //
 #include "auglobal.h"
 #include "aupasshash.h"
+#include "auutil.h"
 #include <QDateTime>
 #include <QSqlDatabase>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QVariant>
 
@@ -34,7 +36,7 @@ AuPlayerRec::~AuPlayerRec()
 {
 }
 
-AuPlayerRec::AuPlayerRec(const AuPlayerRec& c) : m_email(c.m_email), m_LoginName(c.m_LoginName), m_passCrypt(c.m_passCrypt)
+AuPlayerRec::AuPlayerRec(const AuPlayerRec& c) : m_sessionTokenHash(c.m_sessionTokenHash), m_email(c.m_email), m_LoginName(c.m_LoginName), m_passCrypt(c.m_passCrypt)
 {
 	for(int iu=0; iu<6; iu++)
 		m_Avatar[iu] = c.m_Avatar[iu];
@@ -49,6 +51,7 @@ const AuPlayerRec &AuPlayerRec::operator=(const AuPlayerRec& c)
 	for(int iu=0; iu<6; iu++)
 		m_Avatar[iu] = c.m_Avatar[iu];
 	m_confirm = c.m_confirm;
+	m_sessionTokenHash = c.m_sessionTokenHash;
 	m_email = c.m_email;
 	m_id = c.m_id;
 	m_isLoggedIn = c.m_isLoggedIn;
@@ -58,10 +61,14 @@ const AuPlayerRec &AuPlayerRec::operator=(const AuPlayerRec& c)
 	return *this;
 }
 
-void AuPlayerRec::InitConfirmation()
+QByteArray AuPlayerRec::InitConfirmation()
 {
-	// Assign a valid confirmation number.
+	// Assign a CSPRNG confirmation number and a fresh 256-bit CSPRNG session token.
+	// Only SHA-256(token) is stored in memory/DB; the raw token is returned once to the caller.
 	m_confirm = g_Au.GenConfirmation();
+	const QByteArray rawToken = AuUtil::GenerateSessionToken();
+	m_sessionTokenHash = AuUtil::HashSessionToken(rawToken);
+	return rawToken;
 }
 
 //static
@@ -142,33 +149,50 @@ bool AuPlayerRec::Select(unsigned int playerId)
 	return false;
 }
 
-bool AuPlayerRec::Select(unsigned int playerId, unsigned int confirmNum)
+bool AuPlayerRec::Select(unsigned int playerId, unsigned int confirmNum, const QByteArray& sessionToken)
 {
+	const QByteArray tokenHash = AuUtil::HashSessionToken(sessionToken);
+	if(!playerId || !confirmNum || tokenHash.size() != 32)
+		return false;
+
 	QSqlDatabase db = QSqlDatabase::database("AuLogin", false);
 	if(!db.isOpen())
 		return false;
 
 	QSqlQuery qry(QString(), db);
-	QString sq("SELECT name, status, passcrypt, email, isloggedin, activated, days, "
+	QString sq("SELECT name, status, passcrypt, email, confirm, session_token, isloggedin, activated, days, "
 			"idu1, "
 			"idu2, "
 			"idu3, "
 			"idu4, "
 			"idu5, "
 			"idu6 "
-			"FROM g_Player WHERE id=? AND confirm=?;");
+			"FROM g_Player WHERE id=?;");
 	qry.prepare(sq);
 	qry.addBindValue(playerId);
-	qry.addBindValue(confirmNum);
 	if(qry.exec() && qry.first())
 	{
 		int qv=0;
+		const QString loginName = qry.value(qv++).toString();
+		const ACCOUNT acctType = (ACCOUNT)qry.value(qv++).toInt();
+		const QByteArray passCrypt = qry.value(qv++).toByteArray();
+		const QString email = qry.value(qv++).toString();
+		const unsigned int storedConfirm = qry.value(qv++).toUInt();
+		const QByteArray storedTokenHash = qry.value(qv++).toByteArray();
+		if(storedConfirm != confirmNum ||
+			storedTokenHash.size() != 32 ||
+			!AuUtil::ConstantTimeEquals(storedTokenHash, tokenHash))
+		{
+			return false;
+		}
+
 		m_id = playerId;
-		m_LoginName = qry.value(qv++).toString();
-		m_AccountType = (ACCOUNT)qry.value(qv++).toInt();
-		m_passCrypt = qry.value(qv++).toByteArray();
-		m_email = qry.value(qv++).toString();
-		m_confirm = confirmNum;
+		m_LoginName = loginName;
+		m_AccountType = acctType;
+		m_passCrypt = passCrypt;
+		m_email = email;
+		m_confirm = storedConfirm;
+		m_sessionTokenHash = storedTokenHash;
 		m_isLoggedIn = qry.value(qv++).toBool();
 
 		QDateTime acctActivated = qry.value(qv++).toDateTime();
@@ -185,6 +209,9 @@ bool AuPlayerRec::Select(unsigned int playerId, unsigned int confirmNum)
 
 bool AuPlayerRec::Select(const AuId& unitId)
 {
+	if(unitId.IsNull())
+		return false;
+
 	QSqlDatabase db = QSqlDatabase::database("AuLogin", false);
 	if(!db.isOpen())
 		return false;
@@ -315,6 +342,7 @@ bool AuPlayerRec::Select(const QString& loginName, const QByteArray& passCrypt)
 		}
 		return true;
 	}
+	AuPassHash::VerifyDummy(passCrypt);
 	return false;
 }
 
@@ -329,6 +357,10 @@ int AuPlayerRec::Create(QSqlDatabase& db)
 	if(existing.Select(m_LoginName))
 		return 2;
 
+	const QByteArray protectedHash = AuPassHash::Protect(m_passCrypt);
+	if(protectedHash.isEmpty())
+		return 3;
+
 	QSqlQuery qa(QString(), db);
 	if(m_AccountType == ACCT_Trial)
 	{
@@ -336,7 +368,7 @@ int AuPlayerRec::Create(QSqlDatabase& db)
 		QString sq("INSERT INTO g_Player (name,passcrypt,email,timeCreate,status, activated,days) VALUES (?,?,?,?,?, ?,?);");
 		qa.prepare(sq);
 		qa.addBindValue(m_LoginName);
-		qa.addBindValue(AuPassHash::Protect(m_passCrypt));
+		qa.addBindValue(protectedHash);
 		qa.addBindValue(m_email);
 		qa.addBindValue(QDateTime::currentDateTimeUtc());
 		qa.addBindValue(m_AccountType);
@@ -349,13 +381,17 @@ int AuPlayerRec::Create(QSqlDatabase& db)
 		QString sq("INSERT INTO g_Player (name,passcrypt,email,timeCreate,status) VALUES (?,?,?,?,?);");
 		qa.prepare(sq);
 		qa.addBindValue(m_LoginName);
-		qa.addBindValue(AuPassHash::Protect(m_passCrypt));
+		qa.addBindValue(protectedHash);
 		qa.addBindValue(m_email);
 		qa.addBindValue(QDateTime::currentDateTimeUtc());
 		qa.addBindValue(m_AccountType);
 	}
 	if(!qa.exec())
+	{
+		if(qa.lastError().nativeErrorCode() == QLatin1String("23505"))
+			return 2;	// Unique constraint violation on g_Player(name).
 		return 3;
+	}
 
 	// Select the resulting record to get our unique account id.
 	if(!Select(m_LoginName))
@@ -391,16 +427,23 @@ int AuPlayerRec::CreateSteam(QSqlDatabase& db)
 	else
 	{
 		// New Closed or Active account.
+		const QByteArray protectedHash = AuPassHash::Protect(m_passCrypt);
+		if(protectedHash.isEmpty())
+			return 3;
 		QString sq("INSERT INTO g_Player (name,passcrypt,email,timeCreate,status) VALUES (?,?,?,?,?);");
 		qa.prepare(sq);
 		qa.addBindValue(m_LoginName);
-		qa.addBindValue(AuPassHash::Protect(m_passCrypt));
+		qa.addBindValue(protectedHash);
 		qa.addBindValue(m_email);
 		qa.addBindValue(QDateTime::currentDateTimeUtc());
 		qa.addBindValue(m_AccountType);
 	}
 	if(!qa.exec())
+	{
+		if(qa.lastError().nativeErrorCode() == QLatin1String("23505"))
+			return 2;	// Unique constraint violation on g_Player(name).
 		return 3;
+	}
 
 	// Select the resulting record to get our unique account id.
 	if(!Select(m_LoginName))

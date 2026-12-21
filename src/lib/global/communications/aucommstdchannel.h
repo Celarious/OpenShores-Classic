@@ -147,7 +147,13 @@ public:
 
 	static bool IsTradeChannel(const QString& channelName);
 
+	// Validates a comm channel name against path traversal and unsafe characters.
+	static bool IsValidChannelName(const QString& channelName);
+
 	static bool IsVoiceChannel(const QString& channelName);
+
+	// Sanitizes a channel name for safe use inside a single local filename component.
+	static QString SanitizeChannelFileName(const QString& channelName);
 
 	static bool IsWithinRange(double atDistance, RANGE testRange);
 

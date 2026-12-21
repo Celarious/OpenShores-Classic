@@ -4754,7 +4754,8 @@ void AuCommChannel::TeleportToSender()
 QString AuCommChannel::LogFileName() const
 {
 	QDir logDir(g_Au.CacheGame());
-	QString logFileName = logDir.absoluteFilePath(QString("Transcript.%1.txt").arg(objectName()));
+	QString safeName = AuCommStdChannel::SanitizeChannelFileName(objectName());
+	QString logFileName = logDir.absoluteFilePath(QString("Transcript.%1.txt").arg(safeName));
 	return logFileName;
 }
 

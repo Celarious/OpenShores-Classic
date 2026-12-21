@@ -552,20 +552,42 @@ void AuGeneChain::ReadStream(QDataStream& in, quint8 fileVer)
 {
 	Clear();
 
-	quint16 traits;
+	quint16 traits = 0;
 	in >> traits;
-	quint8 type;
-	while(traits--)
+	static const quint16 c_MaxGenes = 2048;
+	if(in.status() != QDataStream::Ok || traits > c_MaxGenes)
 	{
+		in.setStatus(QDataStream::ReadCorruptData);
+		return;
+	}
+	quint8 type;
+	for(quint16 i = 0; i < traits; ++i)
+	{
+		if(in.status() != QDataStream::Ok || in.atEnd())
+		{
+			in.setStatus(QDataStream::ReadCorruptData);
+			break;
+		}
 		in >> type;
+		if(in.status() != QDataStream::Ok)
+			break;
 		AuGene* trait = AuGene::CreateGene((AuGene::GTYPE)type);
 		if(trait)
 		{
 			trait->ReadStream(in, fileVer);
+			if(in.status() != QDataStream::Ok)
+			{
+				delete trait;
+				break;
+			}
 			append(trait);
 		}
 		else
+		{
 			qWarning() << "AuGeneChain::ReadStream received invalid gene type" << type;
+			in.setStatus(QDataStream::ReadCorruptData);
+			break;
+		}
 	}
 }
 
@@ -583,20 +605,42 @@ void AuGeneChain::ReadSpeciesKey(QDataStream& in, quint8 fileVer)
 {
 	Clear();
 
-	quint16 traits;
+	quint16 traits = 0;
 	in >> traits;
-	quint8 type;
-	while(traits--)
+	static const quint16 c_MaxGenes = 2048;
+	if(in.status() != QDataStream::Ok || traits > c_MaxGenes)
 	{
+		in.setStatus(QDataStream::ReadCorruptData);
+		return;
+	}
+	quint8 type;
+	for(quint16 i = 0; i < traits; ++i)
+	{
+		if(in.status() != QDataStream::Ok || in.atEnd())
+		{
+			in.setStatus(QDataStream::ReadCorruptData);
+			break;
+		}
 		in >> type;
+		if(in.status() != QDataStream::Ok)
+			break;
 		AuGene* trait = AuGene::CreateGene((AuGene::GTYPE)type);
 		if(trait)
 		{
 			trait->ReadSpeciesKey(in, fileVer);
+			if(in.status() != QDataStream::Ok)
+			{
+				delete trait;
+				break;
+			}
 			append(trait);
 		}
 		else
+		{
 			qWarning() << "AuGeneChain::ReadSpeciesKey received invalid gene type" << type;
+			in.setStatus(QDataStream::ReadCorruptData);
+			break;
+		}
 	}
 }
 
@@ -2006,21 +2050,43 @@ void AuChromatid::ReadStream(QDataStream& in, quint8 fileVer)
 {
 	Clear();
 
-	quint16 chromosomes;
+	quint16 chromosomes = 0;
 	in >> chromosomes;
-	quint8 type;
-	while(chromosomes--)
+	static const quint16 c_MaxChromosomes = 2048;
+	if(in.status() != QDataStream::Ok || chromosomes > c_MaxChromosomes)
 	{
+		in.setStatus(QDataStream::ReadCorruptData);
+		return;
+	}
+	quint8 type;
+	for(quint16 i = 0; i < chromosomes; ++i)
+	{
+		if(in.status() != QDataStream::Ok || in.atEnd())
+		{
+			in.setStatus(QDataStream::ReadCorruptData);
+			break;
+		}
 		in >> type;
+		if(in.status() != QDataStream::Ok)
+			break;
 		AuChromosome* chromosome = AuChromosome::CreateChromosome((AuChromosome::CTYPE)type);
 		if(chromosome)
 		{
 			chromosome->ReadStream(in, fileVer);
+			if(in.status() != QDataStream::Ok)
+			{
+				delete chromosome;
+				break;
+			}
 			append(chromosome);
 			//qDebug() << "AuChromatid::ReadStream read" << chromosome->TypeName();
 		}
 		else
+		{
 			qWarning() << "AuChromatid::ReadStream received invalid chromosome type" << type;
+			in.setStatus(QDataStream::ReadCorruptData);
+			break;
+		}
 	}
 }
 
@@ -2038,21 +2104,43 @@ void AuChromatid::ReadSpeciesKey(QDataStream& in, quint8 fileVer)
 {
 	Clear();
 
-	quint16 chromosomes;
+	quint16 chromosomes = 0;
 	in >> chromosomes;
-	quint8 type;
-	while(chromosomes--)
+	static const quint16 c_MaxChromosomes = 2048;
+	if(in.status() != QDataStream::Ok || chromosomes > c_MaxChromosomes)
 	{
+		in.setStatus(QDataStream::ReadCorruptData);
+		return;
+	}
+	quint8 type;
+	for(quint16 i = 0; i < chromosomes; ++i)
+	{
+		if(in.status() != QDataStream::Ok || in.atEnd())
+		{
+			in.setStatus(QDataStream::ReadCorruptData);
+			break;
+		}
 		in >> type;
+		if(in.status() != QDataStream::Ok)
+			break;
 		AuChromosome* chromosome = AuChromosome::CreateChromosome((AuChromosome::CTYPE)type);
 		if(chromosome)
 		{
 			chromosome->ReadSpeciesKey(in, fileVer);
+			if(in.status() != QDataStream::Ok)
+			{
+				delete chromosome;
+				break;
+			}
 			append(chromosome);
 			//qDebug() << "AuChromatid::ReadSpeciesKey read" << chromosome->TypeName();
 		}
 		else
+		{
 			qWarning() << "AuChromatid::ReadSpeciesKey received invalid chromosome type" << type;
+			in.setStatus(QDataStream::ReadCorruptData);
+			break;
+		}
 	}
 }
 

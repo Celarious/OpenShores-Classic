@@ -75,11 +75,11 @@ int main(int argc, char** argv)
 		for(QStringList::const_iterator fit = fields.constBegin(); fit != fields.constEnd(); fit++)
 		{
 			// Parse the "a=b" field into two values.
-			QStringList fieldVals = (*fit).split('=');
-			if(fieldVals.count() == 2)
+			const int eq = (*fit).indexOf('=');
+			if(eq > 0)
 			{
-				QString name = fieldVals[0];	// field name
-				QString val = fieldVals[1];		// field value
+				QString name = (*fit).left(eq);	// field name
+				QString val = (*fit).mid(eq + 1);	// field value
 				val = QUrl::fromPercentEncoding(val.replace("+", " ").toUtf8());
 
 				// Collect field values.
@@ -108,7 +108,12 @@ int main(int argc, char** argv)
 
 void ChangePassword(const QString& acctname, const QString& password, const QString& newpassword1, const QString& newpassword2)
 {
-	if(newpassword1.isEmpty())
+	if(acctname.isEmpty() || acctname.length() > 64 || password.isEmpty() || password.length() > 128)
+	{
+		ErrorLogin();
+		return;
+	}
+	if(newpassword1.length() < 6 || newpassword1.length() > 128)
 	{
 		ErrorBlankPassword();
 		return;
@@ -138,9 +143,11 @@ void ChangePassword(const QString& acctname, const QString& password, const QStr
 		newPassCryptHash.addData(newPassCrypt);
 		newPassCrypt = newPassCryptHash.result();
 
-		// Tell the server to change the password.
-		login.ChangePassword(acctname, passCrypt, newPassCrypt);
-		GoodReply(acctname);
+		// Tell the server to change the password and verify it was acknowledged.
+		if(login.ChangePassword(acctname, passCrypt, newPassCrypt))
+			GoodReply(acctname);
+		else
+			ErrorLogin();
 	}
 	else
 	{

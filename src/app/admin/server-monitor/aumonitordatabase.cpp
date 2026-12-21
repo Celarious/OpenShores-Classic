@@ -1,5 +1,6 @@
 #include "aumonitordatabase.h"
 
+#include "auutil.h"
 #include <QObject>
 #include <QSqlError>
 #include <QUuid>
@@ -43,7 +44,13 @@ bool AuMonitorDatabase::Open()
 	m_Database.setHostName(host);
 	m_Database.setPort(port);
 	m_Database.setConnectOptions("connect_timeout=5");
-	if(m_Database.open(user, qEnvironmentVariable("AU_DB_PASSWORD", "Gold")))
+	const QString dbPass = AuUtil::DatabasePassword();
+	if(dbPass.isEmpty())
+	{
+		m_Error = QObject::tr("AU_DB_PASSWORD must be set in the environment.");
+		return false;
+	}
+	if(m_Database.open(user, dbPass))
 		return true;
 	m_Error = QObject::tr("Could not open %1 at %2:%3 as %4.\n%5")
 		.arg(m_Database.databaseName(), m_Database.hostName()).arg(port)

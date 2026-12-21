@@ -14694,3 +14694,297 @@ bool DaWorldLL::IsSuitableRespawnPlanet(quint32 empireId) const
 	return true;
 }
 
+namespace
+{
+bool IsRockForageCommodity(COMMODITYID cid)
+{
+	switch(cid)
+	{
+	case CID_Adamantite:
+	case CID_Bolite:
+	case CID_Coal:
+	case CID_CrudeOil:
+	case CID_Crystals:
+	case CID_Eludium:
+	case CID_Gems:
+	case CID_GoldOre:
+	case CID_Ice:
+	case CID_Lumenite:
+	case CID_Minerals:
+	case CID_Ore:
+	case CID_Phlogiston:
+	case CID_Polytaride:
+	case CID_Radioactives:
+	case CID_Stone:
+	case CID_Viathol:
+	case CID_Vulcanite:
+		return true;
+	default:
+		return false;
+	}
+}
+}
+
+bool DaWorldLL::CanForageAt(const DaPerson& person, COMMODITYID cid, bool isTree) const
+{
+	if(person.IsBodyDead() || person.InDesignEnvironment())
+		return false;
+	if(person.IsInsideSpacecraft() || person.IsAboardVehicle())
+		return false;
+	if(person.FindParentPlanetInEnv() != this)
+		return false;
+
+	// Transform the player's location into this world's local coordinate frame.
+	AuPoint personLoc = person.Location();
+	const DaAtom* parent = person.Parent();
+	while(parent && parent != this)
+	{
+		personLoc = parent->Transform().Project(personLoc);
+		parent = parent->Parent();
+	}
+	if(parent != this)
+		return false;
+
+	AuGlobeLL personLL;
+	if(!LLOfLoc(personLL, personLoc))
+		return false;
+
+	const double personTerrainMSL = TerrainAltitudeMSL(personLL);
+	const AuPoint groundLoc = LocOfLL(personLL, personTerrainMSL);
+
+	AuPoint vup = -GravityDir(groundLoc);
+	AuPoint vx;
+	vup.ArbitraryAxis(vx);
+	AuPoint vy = vup.Cross(vx);
+	vy.Unit();
+
+	const double maxReach2 = 24.0 * 24.0;	// Generous latency margin over client's 10' reach.
+
+	if(cid == CID_Water && !isTree)
+	{
+		if(!SupportsWaterForaging() || HydrographicLiquid() != HYDRO_Water || Hydrographics() == 0)
+			return false;
+		if(person.IsInWater())
+			return true;
+		if(personTerrainMSL <= 0.0 && personLoc.Distance2(LocOfLL(personLL, 0.0)) <= maxReach2)
+			return true;
+		// Allow shoreline foraging when standing right next to water.
+		for(int ix = -20; ix <= 20; ix += 10)
+		{
+			for(int iy = -20; iy <= 20; iy += 10)
+			{
+				if((ix == 0 && iy == 0) || ix * ix + iy * iy > 22 * 22)
+					continue;
+				AuGlobeLL sampleLL;
+				if(!LLOfLoc(sampleLL, groundLoc + vx * ix + vy * iy))
+					continue;
+				if(TerrainAltitudeMSL(sampleLL) <= 0.0 &&
+						personLoc.Distance2(LocOfLL(sampleLL, 0.0)) <= maxReach2)
+					return true;
+			}
+		}
+		return false;
+	}
+
+	const double span = SurfaceScatterSpan();
+	if(span <= 0.0)
+		return false;
+	const quint32 worldGenSeed = GenSeed();
+
+	if(cid == CID_Seed && !isTree)
+	{
+		const int eqDivs = (int)(span / 3.0);
+		if(eqDivs <= 0)
+			return false;
+		QMap<AuGlobeLL, bool> checked;
+		for(int ix = -18; ix <= 18; ix += 6)
+		{
+			const AuPoint vxv = vx * ix;
+			for(int iy = -18; iy <= 18; iy += 6)
+			{
+				if(ix * ix + iy * iy > 20 * 20)
+					continue;
+				AuGlobeLL plantLL;
+				if(!LLOfLoc(plantLL, groundLoc + vxv + vy * iy))
+					continue;
+				plantLL = RoundedGlobeLoc(plantLL, eqDivs);
+				if(checked.contains(plantLL))
+					continue;
+				checked.insert(plantLL, true);
+
+				bool hideRocks, hideShrubs, hideTrees;
+				int hideGrass;
+				WORLDTEX_TYPE pavementType;
+				COMMODITYID farmShrub, orchardTree;
+				double farmShrubMSL, orchardTreeMSL;
+				const double altMSL = TerrainAltitudeMSLPave(plantLL, hideRocks, hideGrass, hideShrubs, hideTrees,
+						pavementType, farmShrub, farmShrubMSL, orchardTree, orchardTreeMSL);
+				if(hideGrass == 1)
+					continue;
+
+				bool grassOk = (hideGrass == 3);
+				if(!grassOk)
+				{
+					const int irrigated = IsIrrigated(plantLL);
+					int inEnc = 0;
+					bool aquaticPlant = false;
+					if(HasEnclosure())
+					{
+						inEnc = InEnclosure(plantLL, altMSL);
+						if(inEnc < 0)
+							inEnc = 0;
+						aquaticPlant = (Hydrographics() > 0 && altMSL < 0.0 && inEnc != 2);
+					}
+					else
+						aquaticPlant = (Hydrographics() > 0 && altMSL < 0.0);
+					if(!aquaticPlant && VegetationAt(plantLL, (float)altMSL, inEnc, irrigated) >= 13)
+						grassOk = true;
+				}
+				if(grassOk && personLoc.Distance2(LocOfLL(plantLL, altMSL)) <= maxReach2)
+					return true;
+			}
+		}
+		return false;
+	}
+
+	if(isTree)
+	{
+		if(!DbCommodity::IsTreeResource(cid))
+			return false;
+		const int eqDivs = (int)(span / 24.0);
+		if(eqDivs <= 0)
+			return false;
+		QMap<AuGlobeLL, bool> checked;
+		for(int ix = -24; ix <= 24; ix += 12)
+		{
+			const AuPoint vxv = vx * ix;
+			for(int iy = -24; iy <= 24; iy += 12)
+			{
+				AuGlobeLL plantLL;
+				if(!LLOfLoc(plantLL, groundLoc + vxv + vy * iy))
+					continue;
+				plantLL = RoundedGlobeLoc(plantLL, eqDivs);
+				if(checked.contains(plantLL))
+					continue;
+				checked.insert(plantLL, true);
+
+				bool hideRocks, hideShrubs, hideTrees;
+				int hideGrass;
+				WORLDTEX_TYPE pavementType;
+				COMMODITYID farmShrub, orchardTree;
+				double farmShrubMSL, orchardTreeMSL;
+				const double altMSL = TerrainAltitudeMSLPave(plantLL, hideRocks, hideGrass, hideShrubs, hideTrees,
+						pavementType, farmShrub, farmShrubMSL, orchardTree, orchardTreeMSL);
+				if(hideTrees && orchardTree == CID_Invalid)
+					continue;
+				const COMMODITYID treeCid = (orchardTree != CID_Invalid) ? orchardTree : SpotTreeAt(plantLL, worldGenSeed);
+				if(treeCid != cid)
+					continue;
+				const double plantMSL = (orchardTreeMSL != 0.0) ? orchardTreeMSL : altMSL;
+				if(personLoc.Distance2(LocOfLL(plantLL, plantMSL)) <= maxReach2)
+					return true;
+			}
+		}
+		return false;
+	}
+
+	if(DbCommodity::IsShrubResource(cid))
+	{
+		const int eqDivs = (int)(span / 12.0);
+		if(eqDivs <= 0)
+			return false;
+		QMap<AuGlobeLL, bool> checked;
+		for(int ix = -24; ix <= 24; ix += 6)
+		{
+			const AuPoint vxv = vx * ix;
+			for(int iy = -24; iy <= 24; iy += 6)
+			{
+				if(ix * ix + iy * iy > 26 * 26)
+					continue;
+				AuGlobeLL plantLL;
+				if(!LLOfLoc(plantLL, groundLoc + vxv + vy * iy))
+					continue;
+				plantLL = RoundedGlobeLoc(plantLL, eqDivs);
+				if(checked.contains(plantLL))
+					continue;
+				checked.insert(plantLL, true);
+
+				bool hideRocks, hideShrubs, hideTrees;
+				int hideGrass;
+				WORLDTEX_TYPE pavementType;
+				COMMODITYID farmShrub, orchardTree;
+				double farmShrubMSL, orchardTreeMSL;
+				const double altMSL = TerrainAltitudeMSLPave(plantLL, hideRocks, hideGrass, hideShrubs, hideTrees,
+						pavementType, farmShrub, farmShrubMSL, orchardTree, orchardTreeMSL);
+				if(hideShrubs && farmShrub == CID_Invalid)
+					continue;
+				bool aquaticPlant = false;
+				COMMODITYID shrubCid = (farmShrub != CID_Invalid) ? farmShrub : SpotShrubAt(plantLL, worldGenSeed, aquaticPlant);
+				if(shrubCid == CID_Invalid)
+					continue;
+				if(aquaticPlant)
+					shrubCid = CID_Hay;
+				if(shrubCid != cid)
+					continue;
+				const double plantMSL = (farmShrubMSL != 0.0) ? farmShrubMSL : altMSL;
+				if(personLoc.Distance2(LocOfLL(plantLL, plantMSL)) <= maxReach2)
+					return true;
+			}
+		}
+		return false;
+	}
+
+	if(IsRockForageCommodity(cid))
+	{
+		const int eqDivs = (int)(span / 20.0);
+		if(eqDivs <= 0)
+			return false;
+		QMap<AuGlobeLL, bool> checked;
+		for(int ix = -20; ix <= 20; ix += 10)
+		{
+			const AuPoint vxv = vx * ix;
+			for(int iy = -20; iy <= 20; iy += 10)
+			{
+				AuGlobeLL rockLL;
+				if(!LLOfLoc(rockLL, groundLoc + vxv + vy * iy))
+					continue;
+				rockLL = RoundedGlobeLoc(rockLL, eqDivs);
+				if(checked.contains(rockLL))
+					continue;
+				checked.insert(rockLL, true);
+
+				const COMMODITYID rockCid = SpotRockAt(rockLL, worldGenSeed);
+				if(rockCid != cid)
+					continue;
+
+				bool hideRocks, hideShrubs, hideTrees;
+				int hideGrass;
+				WORLDTEX_TYPE pavementType;
+				COMMODITYID farmShrub, orchardTree;
+				double farmShrubMSL, orchardTreeMSL;
+				const double altMSL = TerrainAltitudeMSLPave(rockLL, hideRocks, hideGrass, hideShrubs, hideTrees,
+						pavementType, farmShrub, farmShrubMSL, orchardTree, orchardTreeMSL);
+				if(hideRocks)
+					continue;
+				if(personLoc.Distance2(LocOfLL(rockLL, altMSL)) <= maxReach2)
+					return true;
+			}
+		}
+		return false;
+	}
+
+	return false;
+}
+
+bool DaWorldLL::ProcessForageInput(DaPerson* pSceneAtom, qint16 panelId, int what)
+{
+	if(!pSceneAtom || what < 0 || what > 2)
+		return false;
+	const COMMODITYID cid = (COMMODITYID)(panelId & 0x3fff);
+	const bool isTree = (panelId & 0x8000) != 0;
+	if(!CanForageAt(*pSceneAtom, cid, isTree))
+		return false;
+	pSceneAtom->Forage(this, cid, isTree, what);
+	return true;
+}
+

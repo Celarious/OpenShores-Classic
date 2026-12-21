@@ -8,6 +8,7 @@
 #define AuChatChannel_H
 
 #include <auid.h>
+#include <auutil.h>
 #include <QTcpServer>
 #include <QList>
 
@@ -52,6 +53,7 @@ protected slots:
 private:
 	QList<DtChatChannel*>		m_Servers;
 	mutable QReadWriteLock		m_ServersLock;	// Guards the vector itself, not the contents.
+	AuConnectionLimiter			m_ConnLimiter;
 };
 
 #endif // AuChatChannel_H

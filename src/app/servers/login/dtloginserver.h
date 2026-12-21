@@ -51,6 +51,7 @@ public:
 		P_LoginSteam,		// Login steam account info packet.
 		P_LoginSteamTest,	// Login steam account query packet. Queries like LoginSteam but doesn't actually log in.
 		P_Ok,				// empty acknowledgement
+		P_InternalPacket,	// HMAC-SHA256 authenticated server-to-server / CGI envelope.
 	};
 
 public:
@@ -78,7 +79,7 @@ protected:
 
 private:
 	void Defer(QTcpSocket& tcpSocket);
-	void ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket);
+	void ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket, bool internalAuth = false);
 
 private:
 	unsigned int	m_Id;				// Id of this connection instance.
@@ -89,6 +90,7 @@ private:
 	unsigned int	m_BytesTx;			// Total bytes sent to client
 	bool			m_LocalClient;		// true if the client appears to be on
 										// our LAN
+	QString			m_PeerAddr;			// Captured peer address while connected.
 	quint32			m_PacketSize;		// Data packet size
 	int				m_PacketSizeBytesLeft;	// Number of packet size bytes we are expecting.
 	int				m_socketDescriptor;	// Provided in the constructor.

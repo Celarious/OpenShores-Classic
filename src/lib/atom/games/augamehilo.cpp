@@ -15,6 +15,7 @@
 #include <QLCDNumber>
 #include <QLineEdit>
 #include <QSlider>
+#include <limits>
 
 static AuGLVAO s_DigitVAO;				// GL model for displaying a digit.
 static GLuint s_GameTexture = 0;		// HUDItems texture id
@@ -293,8 +294,8 @@ QByteArray AuGameHiLo::Finish(DaPerson* players[MAX_GAME_PLAYERS]) const
 	for(int player=0; player<MAX_GAME_PLAYERS; player++)
 		if(players[player])
 		{
-			if(!players[player]->Is(PlayerId(player)) || players[player]->AccountBalance() < m_Ante)
-				players[player] = 0;							// Delist switched players and players that don't have the money.
+			if(!players[player]->Is(PlayerId(player)) || m_PlayerNumber[player] < 0 || players[player]->AccountBalance() < m_Ante)
+				players[player] = 0;							// Delist switched players, invalid guesses, and players that don't have the money.
 			else
 			{
 				players[player]->DebitAccount(m_Ante);		// Take the ante from their account.
@@ -303,12 +304,13 @@ QByteArray AuGameHiLo::Finish(DaPerson* players[MAX_GAME_PLAYERS]) const
 		}
 
 	// Choose a winner.
-	int diff[MAX_GAME_PLAYERS];
-	int bestDiff = 100000000;	// invalid because it's more than the max digits allowed
+	qint64 diff[MAX_GAME_PLAYERS];
+	qint64 bestDiff = std::numeric_limits<qint64>::max();
 	for(int player=0; player<MAX_GAME_PLAYERS; player++)
 		if(players[player])
 		{
-			diff[player] = labs(m_PlayerNumber[player] - m_RandomNumber);
+			qint64 delta = static_cast<qint64>(m_PlayerNumber[player]) - static_cast<qint64>(m_RandomNumber);
+			diff[player] = delta < 0 ? -delta : delta;
 			if(diff[player] < bestDiff)
 				bestDiff = diff[player];
 		}
@@ -327,10 +329,10 @@ QByteArray AuGameHiLo::Finish(DaPerson* players[MAX_GAME_PLAYERS]) const
 		}
 
 	// Calculate each winner's share of the kitty.
-	double share;
+	double share = 0;
 	if(winnerNames.count() == 1)
 		share = kitty;
-	else
+	else if(winnerNames.count() > 1)
 		share = kitty / winnerNames.count();
 
 	// Give each player their share of the winnings now.
@@ -374,7 +376,16 @@ bool AuGameHiLo::TurnComplete(DaPerson* person, DaPerson* players[MAX_GAME_PLAYE
 	// Deserialize the data in the game turn blob.
 	QDataStream in(gameTurn);
 	in.setVersion(QDataStream::Qt_4_1);
-	in >> m_PlayerNumber[playerIndex];	// The number chosen by the player.
+	qint32 guess = -1;
+	in >> guess;	// The number chosen by the player.
+	qint32 maxNumber = 1;
+	int digits = qBound(1, (int)m_Digits, 8);
+	for(int i = 0; i < digits; i++)
+		maxNumber *= 10;
+	maxNumber -= 1;
+	if(in.status() != QDataStream::Ok || guess < 0 || guess > maxNumber)
+		return false;					// Reject truncated or out-of-range guesses.
+	m_PlayerNumber[playerIndex] = guess;
 
 	// Cycle the turn index to the next player.
 	SelectNextPlayer();

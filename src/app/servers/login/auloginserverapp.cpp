@@ -33,6 +33,7 @@ AuLoginAttempt::AuLoginAttempt(const AuLoginAttempt& c)
 	m_AccountType = c.m_AccountType;
 	m_ClientName = c.m_ClientName;
 	m_ConfirmNum = c.m_ConfirmNum;
+	m_SessionToken = c.m_SessionToken;
 	m_Name = c.m_Name;
 	m_PassCrypt = c.m_PassCrypt;
 	m_PlayerId = c.m_PlayerId;
@@ -64,6 +65,7 @@ AuLoginAttempt& AuLoginAttempt::operator=(const AuLoginAttempt& c)
 	m_AccountType = c.m_AccountType;
 	m_ClientName = c.m_ClientName;
 	m_ConfirmNum = c.m_ConfirmNum;
+	m_SessionToken = c.m_SessionToken;
 	m_Name = c.m_Name;
 	m_PassCrypt = c.m_PassCrypt;
 	m_PlayerId = c.m_PlayerId;
@@ -164,6 +166,7 @@ AuLoginSteamAttempt::AuLoginSteamAttempt(const AuLoginSteamAttempt& c)
 	m_AccountType = c.m_AccountType;
 	m_ClientName = c.m_ClientName;
 	m_ConfirmNum = c.m_ConfirmNum;
+	m_SessionToken = c.m_SessionToken;
 	m_SteamId = c.m_SteamId;
 	m_PlayerId = c.m_PlayerId;
 	m_Result = c.m_Result;
@@ -194,6 +197,7 @@ AuLoginSteamAttempt& AuLoginSteamAttempt::operator=(const AuLoginSteamAttempt& c
 	m_AccountType = c.m_AccountType;
 	m_ClientName = c.m_ClientName;
 	m_ConfirmNum = c.m_ConfirmNum;
+	m_SessionToken = c.m_SessionToken;
 	m_SteamId = c.m_SteamId;
 	m_PlayerId = c.m_PlayerId;
 	m_Result = c.m_Result;
@@ -246,6 +250,25 @@ QString AuLoginSteamAttempt::Name() const
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
+namespace
+{
+volatile sig_atomic_t g_PendingLoginSignal = 0;
+}
+
+void AuLoginServerApp::QueueSignal(int value)
+{
+	g_PendingLoginSignal = value;
+}
+
+void AuLoginServerApp::CheckPendingSignal()
+{
+	const sig_atomic_t sig = g_PendingLoginSignal;
+	if(!sig)
+		return;
+	g_PendingLoginSignal = 0;
+	HandleSignal(int(sig));
+}
+
 AuLoginServerApp::AuLoginServerApp(int& argc, char** argv) : QCoreApplication(argc, argv)
 {
 	// Get default values that may be overridden by command line options.
@@ -297,6 +320,10 @@ AuLoginServerApp::AuLoginServerApp(int& argc, char** argv) : QCoreApplication(ar
 		g_Au.SetInternetName(netName);
 
 	m_tLoginDb = 0;
+
+	m_SignalTimer = new QTimer(this);
+	connect(m_SignalTimer, SIGNAL(timeout()), SLOT(CheckPendingSignal()));
+	m_SignalTimer->start(100);
 
 	m_timer = new QTimer(this);
 	connect(m_timer, SIGNAL(timeout()), SLOT(UpdateStats()));
@@ -481,33 +508,45 @@ int AuLoginServerApp::WorkerCount()
 	return workers;
 }
 
+namespace
+{
+template <typename T>
+bool HasUnresolved(const QVector<T>& vec)
+{
+	for(typename QVector<T>::const_iterator it = vec.constBegin(); it != vec.constEnd(); ++it)
+		if(!(*it).IsResolved())
+			return true;
+	return false;
+}
+}
+
 bool AuLoginServerApp::HasQueuedOperations() const
 {
 	m_LoginMutex.lock();
 	bool hasOp =
-		!m_LoginAttempts.empty() ||
-		!m_LoginQueries.empty() ||
+		HasUnresolved(m_LoginAttempts) ||
+		HasUnresolved(m_LoginQueries) ||
 #if defined(AUSTEAM)
-		!m_LoginSteamAttempts.empty() ||
+		HasUnresolved(m_LoginSteamAttempts) ||
 #endif	// AUSTEAM
 		!m_LogoutAttempts.empty() ||
-		!m_NewPlayers.empty() ||
-		!m_QueryAccountAvatars.empty() ||
-		!m_QueryAvatars.empty() ||
+		HasUnresolved(m_NewPlayers) ||
+		HasUnresolved(m_QueryAccountAvatars) ||
+		HasUnresolved(m_QueryAvatars) ||
 		!m_ResetPassword.empty() ||
 		!m_SetEmail.empty() ||
 		!m_SetPassword.empty() ||
 		!m_SetUnit.empty() ||
 		!m_UnitBorn.empty() ||
 		!m_UnitDied.empty() ||
-		!m_UnitQueries.empty() ||
+		HasUnresolved(m_UnitQueries) ||
 		!m_UnitTransfer.empty();
 	m_LoginMutex.unlock();
 	if(hasOp)
 		return true;
 	
 	m_LoginContactsMutex.lock();	
-	hasOp = !m_ContactsQueries.empty() ||
+	hasOp = HasUnresolved(m_ContactsQueries) ||
 		!m_ContactsUpdates.empty() ||
 		!m_ContactsAdds.empty() ||
 		!m_ContactsDeletes.empty() ||

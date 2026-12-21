@@ -115,13 +115,17 @@ void AuCrypt::EncryptBytes(const unsigned char *pByte, int lBytes, short int wKe
 // The contents of this byte array are not changed.
 void AuCrypt::DecryptBytes(unsigned char *pByte, int lBytes, short int wKey) const
 {
+	if(!pByte || lBytes <= 0)
+		return;
 	int lSafeBytes = size();
 	if(lSafeBytes > lBytes)
 		lSafeBytes = lBytes;
 	AuCrypt bDecrypt(*this);
 	bDecrypt.Crypt(wKey);	// Decrypt the data.
-	ConstIterator it = begin();
-	memcpy(pByte, it, lSafeBytes);
+	if(lSafeBytes > 0)
+		memcpy(pByte, bDecrypt.constData(), lSafeBytes);
+	if(lSafeBytes < lBytes)
+		memset(pByte + lSafeBytes, 0, lBytes - lSafeBytes);
 }
 
 // Returns the unsigned long checksum of adding the bytes in the array.

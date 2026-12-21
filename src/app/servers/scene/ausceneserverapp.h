@@ -779,6 +779,9 @@ public:
 		m_rwAtomManagers.unlock();
 	}
 
+	// Returns true if the player is within the EstablishSector rate limit.
+	bool AllowEstablishSector(quint32 playerId);
+
 	// Finds 'systemId' for the caller, dynamically casting the result to a solar system.
 	// Returns 0 if 'systemId' is 0, or if 'systemId' is not assigned to me,  or if the dynamic cast fails.
 	DaSolarSystem* AssignedSolarSystem(const AuId& systemId, AuEther& ether);
@@ -1561,7 +1564,6 @@ signals:
 	// When traveling via intergalactic wormhole, 'destSystem' and 'destSector' are the destination galaxy id.
 	void TravelerDepartedStargateViaDb(AuId traveler, AuId origSystem, AuId destGalaxy, AuPoint destGalaxyLoc);
 
-	void UdpPacketReceived(quint32 idPlayer, QByteArray packet);
 	void UnitDisconnected(AuId unitId);
 
 	void WormholeExploredSignal(AuId systemId, AuId toSystem, qint8 polarity, quint32 empire, QString nuName);
@@ -1813,6 +1815,9 @@ private:
 	AuElapsedTimer						m_PlayerStatusTime;		// Time last player status was broadcast to sub servers.
 	mutable QReadWriteLock				m_PlayerStatusLock;		// Controls m_PlayerStatus.
 	AuPlayerOnlineStatusVector			m_PlayerStatus;			// Status of all players on line. Only maintained on worker.
+
+	QMutex								m_EstablishSectorLock;
+	QHash<quint32, QList<AuTime> >		m_EstablishSectorHistory;
 };
 
 #define auSceneServerApp	((AuSceneServerApp*)QCoreApplication::instance())

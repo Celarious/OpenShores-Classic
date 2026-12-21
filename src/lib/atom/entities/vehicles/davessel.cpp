@@ -3081,7 +3081,7 @@ void DaVessel::SendSOS(int msgType, const QString& msgText, int msgValue)
 void DaVessel::CreditAccount(double amount)
 {
 	AuLegacyFinanceTransfer transfer(this);
-	if(amount <= 0)
+	if(!std::isfinite(amount) || amount <= 0.0)
 		return;
 	m_AccountLock.lockForWrite();
 	m_Bank += amount;
@@ -3096,7 +3096,7 @@ void DaVessel::CreditAccountSubsidyTax(double amount)
 {
 	AuLegacyFinanceTransfer transfer(this);
 	Q_ASSERT(!IsPrivatelyOwned());
-	if(amount <= 0)
+	if(!std::isfinite(amount) || amount <= 0.0)
 		return;
 
 	m_AccountLock.lockForWrite();
@@ -3111,7 +3111,7 @@ void DaVessel::CreditAccountSubsidyTax(double amount)
 void DaVessel::CreditAccountSales(double amount)
 {
 	AuLegacyFinanceTransfer transfer(this);
-	if(amount <= 0)
+	if(!std::isfinite(amount) || amount <= 0.0)
 		return;
 
 	if(IsPrivatelyOwned())
@@ -3150,7 +3150,7 @@ void DaVessel::CreditAccountSales(double amount)
 void DaVessel::DebitAccount(double amount)
 {
 	AuLegacyFinanceTransfer transfer(this);
-	if(amount <= 0)
+	if(!std::isfinite(amount) || amount <= 0.0)
 		return;
 
 	m_AccountLock.lockForWrite();
@@ -3165,7 +3165,7 @@ void DaVessel::DebitAccount(double amount)
 void DaVessel::DebitAccountSubsidyTax(double amount)
 {
 	AuLegacyFinanceTransfer transfer(this);
-	if(amount <= 0)
+	if(!std::isfinite(amount) || amount <= 0.0)
 		return;
 
 	m_AccountLock.lockForWrite();

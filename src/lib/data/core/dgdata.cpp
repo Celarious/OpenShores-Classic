@@ -83,6 +83,7 @@ DgData::DgData(const DgData& c) :
 	m_AccountType = c.m_AccountType;
 	m_ActiveUnit = c.m_ActiveUnit;
 	m_confirmationNumber = c.m_confirmationNumber;
+	m_SessionToken = c.m_SessionToken;
 	m_DataReceived = c.m_DataReceived;
 	m_idPlayer = c.m_idPlayer;
 	for(int iu=0; iu<6; iu++)
@@ -3342,12 +3343,14 @@ void DgData::SetClientAvatars(const AuId unitIds[6], const QString unitNames[6])
 void DgData::SetClientInfo(int confirmNum, unsigned int idPlayer, const AuId idUnits[6], const QString names[6],
 		const AuDNABase* dna[6], const AuDNABase::CHROMATID chroma[6], const HANDEDNESS hand[6], COMMODITYID clothes[6],
 		COMMODITYID armor[6], COMMODITYID hat[6], quint8 visor[6], const AuHairStyle::STYLE hair[6],
-		const AuHairStyle::SHAVE shave[6], ACCOUNT acctType, const AuTime& acctExpiry)
+		const AuHairStyle::SHAVE shave[6], ACCOUNT acctType, const AuTime& acctExpiry, const QByteArray& sessionToken)
 {
 	m_AccountExpiry = acctExpiry;
 	m_AccountType = acctType;
 	m_ActiveUnit = 0;
 	m_confirmationNumber = confirmNum;
+	m_SessionToken = sessionToken;
+	g_Au.SetSessionToken(sessionToken);
 	m_idPlayer = idPlayer;
 	for(int iu=0; iu<6; iu++)
 	{

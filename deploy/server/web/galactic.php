@@ -1,18 +1,14 @@
 <?php
+require_once __DIR__ . '/status-common.php';
+
 header('Content-Type: text/html; charset=UTF-8');
-header('Cache-Control: no-store');
 set_time_limit(20);
 
-$output = [];
-$exitCode = 1;
+$res = openshoresRunStatusCached('-c', 10, 12);
+$exitCode = $res['exitCode'];
 $messages = null;
-$program = '/opt/openshores/bin/AuServerStatus';
-if (is_executable($program)) {
-    exec('/usr/bin/timeout --kill-after=1s 12s ' . escapeshellarg($program)
-        . ' -c', $output, $exitCode);
-}
 if ($exitCode === 0) {
-    $decoded = json_decode(implode("\n", $output));
+    $decoded = json_decode($res['output']);
     if (is_array($decoded)) {
         $messages = $decoded;
         foreach ($messages as $message) {
@@ -28,8 +24,10 @@ if ($exitCode === 0) {
 }
 if ($messages === null) {
     http_response_code(503);
+    header('Cache-Control: no-store');
     error_log('Galactic chat query failed; AuServerStatus exit code ' . $exitCode);
 } else {
+    header('Cache-Control: public, max-age=5');
     usort($messages, static function ($a, $b) {
         return strcmp($a->posted, $b->posted);
     });

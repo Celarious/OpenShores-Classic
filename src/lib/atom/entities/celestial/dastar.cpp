@@ -41,6 +41,7 @@
 #include <QRunnable>
 #include <QThreadPool>
 #include <atomic>
+#include <cmath>
 #include <vector>
 
 namespace
@@ -3121,6 +3122,51 @@ AuWormhole DaStar::CheckWormholeEntry(const AuPoint& oldloc, const AuPoint& nulo
 	return AuWormhole();
 }
 
+bool DaStar::FindWormholeForEntry(const AuWormhole& requested, AuWormhole& resolved) const
+{
+	if(!requested.IsValid())
+		return false;
+
+	const DaSolarSystem* ss = dynamic_cast<const DaSolarSystem*>(FindEnvironmentAtom());
+	if(!ss)
+		return false;
+
+	if(!requested.IsStargate())
+	{
+		AuWormhole found = ss->FindWormhole(requested.ToSystem(), requested.Polarity());
+		if(!found.IsValid())
+			return false;
+		resolved = found;
+		return true;
+	}
+
+	const bool wantOrigin = (requested.Polarity() == AuWormhole::StargatePositive);
+	const double whStarDistance = Radius() * 1.1;	// Might acquire m_StarLock.
+	const AuTime now = AuTime::Now();
+
+	m_StarLock.lockForRead();
+	for(AuStargateList::const_iterator gi = m_Stargates.cbegin(); gi != m_Stargates.cend(); ++gi)
+	{
+		if((*gi).IsOrigin() != wantOrigin)
+			continue;
+		if((*gi).ToGalaxy() != requested.ToGalaxy())
+			continue;
+		if(now >= (*gi).Expiry())
+			continue;
+		if(!(*gi).ToGalaxyLoc().FuzzyEquals(requested.GalaxyDestLoc()))
+			continue;
+
+		AuWormhole whg("", wantOrigin ? AuWormhole::StargatePositive : AuWormhole::StargateNegative,
+				(*gi).ToGalaxy(), (*gi).ToGalaxyLoc());
+		whg.SetStarDistance(whStarDistance, AuPoint(0,0));
+		m_StarLock.unlock();
+		resolved = whg;
+		return true;
+	}
+	m_StarLock.unlock();
+	return false;
+}
+
 // Text of this star on a display screen.
 QString DaStar::Name() const
 {
@@ -3925,6 +3971,13 @@ bool DaStar::TraverseWormhole(DaVessel* ship, const AuWormhole& wh, float entryA
 	}
 
 	// Entry at too steep of an angle damages the ship.
+	if(!std::isfinite(entryAngle))
+		entryAngle = PIf;
+	else if(entryAngle < 0.0f)
+		entryAngle = 0.0f;
+	else if(entryAngle > PIf)
+		entryAngle = PIf;
+
 	if(entryAngle > PIf/4)
 	{
 		AuCombatAttacker attacker(tr("steep wormhole entry angle"));
@@ -3937,12 +3990,15 @@ bool DaStar::TraverseWormhole(DaVessel* ship, const AuWormhole& wh, float entryA
 		AuCombatResult result;
 		int entryDegrees = (int)(entryAngle * RAD2DEGf);
 		int dmgRange = ship->DesignHitsTotal() * entryDegrees / 180;
-		result.m_Damage1 = g_Au.Dice().Roll(1,dmgRange);
-		result.m_Damage2 = g_Au.Dice().Roll(1,dmgRange);
+		if(dmgRange > 0)
+		{
+			result.m_Damage1 = g_Au.Dice().Roll(1,dmgRange);
+			result.m_Damage2 = g_Au.Dice().Roll(1,dmgRange);
 
-		CombatApplyDamage(attacker, weapon, AuPoint(0,0), AuPoint(0,0), result);
-		if(result.m_IsDestroyed)
-			return true;				// Ship destroyed by wormhole.
+			CombatApplyDamage(attacker, weapon, AuPoint(0,0), AuPoint(0,0), result);
+			if(result.m_IsDestroyed)
+				return true;				// Ship destroyed by wormhole.
+		}
 	}
 
 	// When a ship enters a wormhole, it is destroyed if there is nobody online who is aboard.

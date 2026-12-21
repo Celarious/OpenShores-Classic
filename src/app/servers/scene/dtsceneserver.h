@@ -264,7 +264,10 @@ public slots:
 
 	void EmpireRecordAvailable(quint32 empireId);
 	void SolarSystemChanged(AuId systemId, AuId sectorId);
-	void UdpPacketReceived(quint32 playerId, QByteArray packet);
+
+public:
+	// Thread-safe enqueue from the main-thread UDP socket reader.
+	void EnqueueUdpPacket(quint32 playerId, const QHostAddress& sender, const QByteArray& packet, const QByteArray& mac);
 
 protected slots:
 	void ThreadFinished();
@@ -302,12 +305,15 @@ private:
 	void DeferToMaster();
 	void DeletePerson(const AuId& personId);
 	void Disconnect();
+	void DrainUdpQueue();
 
 	unsigned char EstablishSector(unsigned char proximity, GALAXY galaxy, SCENARIO scenario, const AuId& joinSectorId);
 
 	unsigned char EstablishHomeWorld(const AuId& idSector);
 
 	void EstDeferred(const AuId& idTo, const AuId& idInfo);
+
+	bool HasAvailableAvatarSlot() const;
 
 	void IdleClient();
 
@@ -327,8 +333,10 @@ private:
 	unsigned int	m_Id;				// Id of this server instance.
 	// User
 	ACCOUNT			m_AccountType;
+	bool			m_Authenticated;	// true after PL_Login passes login validation.
 	AuTime			m_AccountExpiry;
 	unsigned int	m_confirmNum;		// Confirmation number assigned by login server.
+	QByteArray		m_SessionToken;		// 256-bit session token assigned by login server.
 	unsigned int	m_idPlayer;			// Id of player in login database.
 	bool			m_GenerationNegotiated = false;
 	bool			m_ClientHasLegacyCatalogue = false;
@@ -394,6 +402,18 @@ private:
 	bool			m_TxBufferFlush;	// true to flush the data when it is next transmitted.
 	QMutex			m_muTxBuffer;		// Guards m_TxBuffer and m_TxBufferFlush.
 
+	struct UdpQueuedDatagram
+	{
+		quint32			playerId;
+		QHostAddress	sender;
+		QByteArray		packet;
+		QByteArray		mac;
+	};
+	QHostAddress	m_PeerAddress;
+	QMutex			m_muUdpQueue;
+	QList<UdpQueuedDatagram> m_UdpQueue;
+	bool			m_HasUdpSequence;
+	AuElapsedTimer	m_LastUdpPacketTimer;
 	quint16			m_UdpSequence;		// Highest Udp sequence received so far.
 
 	// Est defer data.

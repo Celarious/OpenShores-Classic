@@ -425,6 +425,8 @@ void AuItDesign::operator>>(QDataStream& out) const
 void AuItDesign::operator<<(QDataStream& in)
 {
 	AuDesign::operator<<(in);
+	if(in.status() != QDataStream::Ok)
+		return;
 	quint8 ver;
 	in >> ver;
 	quint16 cid;

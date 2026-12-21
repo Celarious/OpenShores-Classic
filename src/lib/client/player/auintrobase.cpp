@@ -439,6 +439,7 @@ void AuIntroAvatarWidget::Delete()
 	const DgData& gd = g_Au.LockDataForRead();
 	QString sCharName = gd.ClientUnitName(deleteId);
 	unsigned int confNum = gd.ConfirmationNumber();
+	QByteArray sessionToken = gd.SessionToken();
 	unsigned int idPlayer = gd.PlayerId();
 	int avs = 0;
 	for(int ai=0; ai<6; ai++)
@@ -498,7 +499,7 @@ void AuIntroAvatarWidget::Delete()
 		if(!m_Solo)
 		{
 			AuLoginComm login;
-			login.DeletePlayerUnit(idPlayer, confNum, deleteId);
+			login.DeletePlayerUnit(idPlayer, confNum, sessionToken, deleteId);
 		}
 		Clear();
 		emit Deleted(deleteId);

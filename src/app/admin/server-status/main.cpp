@@ -527,41 +527,32 @@ bool PollServerManager(int dbLoadTime, bool chatOnly)
 	QStringList senders;
 	QStringList msgs;
 
+	const QByteArray mgrSecret = AuUtil::ManagerChannelSecret();
 	QTcpSocket tcpSocket;
-	tcpSocket.connectToHost(QStringLiteral("scene-master"), 16762);
-	tcpSocket.waitForConnected(10000);
+	if(mgrSecret.isEmpty())
+	{
+		qWarning("PollServerManager: AU_MGR_SECRET is not set.");
+		status = 101;
+	}
+	else
+	{
+		tcpSocket.connectToHost(QStringLiteral("scene-master"), 16762);
+		tcpSocket.waitForConnected(10000);
+	}
 	if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 	{
-		// The connection attempt succeeded.
-		// Transmit the connect packet.
-		{
-			QByteArray ba;
-			QDataStream out(&ba, QIODevice::WriteOnly);
-			out.setVersion(QDataStream::Qt_4_1);
-			out << (quint8)DtMgrChannelPacket::P_Connect;
-			out << AuId::Haxus();
-			AuUtil::WritePacketSize(tcpSocket, ba.size());
-			tcpSocket.write(ba);
-			tcpSocket.waitForBytesWritten(10000);
-		}
-
-		// Transmit the status query packet to the server and wait for a reply.
-		{
-			QByteArray ba;
-			QDataStream out(&ba, QIODevice::WriteOnly);
-			out.setVersion(QDataStream::Qt_4_1);
-			out << (quint8)DtMgrChannelPacket::P_StatusQuery;
-			AuUtil::WritePacketSize(tcpSocket, ba.size());
-			tcpSocket.write(ba);
-			tcpSocket.waitForBytesWritten(10000);
-		}
-
-		// The server will send back a reply to the status query, good or bad.
+		// Wait for P_Challenge, reply with HMAC P_Connect + P_StatusQuery, then read P_StatusQuery reply.
 		quint32 packetSize = 0;
 		int packetSizeBytesLeft = 0;
-		tcpSocket.waitForReadyRead(10000);
-		while(tcpSocket.state() == QAbstractSocket::ConnectedState || tcpSocket.bytesAvailable())
+		bool authenticated = false;
+		QElapsedTimer deadline;
+		deadline.start();
+
+		while((tcpSocket.state() == QAbstractSocket::ConnectedState || tcpSocket.bytesAvailable()) && deadline.elapsed() < 10000)
 		{
+			if(!tcpSocket.bytesAvailable())
+				tcpSocket.waitForReadyRead(100);
+
 			// Pull in any data that is waiting for us.
 			while(tcpSocket.bytesAvailable())
 			{
@@ -585,10 +576,53 @@ bool PollServerManager(int dbLoadTime, bool chatOnly)
 				block.setVersion(QDataStream::Qt_4_1);
 
 				// The first byte is always the packet type.
-				quint8 ptype;
+				quint8 ptype = 0;
 				block >> ptype;
 				switch(ptype)
 				{
+				case DtMgrChannelPacket::P_Challenge:
+					{
+						if(authenticated)
+						{
+							status = 100;
+							tcpSocket.disconnectFromHost();
+							break;
+						}
+						QByteArray nonce;
+						block >> nonce;
+						const QByteArray proof = AuUtil::ComputeManagerAuthProof(mgrSecret, nonce);
+						if(block.status() != QDataStream::Ok || nonce.size() != 32 || proof.isEmpty())
+						{
+							status = 100;
+							tcpSocket.disconnectFromHost();
+							break;
+						}
+
+						// Transmit HMAC-authenticated connect packet.
+						{
+							QByteArray connectBa;
+							QDataStream out(&connectBa, QIODevice::WriteOnly);
+							out.setVersion(QDataStream::Qt_4_1);
+							out << (quint8)DtMgrChannelPacket::P_Connect;
+							out << proof;
+							AuUtil::WritePacketSize(tcpSocket, connectBa.size());
+							tcpSocket.write(connectBa);
+						}
+
+						// Transmit the status query packet and wait for a reply.
+						{
+							QByteArray queryBa;
+							QDataStream out(&queryBa, QIODevice::WriteOnly);
+							out.setVersion(QDataStream::Qt_4_1);
+							out << (quint8)DtMgrChannelPacket::P_StatusQuery;
+							AuUtil::WritePacketSize(tcpSocket, queryBa.size());
+							tcpSocket.write(queryBa);
+						}
+						tcpSocket.waitForBytesWritten(10000);
+						authenticated = true;
+					}
+					break;
+
 				case DtMgrChannelPacket::P_StatusQuery:
 					block >> status;	// Actual response from server is DtDb::DBSTATUS enum.
 					block >> tmUp;
@@ -601,20 +635,20 @@ bool PollServerManager(int dbLoadTime, bool chatOnly)
 					block >> senders;
 					block >> msgs;
 					received = block.status() == QDataStream::Ok;
+					if(tcpSocket.state() == QAbstractSocket::ConnectedState)
+						tcpSocket.disconnectFromHost();
 					break;
 
 				default:
 					status = 100;		// Invalid response from server.
 					qWarning("PollSceneServer received unexpected packet type %d reply", ptype);
+					if(tcpSocket.state() == QAbstractSocket::ConnectedState)
+						tcpSocket.disconnectFromHost();
 					break;
 				}
-
-				// Close the socket.
-				if(tcpSocket.state() == QAbstractSocket::ConnectedState)
-					tcpSocket.disconnectFromHost();
 			}
 
-			if(tcpSocket.state() == QAbstractSocket::ConnectedState)
+			if(received && tcpSocket.state() == QAbstractSocket::ConnectedState)
 				tcpSocket.waitForDisconnected(100);
 		}
 	}
@@ -740,6 +774,17 @@ bool ReportPlayersOnline()
 	AuPlayerOnlineStatusVector playersList;
 	bool received = false;
 
+	const QByteArray mgrSecret = AuUtil::ManagerChannelSecret();
+	if(mgrSecret.isEmpty())
+	{
+		qWarning("AuServerStatus::ReportPlayersOnline - AU_MGR_SECRET is not set.");
+		return false;
+	}
+	const QByteArray authEnvelope = AuUtil::WrapInternalPacket(0, QByteArrayLiteral("scene-players"),
+			QByteArrayLiteral("players"), mgrSecret);
+	if(authEnvelope.isEmpty())
+		return false;
+
 	QTcpSocket tcpSocket;
 	tcpSocket.connectToHost(QStringLiteral("scene-master"), AuUtil::SceneMasterPort());
 	tcpSocket.waitForConnected(10000);
@@ -751,8 +796,9 @@ bool ReportPlayersOnline()
 		QDataStream out(&ba, QIODevice::WriteOnly);
 		out.setVersion(QDataStream::Qt_4_1);
 		out << (quint8)DtSceneServerPacket::PZ_PlayersQuery;
-		out << (quint32)1;			// player id
-		out << (quint32)7316411;	// a valid confirmation number (cobbed from a log file)
+		out << (quint32)0;			// server-status query (not a player session)
+		out << (quint32)0;
+		out << authEnvelope;		// signed AU_MGR_SECRET envelope
 		AuUtil::WritePacketSize(tcpSocket, ba.size());
 		tcpSocket.write(ba);
 		tcpSocket.waitForBytesWritten(10000);

@@ -1220,7 +1220,10 @@ void AuDbGlobal::RecentAtomChat(const AuCommPacket& msg)
 	//qDebug("AuDbGlobal::RecentAtomChat type %d msg %s",
 	if(!msg.IsRepeatedAtLogin())
 		return;
+	static const int c_MaxRecentAtomChat = 2000;
 	AuAtomChatList* queue = LockRecentAtomChat();
+	while(queue->size() >= c_MaxRecentAtomChat)
+		queue->removeFirst();
 	AuAtomChat chat(msg);
 	queue->append(chat);
 	UnlockRecentAtomChat();

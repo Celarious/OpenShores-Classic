@@ -3835,6 +3835,9 @@ public:
 	// Otherwise returns RoughExtents.
 	virtual bool RoughExtentsWithShields(AuBox &fExt) const;
 
+	// Approximate bounding radius in feet combining RoughExtentsWithShields and ObstacleRadius.
+	double ApproxRadius() const;
+
 	// Specifically used for movement path testing.
 	// Margins are applied where needed to prevent eye camera penetration into objects.
 	// Not precise enough for gun sight testing. SightTarget functions exist for that.

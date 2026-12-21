@@ -23,7 +23,7 @@ bool AuAtomTickerHash::LockNextAtom(const AuId& prevAtomId, AuId& atomId, AuId& 
 	{
 		// Only one ticker, so far.
 		const_iterator ti = cbegin();
-		if(!g_Au.m_ExcludeFromTick.contains(ti.key()) && !g_Au.m_ExcludeFromTickType.contains((*ti).AtomType()))
+		if(!g_Au.IsExcludedFromTick(ti.key(), (*ti).AtomType()))
 		{
 			if(((AuAtomTicker&)(*ti)).TryLockForProcess())
 			{
@@ -61,7 +61,7 @@ bool AuAtomTickerHash::LockNextAtom(const AuId& prevAtomId, AuId& atomId, AuId& 
 		do
 		{
 			// Try to acquire the lock on the next atom.
-			if(!g_Au.m_ExcludeFromTick.contains(ti.key()) && !g_Au.m_ExcludeFromTickType.contains((*ti).AtomType()))
+			if(!g_Au.IsExcludedFromTick(ti.key(), (*ti).AtomType()))
 			{
 				if(((AuAtomTicker&)(*ti)).TryLockForProcess())
 				{
@@ -243,7 +243,7 @@ bool AuAtomTockerHash::LockNextAtom(const AuId& prevAtomId, AuId& atomId, AuId& 
 	{
 		// Only one tocker, so far.
 		const_iterator ti = cbegin();
-		if(!g_Au.m_ExcludeFromTock.contains(ti.key()) && !g_Au.m_ExcludeFromTockType.contains((*ti).AtomType()))
+		if(!g_Au.IsExcludedFromTock(ti.key(), (*ti).AtomType()))
 		{
 			if(((AuAtomTocker&)(*ti)).TryLockForProcess())
 			{
@@ -281,7 +281,7 @@ bool AuAtomTockerHash::LockNextAtom(const AuId& prevAtomId, AuId& atomId, AuId& 
 		do
 		{
 			// Try to acquire the lock on the next atom.
-			if(!g_Au.m_ExcludeFromTock.contains(ti.key()) && !g_Au.m_ExcludeFromTockType.contains((*ti).AtomType()))
+			if(!g_Au.IsExcludedFromTock(ti.key(), (*ti).AtomType()))
 			{
 				if(((AuAtomTocker&)(*ti)).TryLockForProcess())
 				{

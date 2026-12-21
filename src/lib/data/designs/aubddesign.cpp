@@ -718,6 +718,8 @@ void AuBdDesign::operator>>(QDataStream& out) const
 void AuBdDesign::operator<<(QDataStream& in)
 {
 	AuDesign::operator<<(in);
+	if(in.status() != QDataStream::Ok)
+		return;
 
 	quint8 ver;
 	in >> ver;

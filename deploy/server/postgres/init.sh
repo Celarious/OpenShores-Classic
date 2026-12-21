@@ -4,11 +4,13 @@ set -euo pipefail
 : "${AU_DB_OWNER_PASSWORD:?AU_DB_OWNER_PASSWORD is required}"
 : "${AU_DB_PASSWORD:?AU_DB_PASSWORD is required}"
 : "${SERVER_LOGIN_PASSWORD:?SERVER_LOGIN_PASSWORD is required}"
+: "${AU_WEBMASTER_PASSWORD:?AU_WEBMASTER_PASSWORD is required}"
 : "${CREATE_LOCAL_PLAYER:=false}"
 : "${LOCAL_PLAYER_NAME:=}"
 : "${LOCAL_PLAYER_PASSWORD:=}"
 
 server_hash=$(printf '%s' "$SERVER_LOGIN_PASSWORD" | sha1sum | awk '{print $1}')
+webmaster_hash=$(printf '%s' "$AU_WEBMASTER_PASSWORD" | sha1sum | awk '{print $1}')
 
 psql --username "$POSTGRES_USER" --dbname postgres --set=ON_ERROR_STOP=1 \
     --set=owner_password="$AU_DB_OWNER_PASSWORD" \
@@ -22,6 +24,8 @@ SQL
 
 psql --username aumaster --dbname auLogin --set=ON_ERROR_STOP=1 \
     --file /opt/openshores/sql/initlogin.sql
+psql --username aumaster --dbname auLogin --set=ON_ERROR_STOP=1 \
+    --file /opt/openshores/sql/sessiontoken.sql
 psql --username aumaster --dbname auMail --set=ON_ERROR_STOP=1 \
     --file /opt/openshores/sql/initmail.sql
 psql --username aumaster --dbname auUniverse --set=ON_ERROR_STOP=1 \
@@ -44,11 +48,15 @@ psql --username aumaster --dbname auUniverse --set=ON_ERROR_STOP=1 \
 # Keep the checked-in server accounts, but do not carry historical personal
 # accounts into newly initialized deployments.
 psql --username aumaster --dbname auLogin --set=ON_ERROR_STOP=1 \
-    --set=server_hash="$server_hash" <<'SQL'
+    --set=server_hash="$server_hash" \
+    --set=webmaster_hash="$webmaster_hash" <<'SQL'
 DELETE FROM g_Player WHERE status <> 2;
 UPDATE g_Player
 SET passcrypt = decode(:'server_hash', 'hex')
-WHERE status = 2;
+WHERE status = 2 AND name <> 'WebMaster.Hazeron.com';
+UPDATE g_Player
+SET passcrypt = decode(:'webmaster_hash', 'hex')
+WHERE status = 2 AND name = 'WebMaster.Hazeron.com';
 SQL
 
 if [[ "$CREATE_LOCAL_PLAYER" == "true" ]]; then

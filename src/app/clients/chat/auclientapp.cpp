@@ -68,6 +68,7 @@ void AuClientApp::SceneLogin()
 	bool isLoggedIn = gd.IsClientLoggedIn();
 	quint32 idPlayer = gd.PlayerId();
 	quint32 confirmNum = gd.ConfirmationNumber();
+	QByteArray sessionToken = gd.SessionToken();
 	AuId idUnit = gd.ClientUnitId();	// Id of unit the player will be controlling.
 	g_Au.UnlockData();
 	if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
@@ -95,6 +96,7 @@ void AuClientApp::SceneLogin()
 	out << sver;
 	out << idPlayer;
 	out << confirmNum;
+	out << sessionToken;
 	out << idUnit;
 
 	// Client OS Information

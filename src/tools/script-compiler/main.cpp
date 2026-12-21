@@ -6,6 +6,7 @@
 
 //
 #include <auglobal.h>
+#include <auutil.h>
 #include <austory.h>
 #include <dbcommodity.h>
 #include <dbindustry.h>
@@ -282,14 +283,15 @@ void CreateDataFile(const QString& dataPath)
 		return;
 	}
 
-	// auUniverse database
-	//   Owner: aumaster
-	//   Password: Light
-	//   User: audog
-	//   Password: Gold
+	const QString dbPass = AuUtil::DatabasePassword();
+	if(dbPass.isEmpty())
+	{
+		qWarning("AU_DB_PASSWORD is not set; refusing to connect to the Universe database.");
+		return;
+	}
 	dbUniverse.setDatabaseName("auUniverse");			// NOTE: Name is case sensitive.
-	dbUniverse.setHostName("UniverseDb.Hazeron.net");
-	if(!dbUniverse.open("audog","Gold"))
+	dbUniverse.setHostName(qEnvironmentVariable("AU_UNIVERSE_DB_HOST", "UniverseDb.Hazeron.net"));
+	if(!dbUniverse.open("audog", dbPass))
 	{
 		qWarning("Failed to connect to the Universe database.");
 		return;

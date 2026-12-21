@@ -795,7 +795,17 @@ public:
 		return AuGlobeLL::ToString(lonang, latang);
 	}
 
-	quint8 VegetationAt(const AuGlobeLL& ll, float terAltMSL, int inEnclosure, int irrigated) const;
+	virtual double SurfaceScatterSpan() const
+	{
+		return GlobeRadius() * 2.0 * PI;
+	}
+
+	virtual bool SupportsWaterForaging() const
+	{
+		return false;
+	}
+
+	virtual quint8 VegetationAt(const AuGlobeLL& ll, float terAltMSL, int inEnclosure, int irrigated) const;
 
 	// Returns the volume of this planet in cubic feet.
 	inline double Volume() const

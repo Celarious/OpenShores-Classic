@@ -468,6 +468,55 @@ double AuCommStdChannel::CloseRangeDistance()
 }
 
 //static
+bool AuCommStdChannel::IsValidChannelName(const QString& channelName)
+{
+	if(channelName.isEmpty() || channelName.length() > 64)
+		return false;
+	if(channelName.trimmed() != channelName)
+		return false;
+	if(channelName.startsWith(QLatin1Char('.')) || channelName.endsWith(QLatin1Char('.')))
+		return false;
+	if(channelName.contains(QStringLiteral("..")))
+		return false;
+	for(int i = 0; i < channelName.length(); ++i)
+	{
+		const ushort u = channelName.at(i).unicode();
+		const bool ok = (u >= 'A' && u <= 'Z') ||
+			(u >= 'a' && u <= 'z') ||
+			(u >= '0' && u <= '9') ||
+			u == ' ' || u == '_' || u == '-' || u == '.' || u == '\'' || u == '(' || u == ')';
+		if(!ok)
+			return false;
+	}
+	return true;
+}
+
+//static
+QString AuCommStdChannel::SanitizeChannelFileName(const QString& channelName)
+{
+	QString out;
+	out.reserve(channelName.length() > 64 ? 64 : channelName.length());
+	for(int i = 0; i < channelName.length() && out.length() < 64; ++i)
+	{
+		const ushort u = channelName.at(i).unicode();
+		const bool ok = (u >= 'A' && u <= 'Z') ||
+			(u >= 'a' && u <= 'z') ||
+			(u >= '0' && u <= '9') ||
+			u == ' ' || u == '_' || u == '-' || u == '.' || u == '\'' || u == '(' || u == ')';
+		out.append(ok ? QChar(u) : QLatin1Char('_'));
+	}
+	while(out.contains(QStringLiteral("..")))
+		out.replace(QStringLiteral(".."), QStringLiteral("_"));
+	while(!out.isEmpty() && (out.startsWith(QLatin1Char('.')) || out.startsWith(QLatin1Char(' '))))
+		out.remove(0, 1);
+	while(!out.isEmpty() && (out.endsWith(QLatin1Char('.')) || out.endsWith(QLatin1Char(' '))))
+		out.chop(1);
+	if(out.isEmpty())
+		out = QStringLiteral("channel");
+	return out;
+}
+
+//static
 bool AuCommStdChannel::IsWithinRange(double atDistance, RANGE testRange)
 {
 	if(testRange == Hail)

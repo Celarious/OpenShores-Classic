@@ -430,6 +430,12 @@ public:
 		m_Anonymous = isAnonymous;
 	}
 
+	inline void SetFromLocation(const AuId& fromSector, GALAXY fromGalaxy)
+	{
+		m_FromSectorId = fromSector;
+		m_FromGalaxy = fromGalaxy;
+	}
+
 	// Sets the range at which this message was actually received.
 	// This is how strongly the broadcast was received.
 	inline void SetReceptionRange(AuCommStdChannel::RANGE range)
@@ -620,6 +626,8 @@ public:
 	// Returns a number unique to each derived comm packet class. Identifies each type of comm packet in a data stream.
 	virtual TYPE Type() const;
 
+	virtual bool IsValid() const;
+
 	virtual QString TypeName() const
 	{
 		return QObject::tr("Accept Offer");
@@ -700,6 +708,8 @@ public:
 
 	// Returns a number unique to each derived comm packet class. Identifies each type of comm packet in a data stream.
 	virtual TYPE Type() const;
+
+	virtual bool IsValid() const;
 
 	virtual QString TypeName() const
 	{
@@ -1404,6 +1414,8 @@ public:
 	// Returns a number unique to each derived comm packet class. Identifies each type of comm packet in a data stream.
 	virtual TYPE Type() const;
 
+	virtual bool IsValid() const;
+
 	virtual QString TypeName() const
 	{
 		return QObject::tr("Accept System Module Installation");
@@ -1457,6 +1469,8 @@ public:
 
 	// Returns a number unique to each derived comm packet class. Identifies each type of comm packet in a data stream.
 	virtual TYPE Type() const;
+
+	virtual bool IsValid() const;
 
 	virtual QString TypeName() const
 	{
@@ -2582,6 +2596,8 @@ public:
 	// Returns a number unique to each derived comm packet class. Identifies each type of comm packet in a data stream.
 	virtual TYPE Type() const;
 
+	virtual bool IsValid() const;
+
 	virtual QString TypeName() const
 	{
 		return QObject::tr("Bid On Item");
@@ -2651,6 +2667,8 @@ public:
 
 	// Returns a number unique to each derived comm packet class. Identifies each type of comm packet in a data stream.
 	virtual TYPE Type() const;
+
+	virtual bool IsValid() const;
 
 	virtual QString TypeName() const
 	{
@@ -4542,6 +4560,8 @@ public:
 	// Returns a number unique to each derived comm packet class. Identifies each type of comm packet in a data stream.
 	virtual TYPE Type() const;
 
+	virtual bool IsValid() const;
+
 	virtual QString TypeName() const
 	{
 		return QObject::tr("Item For Sale");
@@ -4710,6 +4730,8 @@ public:
 	// Returns a number unique to each derived comm packet class. Identifies each type of comm packet in a data stream.
 	virtual TYPE Type() const;
 
+	virtual bool IsValid() const;
+
 	virtual QString TypeName() const
 	{
 		return QObject::tr("Harvest Result");
@@ -4763,6 +4785,8 @@ public:
 
 	// Returns a number unique to each derived comm packet class. Identifies each type of comm packet in a data stream.
 	virtual TYPE Type() const;
+
+	virtual bool IsValid() const;
 
 	virtual QString TypeName() const
 	{
@@ -4876,6 +4900,8 @@ public:
 
 	// Returns a number unique to each derived comm packet class. Identifies each type of comm packet in a data stream.
 	virtual TYPE Type() const;
+
+	virtual bool IsValid() const;
 
 	virtual QString TypeName() const
 	{
@@ -5326,6 +5352,8 @@ public:
 	// Returns a number unique to each derived comm packet class. Identifies each type of comm packet in a data stream.
 	virtual TYPE Type() const;
 
+	virtual bool IsValid() const;
+
 	virtual QString TypeName() const
 	{
 		return QObject::tr("Mission Order Add");
@@ -5401,6 +5429,8 @@ public:
 	// Returns a number unique to each derived comm packet class. Identifies each type of comm packet in a data stream.
 	virtual TYPE Type() const;
 
+	virtual bool IsValid() const;
+
 	virtual QString TypeName() const
 	{
 		return QObject::tr("Mission Order Insert");
@@ -5475,6 +5505,8 @@ public:
 
 	// Returns a number unique to each derived comm packet class. Identifies each type of comm packet in a data stream.
 	virtual TYPE Type() const;
+
+	virtual bool IsValid() const;
 
 	virtual QString TypeName() const
 	{
@@ -6127,6 +6159,8 @@ public:
 
 	// Returns a number unique to each derived comm packet class. Identifies each type of comm packet in a data stream.
 	virtual TYPE Type() const;
+
+	virtual bool IsValid() const;
 
 	virtual QString TypeName() const
 	{
@@ -9382,6 +9416,8 @@ public:
 	// Returns a number unique to each derived comm packet class. Identifies each type of comm packet in a data stream.
 	virtual TYPE Type() const;
 
+	virtual bool IsValid() const;
+
 	virtual QString TypeName() const
 	{
 		return QObject::tr("Combine Cargo");
@@ -9764,6 +9800,8 @@ public:
 	// Returns a number unique to each derived comm packet class. Identifies each type of comm packet in a data stream.
 	virtual TYPE Type() const;
 
+	virtual bool IsValid() const;
+
 	virtual QString TypeName() const
 	{
 		return QObject::tr("Open TEU in Hold");
@@ -9814,6 +9852,8 @@ public:
 
 	// Returns a number unique to each derived comm packet class. Identifies each type of comm packet in a data stream.
 	virtual TYPE Type() const;
+
+	virtual bool IsValid() const;
 
 	virtual QString TypeName() const
 	{

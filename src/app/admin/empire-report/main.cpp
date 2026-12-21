@@ -15,6 +15,7 @@
 #include "aufilever.h"
 #include "augl.h"
 #include "auglobal.h"
+#include "auutil.h"
 //#include "aupatron.h"
 #include "auscdesign.h"
 #include "auscparts.h"
@@ -683,7 +684,7 @@ usage:
 		qDebug() << "  -standings - Produces only empire standings on stdout and flag images in the current folder.";
 		qDebug() << "  -avatars - Produces static avatar indexes, profiles and images in the current folder.";
 		qDebug() << "            Database hosts: AU_UNIVERSE_DB_HOST and AU_LOGIN_DB_HOST (default postgres).";
-		qDebug() << "            Database user: audog; password: AU_DB_PASSWORD (default Gold).";
+		qDebug() << "            Database user: audog; password: AU_DB_PASSWORD (required).";
 		qDebug() << "  -saveempire empireId - Saves an empire record to a file in the current folder, named empireId.emp.";
 		qDebug() << "  -saveitems atomId|stringId - Saves all item atoms subordinate to atomId, to a file in the current folder.";
 		qDebug() << "  -solo - Saves the data used to init the solo game.";
@@ -774,7 +775,13 @@ usage:
 		}
 		if(args.contains("-db"))
 			qDebug() << "dbUniverse hostName" << dbUniverse.hostName();
-		if(!dbUniverse.open("audog", qEnvironmentVariable("AU_DB_PASSWORD", "Gold")))
+		const QString dbPass = AuUtil::DatabasePassword();
+		if(dbPass.isEmpty())
+		{
+			qWarning("AU_DB_PASSWORD is not set; refusing to open database.");
+			exit(1);
+		}
+		if(!dbUniverse.open("audog", dbPass))
 		{
 			QSqlError er = dbUniverse.lastError();
 			QString sdv = er.driverText();
@@ -805,7 +812,7 @@ usage:
 		}
 		else if(args.contains("-acct"))
 		{
-			if(!dbLogin.open("audog", qEnvironmentVariable("AU_DB_PASSWORD", "Gold")))
+			if(!dbLogin.open("audog", dbPass))
 			{
 				QSqlError er = dbLogin.lastError();
 				QString sdv = er.driverText();
@@ -1009,7 +1016,7 @@ usage:
 			else if(args.contains("-restoreitems"))
 			{
 				int argidx = args.indexOf("-restoreitems");
-				if(argidx+1 < args.count() + 1)
+				if(argidx+2 < args.count())
 				{
 					QString sid = args[argidx+1];
 					AuId atomId;
@@ -1032,7 +1039,7 @@ usage:
 			else if(args.contains("-restoreseachests"))
 			{
 				int argidx = args.indexOf("-restoreseachests");
-				if(argidx+1 < args.count() + 1)
+				if(argidx+1 < args.count())
 				{
 					QString fileName = args[argidx+1];
 					report.RestoreSeaChests(dbUniverse, fileName);
@@ -2108,7 +2115,12 @@ void AuEmpireReport::ReportItem(QTextStream& so, const AuEmpireReportItem& item,
 
 	int flagHt = item.m_FlagSize.height();
 	int flagWid = item.m_FlagSize.width();
-	if(flagHt >= flagWid)
+	if(flagHt <= 0 || flagWid <= 0)
+	{
+		flagWid = flagSize;
+		flagHt = flagSize;
+	}
+	else if(flagHt >= flagWid)
 	{
 		flagWid = flagSize * flagWid / flagHt;
 		if(flagWid < 1)

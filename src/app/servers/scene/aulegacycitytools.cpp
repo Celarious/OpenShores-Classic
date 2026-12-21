@@ -514,9 +514,10 @@ void DtChatChannel::ProcessLegacyCitySurfaceRequest(const AuLegacyCityProtocol::
 
 bool DtChatChannel::LegacyCityAuthorized()
 {
-	if(!g_Au.IsLegacyGeneration() || !g_Au.IsSceneWorker() || !m_idPlayer || !m_confirmNum || UnitId().IsNull()) return false;
+	if(!g_Au.IsLegacyGeneration() || !g_Au.IsSceneWorker() || !m_idPlayer || !m_confirmNum ||
+			!AuUtil::IsValidSessionToken(m_SessionToken) || UnitId().IsNull()) return false;
 	AuId units[6]; ACCOUNT account; AuTime expiry;
-	if(!g_Au.IsPlayerLoggedIn(m_idPlayer, m_confirmNum, units, account, expiry)) return false;
+	if(!g_Au.IsPlayerLoggedIn(m_idPlayer, m_confirmNum, m_SessionToken, units, account, expiry)) return false;
 	for(const AuId& unit : units) if(unit == UnitId()) return true;
 	return false;
 }

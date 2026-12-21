@@ -181,6 +181,10 @@ void AuLoginCheck::ReadPacket(const QByteArray& ba)
 		}
 		break;
 
+	case DtLoginServer::P_Ok:
+		m_Result = 0;
+		break;
+
 	case DtLoginServer::P_AccountEmail:
 	case DtLoginServer::P_AccountPassword:
 	case DtLoginServer::P_AccountResetPass:
@@ -197,7 +201,6 @@ void AuLoginCheck::ReadPacket(const QByteArray& ba)
 	case DtLoginServer::P_LoginSteam:
 	case DtLoginServer::P_LoginSteamTest:
 	case DtLoginServer::P_Logout:	
-	case DtLoginServer::P_Ok:	
 	case DtLoginServer::P_QueryAccountAvatars:
 	case DtLoginServer::P_QueryAvatars:
 	case DtLoginServer::P_StatusQuery:	
@@ -207,6 +210,7 @@ void AuLoginCheck::ReadPacket(const QByteArray& ba)
 	case DtLoginServer::P_UnitDied:	
 	case DtLoginServer::P_UnitQuery:
 	case DtLoginServer::P_UnitTransfer:
+	case DtLoginServer::P_InternalPacket:
 		// Client should never get this packet type.
 		qWarning("AuLoginCheck::ReadPacket - ERROR! Unexpected packet type %d",
 				ptype);
@@ -223,15 +227,15 @@ void AuLoginCheck::ReadPacket(const QByteArray& ba)
 	}
 }
 
-void AuLoginCheck::ChangeEmail(const QString& acctName, const QByteArray& password, const QString& email) const
+bool AuLoginCheck::ChangeEmail(const QString& acctName, const QByteArray& password, const QString& email)
 {
+	m_Result = 1;
 	// Connect to the login server.
 	QTcpSocket tcpSocket;
 	tcpSocket.connectToHost(m_LoginServer, m_LoginPort);
-	tcpSocket.waitForConnected();
+	tcpSocket.waitForConnected(5000);
 	if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 	{
-		// Send player id and confirmation number.
 		QByteArray ba;
 		QDataStream out(&ba, QIODevice::WriteOnly);
 		out.setVersion(QDataStream::Qt_4_1);
@@ -241,16 +245,30 @@ void AuLoginCheck::ChangeEmail(const QString& acctName, const QByteArray& passwo
 		out << email;
 		AuUtil::WritePacketSize(tcpSocket, ba.size());
 		tcpSocket.write(ba);
-		tcpSocket.waitForBytesWritten();
+		tcpSocket.waitForBytesWritten(5000);
+
+		m_PacketSize = 0;
+		m_PacketSizeBytesLeft = 0;
+		tcpSocket.waitForReadyRead(5000);
+		while(tcpSocket.state() == QAbstractSocket::ConnectedState ||
+				tcpSocket.bytesAvailable())
+		{
+			RxData(tcpSocket);
+			if(m_Result == 0)
+				break;
+			if(tcpSocket.state() == QAbstractSocket::ConnectedState)
+				tcpSocket.waitForDisconnected(10);
+		}
 
 		// Close the tcp connection.
 		if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 		{
 			tcpSocket.disconnectFromHost();
 			if(tcpSocket.state() == QAbstractSocket::ConnectedState)
-				tcpSocket.waitForDisconnected();
+				tcpSocket.waitForDisconnected(5000);
 		}
 	}
+	return m_Result == 0;
 }
 
 // returns 0=success, 1=error
@@ -278,15 +296,25 @@ int AuLoginCheck::CreateAccount(const QString& acctName, const QByteArray& passw
 		//qDebug("AuLoginCheck::CreateAccount connected to %s:%d",
 				//(const char*)m_LoginServer, m_LoginPort);
 		// The connection attempt succeeded.
-		// Transmit the account info to the server and wait for a reply.
-		QByteArray ba;
-		QDataStream out(&ba, QIODevice::WriteOnly);
-		out.setVersion(QDataStream::Qt_4_1);
-		out << (quint8)DtLoginServer::P_AccountNew;
-		out << acctName;
-		out << password;
-		out << email;
-		out << (quint8)acctType;
+		// Transmit the authenticated account creation envelope to the server and wait for a reply.
+		QByteArray innerBa;
+		{
+			QDataStream out(&innerBa, QIODevice::WriteOnly);
+			out.setVersion(QDataStream::Qt_4_1);
+			out << (quint8)DtLoginServer::P_AccountNew;
+			out << acctName;
+			out << password;
+			out << email;
+			out << (quint8)acctType;
+		}
+		QByteArray ba = AuUtil::WrapInternalPacket((quint8)DtLoginServer::P_InternalPacket,
+				QByteArrayLiteral("login"), innerBa);
+		if(ba.isEmpty())
+		{
+			qWarning("AuLoginCheck::CreateAccount - AU_INTERNAL_SECRET is not set.");
+			tcpSocket.disconnectFromHost();
+			return 1;
+		}
 		AuUtil::WritePacketSize(tcpSocket, ba.size());
 		tcpSocket.write(ba);
 		tcpSocket.waitForBytesWritten();
@@ -315,15 +343,15 @@ int AuLoginCheck::CreateAccount(const QString& acctName, const QByteArray& passw
 	return m_Result;
 }
 
-void AuLoginCheck::ChangePassword(const QString& acctName, const QByteArray& password, const QByteArray& newPassword)
+bool AuLoginCheck::ChangePassword(const QString& acctName, const QByteArray& password, const QByteArray& newPassword)
 {
+	m_Result = 1;
 	// Connect to the login server.
 	QTcpSocket tcpSocket;
 	tcpSocket.connectToHost(m_LoginServer, m_LoginPort);
-	tcpSocket.waitForConnected();
+	tcpSocket.waitForConnected(5000);
 	if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 	{
-		// Send player id and confirmation number.
 		QByteArray ba;
 		QDataStream out(&ba, QIODevice::WriteOnly);
 		out.setVersion(QDataStream::Qt_4_1);
@@ -333,16 +361,30 @@ void AuLoginCheck::ChangePassword(const QString& acctName, const QByteArray& pas
 		out << newPassword;
 		AuUtil::WritePacketSize(tcpSocket, ba.size());
 		tcpSocket.write(ba);
-		tcpSocket.waitForBytesWritten();
+		tcpSocket.waitForBytesWritten(5000);
+
+		m_PacketSize = 0;
+		m_PacketSizeBytesLeft = 0;
+		tcpSocket.waitForReadyRead(5000);
+		while(tcpSocket.state() == QAbstractSocket::ConnectedState ||
+				tcpSocket.bytesAvailable())
+		{
+			RxData(tcpSocket);
+			if(m_Result == 0)
+				break;
+			if(tcpSocket.state() == QAbstractSocket::ConnectedState)
+				tcpSocket.waitForDisconnected(10);
+		}
 
 		// Close the tcp connection.
 		if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 		{
 			tcpSocket.disconnectFromHost();
 			if(tcpSocket.state() == QAbstractSocket::ConnectedState)
-				tcpSocket.waitForDisconnected();
+				tcpSocket.waitForDisconnected(5000);
 		}
 	}
+	return m_Result == 0;
 }
 
 void AuLoginCheck::ResetPassword(const QString& acctName)

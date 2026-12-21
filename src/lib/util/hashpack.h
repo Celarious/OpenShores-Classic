@@ -4,13 +4,15 @@
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
+#include "auutil.h"
 #include <QDataStream>
 #include <QFile>
 #include <QHash>
 
-// Uncompresses a byte array and returns the result.
+// Uncompresses a byte array using bounded streaming zlib inflate and returns the result.
 // 'bcomp' is the byte array to be uncompressed.
-inline const QByteArray AuUncompress(const QByteArray& bcomp, const char* file, int line, const QString& hint)
+inline const QByteArray AuUncompress(const QByteArray& bcomp, const char* file, int line, const QString& hint,
+		int maxOutputBytes = 256 * 1024 * 1024)
 {
 	if(bcomp.isEmpty())
 	{
@@ -18,7 +20,7 @@ inline const QByteArray AuUncompress(const QByteArray& bcomp, const char* file, 
 		return QByteArray();
 	}
 
-	QByteArray ba(qUncompress(bcomp));
+	QByteArray ba(AuUtil::UncompressBounded(bcomp, maxOutputBytes));
 	if(ba.isEmpty())
 		qWarning() << "error: AuUncompress failed" << bcomp.size() << "bytes input data" << file << "line" << line
 			<< "hint" << hint;
