@@ -20,10 +20,10 @@ const char* g_Version = "7";
 // NOTE: If you changed something in DtLoginServer, this is probably the version number you need to change.
 // At login, an error message appears on the client screen informing them when their software version is no longer compatible with
 // the server, so they must go download the latest software update.
-const char* g_LoginVersion = "b";
+const char* g_LoginVersion = "c";
 
 // SceneVersion must be changed if anything changes about the communication stream with the scene servers.
 // NOTE: If you changed something in an atom's communication stream, this is probably the version number you need to change.
 // At login, an error message appears on the client screen informing them when their software version is no longer compatible with
 // the server, so they must go download the latest software update.
-const char* g_SceneVersion = "2";
+const char* g_SceneVersion = "3";
