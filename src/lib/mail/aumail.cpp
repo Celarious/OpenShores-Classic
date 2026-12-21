@@ -26,9 +26,39 @@
 #include <QProgressBar>
 #include <QSplitter>
 #include <QTextBrowser>
+#include <QTextDocument>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QUrl>
+
+namespace
+{
+class SafePlainTextDocument : public QTextDocument
+{
+protected:
+	virtual QVariant loadResource(int /*type*/, const QUrl& /*name*/)
+	{
+		return QVariant();
+	}
+};
+
+// Converts legacy Qt-composed HTML mail bodies (already stored in the DB) to plain text
+// without loading any external/qrc resources, while leaving normal plain text untouched.
+QString LegacyMailHtmlToPlainText(const QString& text)
+{
+	if(text.contains("<!DOCTYPE HTML", Qt::CaseInsensitive) ||
+		text.startsWith("<b>Sent To:") ||
+		text.startsWith("<b>Forwarded From:") ||
+		text.startsWith("<html", Qt::CaseInsensitive))
+	{
+		SafePlainTextDocument doc;
+		doc.setHtml(text);
+		return doc.toPlainText();
+	}
+	return text;
+}
+}
 
 AuMail::AuMail(QWidget* parent) : QWidget(parent)
 {
@@ -767,16 +797,15 @@ void AuMail::MessageSelectionChanged()
 			{
 				m_idMessage = msg.m_id;
 				msgBody = g_Au.DecodeUTCStrings(msg.m_body);
-				isPlainTextMail = (msg.Type() == AuMailMsg::MSG_Mail ||
-						msg.Type() == AuMailMsg::MSG_CityDiplomaticMessage);
+				isPlainTextMail = (msg.Type() == AuMailMsg::MSG_Mail);
 			}
 		}
 	}
 
 	// Render player-authored mail as plain text to prevent Qt rich-text HTML injection;
-	// preserve HTML formatting for server-generated reports.
+	// preserve HTML formatting for server-generated reports (and escaped diplomatic mail).
 	if(isPlainTextMail)
-		m_MessageText->setPlainText(msgBody);
+		m_MessageText->setPlainText(LegacyMailHtmlToPlainText(msgBody));
 	else
 		m_MessageText->setHtml(msgBody);
 }
@@ -1310,6 +1339,12 @@ void AuMail::ForwardMessage()
 		m_idMessage = msg.m_id;
 		QString subject, body, findFW = msg.m_subject.left(4);
 		QString msgBody = msg.m_body;	// Leave UTC: strings for decoding by final recipient. g_Au.DecodeUTCStrings(msg.m_body);
+		if(Qt::mightBeRichText(msgBody))
+		{
+			SafePlainTextDocument doc;
+			doc.setHtml(msgBody);
+			msgBody = doc.toPlainText();
+		}
 		if(findFW == "FW: ")
 		{
 			subject = msg.m_subject;	// don't put the FW: on if there already is one.
@@ -1318,7 +1353,7 @@ void AuMail::ForwardMessage()
 		else
 		{
 			subject = "FW: " + msg.m_subject;
-			body = tr("<b>Forwarded From: %1</b><hr>").arg(msg.m_nameFrom) + msgBody;
+			body = tr("Forwarded From: %1\n---\n").arg(msg.m_nameFrom) + msgBody;
 		}
 
 		QList<AuContact> qlContacts;

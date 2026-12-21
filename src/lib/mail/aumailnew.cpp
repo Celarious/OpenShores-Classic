@@ -52,7 +52,8 @@ AuMailNew::AuMailNew(QWidget* parent, AuId idPerson, QList<AuContact>* qlContact
 	m_Subject->setText(subject);
 
 	m_Message = new QTextEdit(this);
-	m_Message->setText(body);
+	m_Message->setAcceptRichText(false);
+	m_Message->setPlainText(body);
 	connect(m_Message, SIGNAL(textChanged()), SLOT(MessageChanged()));
 
 	QGridLayout* lay = new QGridLayout;
@@ -111,7 +112,7 @@ void AuMailNew::SendClicked()
 
 	// Get the subject and body text.
 	QString subject = m_Subject->text();
-	QString body = m_Message->toHtml();
+	QString body = m_Message->toPlainText();
 
 	// SendBulkMail checks to see if there are multiple recipients.
 	// Calls SendMail if only one
@@ -128,7 +129,7 @@ void AuMailNew::SendClicked()
 	QString sTo = m_ToLabel->text();
 
 	// Prepend a salutation to the body for my CC'd copy.
-	QString myccbody = tr("<b>Sent To: ") + sTo + "</b><hr>" + body;
+	QString myccbody = tr("Sent To: %1\n---\n").arg(sTo) + body;
 	g_Au.SendMail(idPlayer, confirmNum, m_idPerson, charname, m_idPerson, AuMailMsg::MSG_Mail, subject, myccbody,
 			AuId(0), "", AuId(0), "", GALAXY_Count, AuPoint(0,0,0));
 
@@ -138,7 +139,7 @@ void AuMailNew::SendClicked()
 void AuMailNew::MessageChanged()
 {
 	// Disable the Send button if the body text will be truncated.
-	QString body = m_Message->toHtml();
+	QString body = m_Message->toPlainText();
 	QString bodyTruncated(body);
 	bodyTruncated.truncate(MAIL_MESSAGE_MAX_TEXT);
 	if(body != bodyTruncated)

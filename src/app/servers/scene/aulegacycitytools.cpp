@@ -466,7 +466,6 @@ void DtChatChannel::ReadLegacyCityPacket(const QByteArray& payload)
 	else if(!IsGameplay(request.action) && !LegacyScAuthorized(true)) reply.message = tr("Enable architect or programmer powers to use Legacy city test tools.");
 	else if(m_LastLegacyCityRequest.isValid() && m_LastLegacyCityRequest.elapsed() < 200)
 	{
-		reply.message = tr("Wait a moment before sending another city request.");
 		// A harmless transport retry must not switch off automatic site work.
 		reply.accepted = request.action == Contribute;
 	}
