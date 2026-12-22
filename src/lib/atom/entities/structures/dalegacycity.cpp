@@ -3719,19 +3719,12 @@ double DaLegacyCity::Runtime::AdjustTerrain(const DaWorldLL& world, double altit
 		altitudeMSL = siteAltitude;
 		++levelSites;
 		hideGrass = 1;
-		// DoesHideRocks/Shrubs/Trees 0x5a00d0/0x5a0180/0x5a0260.
-		// Military bases and guard towers override all three with true (0x169600).
-		const int industry = dev.industryId;
-		if(industry == 11 || industry == 12 || industry == 128)
-			hideRocks = hideShrubs = hideTrees = true;
-		else
-		{
-			if(industry != 50 && industry != 51 && industry != 113 && industry != 114) hideRocks = true;
-			if(industry != 20 && industry != 31 && industry != 51 && industry != 66
-				&& industry != 67 && industry != 113 && industry != 114) hideShrubs = true;
-			if(industry != 20 && industry != 30 && industry != 31 && industry != 32
-				&& industry != 113 && industry != 114) hideTrees = true;
-		}
+		// DpBldSite::AdjustAltMSL (0x593590) and DpBuilding::AdjustAltMSL (0x597380):
+		// every central paved footprint hides grass, shrubs and trees, and hides
+		// rocks for every building except mines (50) and wells (51).
+		hideShrubs = true;
+		hideTrees = true;
+		if(dev.industryId != 50 && dev.industryId != 51) hideRocks = true;
 		const int slot = AuLegacyBd::Geometry::SiteTextureSlot(dev.materialId, dev.constructed && dev.components.isEmpty());
 		if(slot >= 0) pavementType = WORLDTEX_TYPE(slot);
 	}
@@ -3795,9 +3788,8 @@ void DaLegacyCity::UpdateSiteTerrain(AuAtomRenderInfo& ari, bool removed)
 	m_Runtime->terrainDrawRevision = removed ? 0 : m_Runtime->terrainRevision;
 	m_Runtime->renderedCrops = removed ? CropSelections() : crops;
 	lock.unlock();
-	// A worker started before construction/extension must not publish its old
-	// room mask after BuildingChanged requests a fresh distribution.
-	if(!dirty.isEmpty()) ari.mm.DeleteRockModel(world->Id());
+	// LegacyCityTerrainChanged discards in-flight flora/rock workers via
+	// DaWorldLL::BuildingChanged before requesting fresh distributions.
 	QVector<AuTerrainFootprint> footprints;
 	footprints.reserve(dirty.size());
 	for(const auto& site : dirty)

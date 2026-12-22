@@ -990,11 +990,23 @@ void AuLegacyCityLabor::ReceiveReply(QByteArray payload)
 		Submit(request);
 	}
 	UpdateControls();
-	if(reply.action == AuLegacyCityProtocol::ConstructionList && isVisible() && m_StudioCityId)
+	if(isVisible() && (reply.action == AuLegacyCityProtocol::ConstructionList
+		|| reply.action == AuLegacyCityProtocol::Contribute))
 	{
-		AuLegacyCityProtocol::Request request; request.action = AuLegacyCityProtocol::StudioState;
-		request.cityId = m_StudioCityId; request.developmentId = m_StudioDevelopmentId;
-		QueueStudioRequest(request);
+		if(m_StudioCityId)
+		{
+			AuLegacyCityProtocol::Request request; request.action = AuLegacyCityProtocol::StudioState;
+			request.cityId = m_StudioCityId; request.developmentId = m_StudioDevelopmentId;
+			QueueStudioRequest(request);
+		}
+		else if(const auto* entry = Selected())
+		{
+			// Synchronize economy and bank refreshes off the occupied-site poll
+			// so they stay staggered behind it and avoid the shared 200ms gate.
+			m_Manufacture->Refresh();
+			if(entry->completedLevels && (entry->industryId == 100 || entry->industryId == 123))
+				m_Bank->Refresh();
+		}
 	}
 }
 
@@ -1040,9 +1052,6 @@ void AuLegacyCityLabor::UpdateControls()
 	// pending requests must not disable the whole building interface.
 	m_Studio->setEnabled(designStudio);
 	m_Manufacture->SetTarget(entry && !designStudio ? entry->cityId : 0, entry && !designStudio ? entry->developmentId : 0);
-	// Hidden production pages still receive the occupied site's snapshot.
-	// This also discovers processes when the server initializes a new level.
-	if(online && entry && !designStudio && !m_Manufacture->isVisible()) m_Manufacture->Refresh();
 	QString name;
 	if(entry)
 	{

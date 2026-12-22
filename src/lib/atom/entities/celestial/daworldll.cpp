@@ -9588,7 +9588,10 @@ void DaWorldLL::BuildingChanged(const AuMatrix4x4& bldM, double radius, AuGLMode
 {
 	Q_UNUSED(bldM);
 	Q_UNUSED(radius);
-	Q_UNUSED(mm);
+	// Discard any in-flight flora/rock workers cloned before this terrain change
+	// so they cannot overwrite freshly invalidated viewer state when they finish.
+	mm.DeleteFloraModel(Id());
+	mm.DeleteRockModel(Id());
 	ClearMaps();
 }
 

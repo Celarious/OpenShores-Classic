@@ -30,7 +30,7 @@ private:
 	QLabel *m_Balances, *m_Message, *m_AmountLabel;
 	QLineEdit* m_Amount;
 	QPushButton *m_Deposit, *m_Withdraw, *m_Borrow, *m_Repay, *m_SetCapital, *m_ClaimRewards;
-	QTimer *m_Timer, *m_Timeout, *m_DeferredTimer;
+	QTimer *m_Timeout, *m_DeferredTimer;
 	void Submit(AuLegacyCityProtocol::Action action);
 	void SendRequest(const AuLegacyCityProtocol::Request& request);
 	void ReceiveReply(QByteArray payload);

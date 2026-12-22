@@ -457,7 +457,6 @@ AuLegacyCityManufacture::AuLegacyCityManufacture(QWidget* parent) : QWidget(pare
 	connect(m_Timer, &QTimer::timeout, this, [this]() {
 		for(auto* panel : m_Panels) if(panel->isVisible()) panel->UpdateCountdown();
 		if(m_SpacecraftPanel->isVisible()) m_SpacecraftPanel->UpdateCountdown();
-		Refresh();
 	});
 	connect(m_Timeout, &QTimer::timeout, this, [this]() {
 		m_PendingToken = 0; m_DeferredTimer->stop(); m_DeferredRequests.clear();
@@ -567,10 +566,10 @@ void AuLegacyCityManufacture::ReceiveReply(QByteArray payload)
 		// edits that have not been sent; apply every process snapshot below.
 		m_DeferredTimer->start();
 	}
-	if(!reply.message.isEmpty() && !reply.hasEconomy) return;
+	if(!reply.hasEconomy) return;
 	const auto* catalogue = AuLegacyCityCatalogue::BuiltIn();
 	AuLegacyCity::ProductionState state; QString error;
-	if(!catalogue || !reply.hasEconomy || reply.selectedCity != m_CityId || reply.selectedDevelopment != m_DevelopmentId
+	if(!catalogue || reply.selectedCity != m_CityId || reply.selectedDevelopment != m_DevelopmentId
 		|| !AuLegacyCity::DecodeProductionState(*catalogue, reply.production, state, error))
 	{ for(auto* panel : m_Panels) panel->hide(); m_SpacecraftPanel->hide(); SetAvailable(false); return; }
 	std::sort(state.processes.begin(), state.processes.end(), [](const AuLegacyCity::ProductionProcess& a,
@@ -621,7 +620,7 @@ void AuLegacyCityManufacture::ResetTransport()
 
 void AuLegacyCityManufacture::showEvent(QShowEvent* event)
 {
-	QWidget::showEvent(event); m_Timer->start(); Refresh();
+	QWidget::showEvent(event); m_Timer->start();
 }
 
 void AuLegacyCityManufacture::hideEvent(QHideEvent* event)
@@ -634,7 +633,7 @@ bool AuLegacyCityManufacture::eventFilter(QObject* object, QEvent* event)
 {
 	if(object == m_SpacecraftPage)
 	{
-		if(event->type() == QEvent::Show) { m_Timer->start(); Refresh(); }
+		if(event->type() == QEvent::Show) m_Timer->start();
 		else if(event->type() == QEvent::Hide && !isVisible()) m_Timer->stop();
 	}
 	return QWidget::eventFilter(object, event);

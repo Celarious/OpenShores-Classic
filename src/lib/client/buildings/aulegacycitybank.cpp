@@ -45,10 +45,8 @@ AuLegacyCityBank::AuLegacyCityBank(QWidget* parent) : QWidget(parent)
 	connect(m_SetCapital, &QPushButton::clicked, this, [this]() { Submit(AuLegacyCityProtocol::SetEmpireCapital); });
 	connect(m_ClaimRewards, &QPushButton::clicked, this, [this]() { Submit(AuLegacyCityProtocol::BankClaimReward); });
 	connect(m_Amount, &QLineEdit::textChanged, this, [this](const QString&) { UpdateControls(); });
-	m_Timer = new QTimer(this); m_Timer->setInterval(1000);
 	m_Timeout = new QTimer(this); m_Timeout->setSingleShot(true); m_Timeout->setInterval(60000);
 	m_DeferredTimer = new QTimer(this); m_DeferredTimer->setSingleShot(true); m_DeferredTimer->setInterval(250);
-	connect(m_Timer, &QTimer::timeout, this, &AuLegacyCityBank::Refresh);
 	connect(m_Timeout, &QTimer::timeout, this, [this]() {
 		m_PendingToken = 0; m_DeferredTimer->stop(); m_DeferredRequests.clear();
 		m_Message->setText(tr("No server response from the bank."));
@@ -171,7 +169,7 @@ void AuLegacyCityBank::ResetTransport()
 }
 
 void AuLegacyCityBank::showEvent(QShowEvent* event)
-{ QWidget::showEvent(event); m_Timer->start(); Refresh(); }
+{ QWidget::showEvent(event); }
 
 void AuLegacyCityBank::hideEvent(QHideEvent* event)
-{ m_Timer->stop(); QWidget::hideEvent(event); }
+{ QWidget::hideEvent(event); }
