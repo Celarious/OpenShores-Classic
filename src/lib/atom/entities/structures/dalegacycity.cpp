@@ -4038,7 +4038,7 @@ bool DaLegacyCity::BeginConstruction(DaPerson& person, quint8 industry, quint8 p
 	// LockTestBuildLocation 0x5264d0 permits actors, vehicles and spacecraft
 	// within a new construction site; only development overlaps are tested here.
 	DaAtomList peers; world->ListNormalSubatoms(peers);
-	bool adjacent = industry == 1 || category == 15 || category == 16;
+	bool adjacent = industry == 1 || dev.IsLandscaper() || category == 15 || category == 16;
 	int baseFlagsInZone=0;
 	const int resourceZone=world->ResourceZone(location.Longitude());
 	for(auto* peer : peers)

@@ -9,11 +9,11 @@ header('Cache-Control: no-store');
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="stylesheet" href="/styles.css">
     <script src="/server-status.js" defer></script>
-    <title>OpenShores</title>
+    <title>ClassicShores</title>
 </head>
 <body>
     <main>
-        <h1>OpenShores</h1>
+        <h1>ClassicShores</h1>
         <div class="home-panels">
             <section>
                 <h2>Server status</h2>

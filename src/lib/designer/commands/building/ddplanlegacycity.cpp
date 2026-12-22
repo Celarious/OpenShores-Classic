@@ -1165,10 +1165,12 @@ void DdPlanLegacyCity::RenderSiteCursor(const AuMatrix4x4& projection, const AuM
 	if(m_ConflictWorld == world->Id().GetID()) sitePerimeters = m_ConflictingPerimeters;
 	AuLegacyCity::Development selected;
 	selected.industryId = m_Request.industryId; selected.constructionProcessId = m_Request.processId;
-	if(m_Request.action == AuLegacyCityProtocol::Build && selected.IsLandscaper())
+	const bool placingLandscaper = selected.IsLandscaper();
+	if(m_Request.action == AuLegacyCityProtocol::Build && selected.industryId == 2 && !roadSwap)
 	{
-		// Show existing grades and vegetation work before the first click and
-		// while dragging. These are reference outlines, not placement blockers.
+		// Show existing roads when placing roads, or existing grades/vegetation
+		// work of the same type when landscaping. These are reference outlines,
+		// not placement blockers.
 		DaAtomList cities; world->ListNormalSubatoms(cities);
 		for(const auto* atom : cities)
 			if(const auto* city = dynamic_cast<const DaLegacyCity*>(atom))
@@ -1177,7 +1179,9 @@ void DdPlanLegacyCity::RenderSiteCursor(const AuMatrix4x4& projection, const AuM
 				const auto state = city->Snapshot();
 				for(const auto& existing : state.developments)
 				{
-					if(existing.demolished || !existing.IsLandscaper()) continue;
+					if(existing.demolished || existing.industryId != 2) continue;
+					if(placingLandscaper ? existing.constructionProcessId != selected.constructionProcessId
+						: existing.IsLandscaper()) continue;
 					const AuPoint center = world->LocOfLL(existing.location, existing.altitudeMSL);
 					const double range = g_Au.DetailedTerrainRangeFt()
 						+ (existing.roadLengthMeters + existing.roadWidthMeters) * FeetPerMeter() / 2;

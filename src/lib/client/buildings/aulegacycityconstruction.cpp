@@ -450,7 +450,7 @@ void AuLegacyCityConstruction::DescribeRecipe()
 	if(blueprint && process->stackLimit >= 32)
 		levels += tr(" (blueprint maximum %1)").arg(blueprint->constructionLevels);
 	m_Levels->setText(tr("Levels %1").arg(levels));
-	m_Terrain->setText(tr("Terrain <b>%1</b>").arg(TerrainDescription(process->terrain)));
+	m_Terrain->setText(tr("Terrain <b>%1</b>").arg(process->id.value == 5 ? tr("Land or Sea Bottom") : TerrainDescription(process->terrain)));
 	QMap<quint16, quint32> materials;
 	for(const auto& requirement : catalogue->ConstructionRequirements(process->id, AuLegacyCity::CommodityId(material), environment))
 		if(requirement.effect == CE_Required) materials[requirement.commodity.value] += requirement.quantity;

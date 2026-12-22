@@ -252,7 +252,7 @@ def main() -> None:
             "image": settings["SERVER_IMAGE"],
             "pull_policy": "never",
             "restart": "unless-stopped",
-            "stop_grace_period": "60s",
+            "stop_grace_period": "240s",
             "working_dir": "/var/lib/openshores",
             "cap_drop": ["ALL"],
             "security_opt": ["no-new-privileges:true"],
