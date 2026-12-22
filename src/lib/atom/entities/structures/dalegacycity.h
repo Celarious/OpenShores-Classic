@@ -80,6 +80,7 @@ public:
 	// Stable terrain-only fingerprint; economy and inventory do not affect it.
 	QByteArray TerrainCacheKey() const;
 	void AddRoadPaint(const DaWorldLL& world, QList<AuGlobeTriAltVegNPave>& triangles) const;
+	static void AddRoadPaint(const DaWorldLL& world, const DaAtomList& atoms, QList<AuGlobeTriAltVegNPave>& triangles);
 	// Airport perimeter candidates and completed slab landing sites, in the world's frame.
 	void AirportTerminalLandingSpots(QList<AuPoint>& spots) const;
 	AuPoint FindSpacecraftLandingSite(const DaVessel& ship) const;

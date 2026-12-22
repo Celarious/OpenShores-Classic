@@ -1089,8 +1089,12 @@ public:
 	// Rendering only, not part of the terrain cache format. Coordinates share
 	// one road frame per triangle: lateral feet, along feet, signed length
 	// (negative for slabs), signed half width (negative for asphalt).
-	// Zero width means no road paint.
+	// Zero width means no road paint. RoadPaint2 holds a crossing road/slab
+	// frame (or hub tangent offset + radius), and RoadJunction encodes the
+	// junction mode and arm/corner parameters.
 	QVector4D m_RoadPaint[3];
+	QVector4D m_RoadPaint2[3];
+	QVector4D m_RoadJunction[3];
 	double m_RoadPaintDistance = std::numeric_limits<double>::max();
 
 public:

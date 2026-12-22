@@ -271,7 +271,7 @@ class AuGlobeModelTri : public AuRunnable
 {
 private:
 	QList<AuGlobeTriAltVegNPave>		m_GlobeTris;			// Globe surface triangles.
-	QVector<GLfloat>					m_PreparedVerts;		// Interleaved pos(4), normal(4), tex(4), paveCity(2), [roadPaint(4)].
+	QVector<GLfloat>					m_PreparedVerts;		// Interleaved pos(4), normal(4), tex(4), paveCity(2), [roadPaint(4), roadPaint2(4), roadJunction(4)].
 	QVector<GLuint>						m_PreparedIndices;
 	AuPoint								m_PreparedBoundsMin;
 	AuPoint								m_PreparedBoundsMax;

@@ -3828,7 +3828,7 @@ void AuGlobeModelTri::PrepareIndexedTriMesh(bool legacyRoadPaint)
 
 	struct TriVertKey
 	{
-		GLfloat v[18];
+		GLfloat v[26];
 		bool operator==(const TriVertKey& o) const { return !std::memcmp(v, o.v, sizeof v); }
 	};
 	struct TriVertHash
@@ -3839,7 +3839,7 @@ void AuGlobeModelTri::PrepareIndexedTriMesh(bool legacyRoadPaint)
 	const int triCount = m_GlobeTris.count();
 	const float fMinHeight = m_WorldRadius + m_MinAltMSL;
 	const float altRange = m_MaxAltMSL - m_MinAltMSL;
-	const int floatStride = legacyRoadPaint ? 18 : 14;
+	const int floatStride = legacyRoadPaint ? 26 : 14;
 
 	m_PreparedLegacyRoadPaint = legacyRoadPaint;
 	std::unordered_map<TriVertKey, GLuint, TriVertHash> seen;
@@ -3850,7 +3850,8 @@ void AuGlobeModelTri::PrepareIndexedTriMesh(bool legacyRoadPaint)
 	m_PreparedVerts.reserve((triCount / 2 + 128) * floatStride);
 	m_PreparedIndices.reserve(triCount * 3);
 
-	auto addVert = [&](const AuGlobeVertAltVegNPave& vert, const QVector4D& roadPaint) -> GLuint
+	auto addVert = [&](const AuGlobeVertAltVegNPave& vert, const QVector4D& roadPaint,
+		const QVector4D& roadPaint2, const QVector4D& roadJunction) -> GLuint
 	{
 		const TriVertKey key = {{
 			CleanZeroFloat(static_cast<GLfloat>(vert.m_Loc.x)),
@@ -3872,7 +3873,15 @@ void AuGlobeModelTri::PrepareIndexedTriMesh(bool legacyRoadPaint)
 			legacyRoadPaint ? CleanZeroFloat(roadPaint.x()) : 0.f,
 			legacyRoadPaint ? CleanZeroFloat(roadPaint.y()) : 0.f,
 			legacyRoadPaint ? CleanZeroFloat(roadPaint.z()) : 0.f,
-			legacyRoadPaint ? CleanZeroFloat(roadPaint.w()) : 0.f
+			legacyRoadPaint ? CleanZeroFloat(roadPaint.w()) : 0.f,
+			legacyRoadPaint ? CleanZeroFloat(roadPaint2.x()) : 0.f,
+			legacyRoadPaint ? CleanZeroFloat(roadPaint2.y()) : 0.f,
+			legacyRoadPaint ? CleanZeroFloat(roadPaint2.z()) : 0.f,
+			legacyRoadPaint ? CleanZeroFloat(roadPaint2.w()) : 0.f,
+			legacyRoadPaint ? CleanZeroFloat(roadJunction.x()) : 0.f,
+			legacyRoadPaint ? CleanZeroFloat(roadJunction.y()) : 0.f,
+			legacyRoadPaint ? CleanZeroFloat(roadJunction.z()) : 0.f,
+			legacyRoadPaint ? CleanZeroFloat(roadJunction.w()) : 0.f
 		}};
 		auto it = seen.find(key);
 		if(it != seen.end())
@@ -3904,9 +3913,9 @@ void AuGlobeModelTri::PrepareIndexedTriMesh(bool legacyRoadPaint)
 
 	for(QList<AuGlobeTriAltVegNPave>::const_iterator vi = m_GlobeTris.cbegin(); vi != m_GlobeTris.cend(); ++vi)
 	{
-		m_PreparedIndices.append(addVert((*vi).m_Vert0, (*vi).m_RoadPaint[0]));
-		m_PreparedIndices.append(addVert((*vi).m_Vert1, (*vi).m_RoadPaint[1]));
-		m_PreparedIndices.append(addVert((*vi).m_Vert2, (*vi).m_RoadPaint[2]));
+		m_PreparedIndices.append(addVert((*vi).m_Vert0, (*vi).m_RoadPaint[0], (*vi).m_RoadPaint2[0], (*vi).m_RoadJunction[0]));
+		m_PreparedIndices.append(addVert((*vi).m_Vert1, (*vi).m_RoadPaint[1], (*vi).m_RoadPaint2[1], (*vi).m_RoadJunction[1]));
+		m_PreparedIndices.append(addVert((*vi).m_Vert2, (*vi).m_RoadPaint[2], (*vi).m_RoadPaint2[2], (*vi).m_RoadJunction[2]));
 	}
 
 	m_GlobeTris.clear();
@@ -3923,10 +3932,10 @@ AuGLTriVAO AuGlobeModelTri::VAO(AuOpenGLFunctions& GLf)
 
 	if(!m_VAO.VAO() && !m_PreparedIndices.isEmpty())
 	{
-		const int floatStride = m_PreparedLegacyRoadPaint ? 18 : 14;
+		const int floatStride = m_PreparedLegacyRoadPaint ? 26 : 14;
 		const GLuint vertices = static_cast<GLuint>(m_PreparedVerts.size() / floatStride);
 		const GLsizei byteStride = static_cast<GLsizei>(floatStride * sizeof(GLfloat));
-		m_VAO.CreateGL(GLf, vertices, m_PreparedLegacyRoadPaint ? 5 : 4);
+		m_VAO.CreateGL(GLf, vertices, m_PreparedLegacyRoadPaint ? 7 : 4);
 		if(m_PreparedBoundsValid)
 			m_VAO.SetBounds(m_PreparedBoundsMin, m_PreparedBoundsMax);
 
@@ -3939,7 +3948,11 @@ AuGLTriVAO AuGlobeModelTri::VAO(AuOpenGLFunctions& GLf)
 		GLf.glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, byteStride, reinterpret_cast<const void*>(8 * sizeof(GLfloat)));
 		GLf.glVertexAttribPointer(3, 2, GL_FLOAT, GL_FALSE, byteStride, reinterpret_cast<const void*>(12 * sizeof(GLfloat)));
 		if(m_PreparedLegacyRoadPaint)
+		{
 			GLf.glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, byteStride, reinterpret_cast<const void*>(14 * sizeof(GLfloat)));
+			GLf.glVertexAttribPointer(5, 4, GL_FLOAT, GL_FALSE, byteStride, reinterpret_cast<const void*>(18 * sizeof(GLfloat)));
+			GLf.glVertexAttribPointer(6, 4, GL_FLOAT, GL_FALSE, byteStride, reinterpret_cast<const void*>(22 * sizeof(GLfloat)));
+		}
 
 		GLf.glBindBuffer(GL_ARRAY_BUFFER, 0);
 		m_VAO.DeselectGL();
@@ -4026,8 +4039,7 @@ void AuGlobeModelTri::run()
 			if(g_Au.IsLegacyGeneration() && !m_Killed)
 			{
 				DaAtomList cities; clonedWorld->ListNormalSubatoms(cities);
-				for(const auto* atom : cities)
-					if(const auto* city = dynamic_cast<const DaLegacyCity*>(atom)) city->AddRoadPaint(*clonedWorld, m_GlobeTris);
+				DaLegacyCity::AddRoadPaint(*clonedWorld, cities, m_GlobeTris);
 			}
 			if(!m_Killed && !m_GlobeTris.isEmpty())
 				PrepareIndexedTriMesh(g_Au.IsLegacyGeneration());

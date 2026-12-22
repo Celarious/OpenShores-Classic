@@ -361,7 +361,7 @@ static void LoadLegacyTerrainShaders()
 		const int end = shader.indexOf("\n\t// ", start + 4) + 1;
 		if(start < 0 || end <= start) continue;
 		shader.replace(start, end - start, block);
-		shader.replace("#version 150", "#version 150\nin vec4 vertRoadPaint;");
+		shader.replace("#version 150", "#version 150\nin vec4 vertRoadPaint;\nin vec4 vertRoadPaint2;\nin vec4 vertRoadJunction;");
 		s_GLSLProgramSrc.insert(QStringLiteral("Legacy") + fileName, qCompress(shader));
 	}
 	const char* vertices[] = {"TerrainLit.v.glsl", "TerrainLitFlora.v.glsl", "RingworldTerrainLitFlora.v.glsl"};
@@ -371,8 +371,8 @@ static void LoadLegacyTerrainShaders()
 		QFile source(QStringLiteral(":/legacy-surface-shaders/") + fileName);
 		if(!source.open(QIODevice::ReadOnly)) continue;
 		QByteArray shader = source.readAll().replace("\r\n", "\n");
-		shader.replace("#version 150", "#version 150\nin vec4 roadPaint;\nout vec4 vertRoadPaint;");
-		shader.replace("void main()\n{", "void main()\n{\n\tvertRoadPaint = roadPaint;");
+		shader.replace("#version 150", "#version 150\nin vec4 roadPaint;\nin vec4 roadPaint2;\nin vec4 roadJunction;\nout vec4 vertRoadPaint;\nout vec4 vertRoadPaint2;\nout vec4 vertRoadJunction;");
+		shader.replace("void main()\n{", "void main()\n{\n\tvertRoadPaint = roadPaint;\n\tvertRoadPaint2 = roadPaint2;\n\tvertRoadJunction = roadJunction;");
 		s_GLSLProgramSrc.insert(QStringLiteral("Legacy") + fileName, qCompress(shader));
 	}
 }
@@ -5020,7 +5020,12 @@ void AuGLSLTerrainLit::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOpt& opt
 	m_GLf->glBindAttribLocation(m_Program, 1, "normal");
 	m_GLf->glBindAttribLocation(m_Program, 2, "texCoordAltVeg");
 	m_GLf->glBindAttribLocation(m_Program, 3, "paveCity");
-	if(m_PavementCount == 18) m_GLf->glBindAttribLocation(m_Program, 4, "roadPaint");
+	if(m_PavementCount == 18)
+	{
+		m_GLf->glBindAttribLocation(m_Program, 4, "roadPaint");
+		m_GLf->glBindAttribLocation(m_Program, 5, "roadPaint2");
+		m_GLf->glBindAttribLocation(m_Program, 6, "roadJunction");
+	}
 
 	// Bind user defined 'out' variable to data buffer.
 	m_GLf->glBindFragDataLocation(m_Program, 0, "fragColor");
@@ -5153,7 +5158,12 @@ void AuGLSLTerrainLitFlora::Build(AuOpenGLFunctions& GLf, const AuGLSLProgramOpt
 	m_GLf->glBindAttribLocation(m_Program, 1, "normal");
 	m_GLf->glBindAttribLocation(m_Program, 2, "texCoordAltVeg");
 	m_GLf->glBindAttribLocation(m_Program, 3, "paveCity");
-	if(m_PavementCount == 18) m_GLf->glBindAttribLocation(m_Program, 4, "roadPaint");
+	if(m_PavementCount == 18)
+	{
+		m_GLf->glBindAttribLocation(m_Program, 4, "roadPaint");
+		m_GLf->glBindAttribLocation(m_Program, 5, "roadPaint2");
+		m_GLf->glBindAttribLocation(m_Program, 6, "roadJunction");
+	}
 
 	// Bind user defined 'out' variable to data buffer.
 	m_GLf->glBindFragDataLocation(m_Program, 0, "fragColor");
@@ -5292,7 +5302,12 @@ void AuGLSLRingworldTerrainLitFlora::Build(AuOpenGLFunctions& GLf, const AuGLSLP
 	m_GLf->glBindAttribLocation(m_Program, 1, "normal");
 	m_GLf->glBindAttribLocation(m_Program, 2, "texCoordAltVeg");
 	m_GLf->glBindAttribLocation(m_Program, 3, "paveCity");
-	if(m_PavementCount == 18) m_GLf->glBindAttribLocation(m_Program, 4, "roadPaint");
+	if(m_PavementCount == 18)
+	{
+		m_GLf->glBindAttribLocation(m_Program, 4, "roadPaint");
+		m_GLf->glBindAttribLocation(m_Program, 5, "roadPaint2");
+		m_GLf->glBindAttribLocation(m_Program, 6, "roadJunction");
+	}
 
 	// Bind user defined 'out' variable to data buffer.
 	m_GLf->glBindFragDataLocation(m_Program, 0, "fragColor");

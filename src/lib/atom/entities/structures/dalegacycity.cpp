@@ -2629,65 +2629,898 @@ bool DaLegacyCity::BlocksWildAnimalSpawn(const DaWorldLL& world, const AuGlobeLL
 	return false;
 }
 
-void DaLegacyCity::AddRoadPaint(const DaWorldLL& world, QList<AuGlobeTriAltVegNPave>& triangles) const
+namespace
 {
-	if(!g_Au.IsLegacyGeneration() || IsDead()) return;
-	QMutexLocker lock(&m_Runtime->lock); m_Runtime->EnsureSites(*this, world);
-	QVector<const Runtime::Site*> roads;
-	for(const auto& site : m_Runtime->sites)
+struct LegacyRoadPaintSite
+{
+	AuMatrix4x4 placement;
+	AuMatrix4x4 inverse;
+	AuPoint center;
+	AuPoint dir;
+	AuPoint right;
+	double altitudeMSL;
+	double halfWidth;
+	double halfLength;
+	double radius;
+	bool isAsphalt;
+	bool isSlab;
+};
+
+struct LegacyRoadAxis
+{
+	AuMatrix4x4 placement;
+	AuMatrix4x4 inverse;
+	AuPoint center;
+	AuPoint dir;
+	AuPoint right;
+	double altitudeMSL;
+	double halfWidth;
+	double halfLength;
+	double yShift;			// Added to local.y in base inverse frame so y spans [-halfLength, +halfLength].
+	double radius;
+	QVector<int> members;	// Indices into street list.
+
+	AuPoint LocalPoint(const AuPoint& worldPos) const
 	{
-		const auto& dev = site.state;
-		if(dev.industryId == 2 && !dev.demolished && dev.constructed && dev.components.isEmpty()
-			&& (dev.constructionProcessId == 3 || dev.constructionProcessId == 4)) roads.append(&site);
+		AuPoint p = inverse.Project(worldPos);
+		p.y += yShift;
+		return p;
 	}
-	if(roads.isEmpty()) return;
-	for(auto& triangle : triangles)
+
+	AuPoint WorldPoint(double lx, double ly) const
 	{
-		const AuPoint positions[] = {triangle.m_Vert0.m_Loc, triangle.m_Vert1.m_Loc, triangle.m_Vert2.m_Loc};
-		const AuPoint center = (positions[0] + positions[1] + positions[2]) / 3;
+		return placement.Project(AuPoint(lx, ly - yShift, 0));
+	}
+};
+
+struct LegacyRoadCrossing
+{
+	int axisA;
+	int axisB;
+	AuPoint worldP;
+	double altitudeMSL;
+	double yP_A;			// Centered along axisA [-halfLength, +halfLength].
+	double yP_B;			// Centered along axisB [-halfLength, +halfLength].
+	double sinAngle;
+	double cosAngle;
+	double halfCutA;
+	double halfCutB;
+	double maxHalfWidth;
+};
+
+struct LegacyRoadPairJunction
+{
+	int axisA;
+	int axisB;
+	int mode;				// 1=crosswalk, 2=L-corner
+	AuPoint worldP;
+	double altitudeMSL;
+	double yP_A;
+	double yP_B;
+	double spanA;			// Max |yA - yP_A| covering intersection + crosswalk margin.
+	double spanB;			// Max |yB - yP_B| covering intersection + crosswalk margin.
+	double zoneRadius;
+	float paramA;			// Mode 1: arm flags (0..3). Mode 2: signed corner y along A.
+	float paramB;			// Mode 1: arm flags (0..3). Mode 2: signed corner y along B.
+};
+
+struct LegacyRoadHub
+{
+	AuPoint center;
+	AuMatrix4x4 inverse;
+	double altitudeMSL;
+	double radius;
+	QVector<int> axes;
+	QVector<int> armFlags;	// Per-axis flags: 1=neg-y arm, 2=pos-y arm, 3=both.
+	QVector<float> yHub;	// Hub projection along each axis [0..2*halfLength].
+};
+
+struct LegacyRoadSlabJunction
+{
+	int axis;
+	int slab;
+};
+
+bool RectsOverlap2D(double cx, double cy, double ux, double uy, double rx, double ry,
+	double hwB, double hlB, double hwA, double hlA)
+{
+	if(std::abs(cx) > hwA + std::abs(rx) * hwB + std::abs(ux) * hlB) return false;
+	if(std::abs(cy) > hlA + std::abs(ry) * hwB + std::abs(uy) * hlB) return false;
+	if(std::abs(cx * rx + cy * ry) > hwB + std::abs(rx) * hwA + std::abs(ry) * hlA) return false;
+	if(std::abs(cx * ux + cy * uy) > hlB + std::abs(ux) * hwA + std::abs(uy) * hlA) return false;
+	return true;
+}
+
+bool SegmentIntersectsRect2D(double x0, double y0, double x1, double y1, double hw, double hl)
+{
+	double t0 = 0.0, t1 = 1.0;
+	const double dx = x1 - x0, dy = y1 - y0;
+	const double p[4] = {-dx, dx, -dy, dy};
+	const double q[4] = {x0 + hw, hw - x0, y0 + hl, hl - y0};
+	for(int i = 0; i < 4; ++i)
+	{
+		if(std::abs(p[i]) < 1e-9)
+		{
+			if(q[i] < 0.0) return false;
+		}
+		else
+		{
+			const double r = q[i] / p[i];
+			if(p[i] < 0.0) { if(r > t1) return false; if(r > t0) t0 = r; }
+			else { if(r < t0) return false; if(r < t1) t1 = r; }
+		}
+	}
+	return t0 <= t1;
+}
+
+double PointToBoxDistance2(const AuPoint& p, const AuPoint& boxMin, const AuPoint& boxMax)
+{
+	const double dx = p.x < boxMin.x ? (boxMin.x - p.x) : (p.x > boxMax.x ? (p.x - boxMax.x) : 0.0);
+	const double dy = p.y < boxMin.y ? (boxMin.y - p.y) : (p.y > boxMax.y ? (p.y - boxMax.y) : 0.0);
+	const double dz = p.z < boxMin.z ? (boxMin.z - p.z) : (p.z > boxMax.z ? (p.z - boxMax.z) : 0.0);
+	return dx * dx + dy * dy + dz * dz;
+}
+
+bool AxisMaterialIsAsphalt(const LegacyRoadAxis& axis, const QVector<LegacyRoadPaintSite>& streets,
+	const DaWorldLL& world, const AuGlobeLL& midLL)
+{
+	if(axis.members.size() == 1) return streets.at(axis.members.at(0)).isAsphalt;
+	bool asphalt = streets.at(axis.members.at(0)).isAsphalt;
+	double bestDist2 = std::numeric_limits<double>::max();
+	for(int m = 0; m < axis.members.size(); ++m)
+	{
+		const LegacyRoadPaintSite& seg = streets.at(axis.members.at(m));
+		const AuPoint loc = seg.inverse.Project(world.LocOfLL(midLL, seg.altitudeMSL));
+		const double px = qMax(0.0, std::abs(loc.x) - seg.halfWidth);
+		const double py = qMax(0.0, std::abs(loc.y) - seg.halfLength);
+		const double d2 = px * px + py * py;
+		if(d2 < bestDist2)
+		{
+			bestDist2 = d2;
+			asphalt = seg.isAsphalt;
+		}
+	}
+	return asphalt;
+}
+
+void ApplyLegacyRoadPaint(const DaWorldLL& world, const QVector<LegacyRoadPaintSite>& allRoads,
+	QList<AuGlobeTriAltVegNPave>& triangles)
+{
+	if(allRoads.isEmpty() || triangles.isEmpty()) return;
+
+	QVector<LegacyRoadPaintSite> streets;
+	QVector<LegacyRoadPaintSite> slabs;
+	streets.reserve(allRoads.size());
+	for(int i = 0; i < allRoads.size(); ++i)
+	{
+		if(allRoads.at(i).isSlab) slabs.append(allRoads.at(i));
+		else streets.append(allRoads.at(i));
+	}
+
+	// Merge collinear touching/overlapping street segments into logical axes so
+	// chained segments keep continuous dash phase and 3/4-stub junctions resolve
+	// as clean 2-axis intersections.
+	const double CosCollinear = 0.9659258262890683;	// cos(15 deg)
+	const double SinMinCross = 0.25881904510252074;	// sin(15 deg)
+	const double AltTolerance = 32.0;
+	const double CrosswalkMargin = 14.0;
+	const double StopBarMargin = 10.0;
+	const double MinArmLength = 12.0;
+
+	QVector<int> parent(streets.size());
+	for(int i = 0; i < streets.size(); ++i) parent[i] = i;
+	auto findRoot = [&parent](int x) -> int {
+		while(parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+		return x;
+	};
+	auto unite = [&parent, &findRoot](int a, int b) {
+		a = findRoot(a); b = findRoot(b);
+		if(a != b) parent[b] = a;
+	};
+
+	// Pass 1: direct collinear chaining.
+	for(int i = 0; i < streets.size(); ++i)
+	{
+		const LegacyRoadPaintSite& a = streets.at(i);
+		for(int j = i + 1; j < streets.size(); ++j)
+		{
+			const LegacyRoadPaintSite& b = streets.at(j);
+			if(std::abs(a.altitudeMSL - b.altitudeMSL) > AltTolerance) continue;
+			if(std::abs(a.dir.Dot(b.dir)) < CosCollinear) continue;
+			if(std::abs(a.halfWidth - b.halfWidth) > qMax(a.halfWidth, b.halfWidth) * 0.35 + 4.0) continue;
+			const double maxReach = a.radius + b.radius + 160.0;
+			if(a.center.Distance2(b.center) > maxReach * maxReach) continue;
+
+			AuGlobeLL ll0, ll1;
+			if(!world.LLOfLoc(ll0, b.placement.Project(AuPoint(0, -b.halfLength, 0)))
+				|| !world.LLOfLoc(ll1, b.placement.Project(AuPoint(0, b.halfLength, 0)))) continue;
+			const AuPoint p0 = a.inverse.Project(world.LocOfLL(ll0, a.altitudeMSL));
+			const AuPoint p1 = a.inverse.Project(world.LocOfLL(ll1, a.altitudeMSL));
+			const double minAbsX = qMin(std::abs(p0.x), std::abs(p1.x));
+			const double maxAbsX = qMax(std::abs(p0.x), std::abs(p1.x));
+			if(minAbsX > qMin(a.halfWidth, b.halfWidth) * 0.4 + 3.0) continue;
+			if(maxAbsX > qMax(a.halfWidth, b.halfWidth) * 0.75 + 6.0) continue;
+			const double bMinY = qMin(p0.y, p1.y);
+			const double bMaxY = qMax(p0.y, p1.y);
+			if(bMaxY >= -a.halfLength - 16.0 && bMinY <= a.halfLength + 16.0)
+			{
+				unite(i, j);
+			}
+			else
+			{
+				// Pass 2: merge collinear stubs separated only by a crossing street
+				// (e.g. East and West stubs meeting opposite edges of a N-S road).
+				const double gap = bMinY > a.halfLength ? (bMinY - a.halfLength) : (-a.halfLength - bMaxY);
+				if(gap > 0.0 && gap <= 160.0)
+				{
+					const double midY = bMinY > a.halfLength ? (a.halfLength + bMinY) * 0.5 : (-a.halfLength + bMaxY) * 0.5;
+					const AuPoint gapWorld = a.placement.Project(AuPoint(0, midY, 0));
+					AuGlobeLL gapLL;
+					if(world.LLOfLoc(gapLL, gapWorld))
+					{
+						for(int k = 0; k < streets.size(); ++k)
+						{
+							if(k == i || k == j) continue;
+							const LegacyRoadPaintSite& c = streets.at(k);
+							if(std::abs(c.altitudeMSL - a.altitudeMSL) > AltTolerance) continue;
+							if(std::abs(c.dir.Dot(a.dir)) >= CosCollinear) continue;
+							if(gap > 2.0 * c.halfWidth + 24.0) continue;
+							const AuPoint loc = c.inverse.Project(world.LocOfLL(gapLL, c.altitudeMSL));
+							if(std::abs(loc.x) <= c.halfWidth + 8.0 && std::abs(loc.y) <= c.halfLength + 8.0)
+							{
+								unite(i, j);
+								break;
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	QHash<int, int> rootToAxis;
+	QVector<LegacyRoadAxis> axes;
+	for(int i = 0; i < streets.size(); ++i)
+	{
+		const int root = findRoot(i);
+		int axisIdx = rootToAxis.value(root, -1);
+		if(axisIdx < 0)
+		{
+			axisIdx = axes.size();
+			rootToAxis.insert(root, axisIdx);
+			axes.append(LegacyRoadAxis());
+		}
+		axes[axisIdx].members.append(i);
+	}
+
+	for(int aIdx = 0; aIdx < axes.size(); ++aIdx)
+	{
+		LegacyRoadAxis& axis = axes[aIdx];
+		int baseIdx = axis.members.at(0);
+		for(int m = 1; m < axis.members.size(); ++m)
+		{
+			if(streets.at(axis.members.at(m)).halfLength > streets.at(baseIdx).halfLength)
+				baseIdx = axis.members.at(m);
+		}
+		const LegacyRoadPaintSite& base = streets.at(baseIdx);
+		axis.placement = base.placement;
+		axis.inverse = base.inverse;
+		axis.dir = base.dir;
+		axis.right = base.right;
+		axis.altitudeMSL = base.altitudeMSL;
+		if(axis.members.size() == 1)
+		{
+			axis.center = base.center;
+			axis.halfWidth = base.halfWidth;
+			axis.halfLength = base.halfLength;
+			axis.yShift = 0.0;
+			axis.radius = base.radius;
+		}
+		else
+		{
+			double minY = -base.halfLength;
+			double maxY = base.halfLength;
+			double maxW = base.halfWidth;
+			double altSum = 0.0;
+			for(int m = 0; m < axis.members.size(); ++m)
+			{
+				const LegacyRoadPaintSite& seg = streets.at(axis.members.at(m));
+				maxW = qMax(maxW, seg.halfWidth);
+				altSum += seg.altitudeMSL;
+				if(axis.members.at(m) == baseIdx) continue;
+				AuGlobeLL ll0, ll1;
+				if(!world.LLOfLoc(ll0, seg.placement.Project(AuPoint(0, -seg.halfLength, 0)))
+					|| !world.LLOfLoc(ll1, seg.placement.Project(AuPoint(0, seg.halfLength, 0)))) continue;
+				const AuPoint p0 = base.inverse.Project(world.LocOfLL(ll0, base.altitudeMSL));
+				const AuPoint p1 = base.inverse.Project(world.LocOfLL(ll1, base.altitudeMSL));
+				minY = qMin(minY, qMin(p0.y, p1.y));
+				maxY = qMax(maxY, qMax(p0.y, p1.y));
+			}
+			const double midY = (minY + maxY) * 0.5;
+			axis.altitudeMSL = altSum / axis.members.size();
+			axis.halfWidth = maxW;
+			axis.halfLength = (maxY - minY) * 0.5;
+			axis.yShift = -midY;
+			axis.center = axis.WorldPoint(0.0, 0.0);
+			axis.radius = qMax(axis.halfWidth, axis.halfLength);
+		}
+	}
+
+	// Detect all pairwise crossings between non-collinear street axes.
+	QVector<LegacyRoadCrossing> crossings;
+	for(int i = 0; i < axes.size(); ++i)
+	{
+		const LegacyRoadAxis& a = axes.at(i);
+		for(int j = i + 1; j < axes.size(); ++j)
+		{
+			const LegacyRoadAxis& b = axes.at(j);
+			if(std::abs(a.altitudeMSL - b.altitudeMSL) > AltTolerance) continue;
+			if(std::abs(a.dir.Dot(b.dir)) >= CosCollinear) continue;
+			const double coarse = a.radius + b.radius + 16.0;
+			if(a.center.Distance2(b.center) > coarse * coarse) continue;
+
+			AuGlobeLL llStart, llEnd;
+			if(!world.LLOfLoc(llStart, b.WorldPoint(0.0, -b.halfLength))
+				|| !world.LLOfLoc(llEnd, b.WorldPoint(0.0, b.halfLength))) continue;
+			const AuPoint p0 = a.LocalPoint(world.LocOfLL(llStart, a.altitudeMSL));
+			const AuPoint p1 = a.LocalPoint(world.LocOfLL(llEnd, a.altitudeMSL));
+			const double dx = p1.x - p0.x, dy = p1.y - p0.y;
+			const double len2D = std::hypot(dx, dy);
+			if(len2D < 1e-4) continue;
+			const double ux = dx / len2D, uy = dy / len2D;
+			const double sinAngle = std::abs(ux);
+			if(sinAngle < SinMinCross) continue;
+			const double cx = (p0.x + p1.x) * 0.5, cy = (p0.y + p1.y) * 0.5;
+			const double rx = uy, ry = -ux;
+			if(!RectsOverlap2D(cx, cy, ux, uy, rx, ry, b.halfWidth, b.halfLength + 4.0, a.halfWidth, a.halfLength + 4.0))
+				continue;
+
+			const double t = -p0.x / ux;
+			const double yP_A = p0.y + t * uy;
+			const double yP_B = (t / len2D - 0.5) * 2.0 * b.halfLength;
+			const double halfCutA = b.halfWidth / sinAngle;
+			const double halfCutB = a.halfWidth / sinAngle;
+			if(std::abs(yP_A) > a.halfLength + halfCutA + 8.0) continue;
+			if(std::abs(yP_B) > b.halfLength + halfCutB + 8.0) continue;
+
+			const double avgAlt = (a.altitudeMSL + b.altitudeMSL) * 0.5;
+			AuGlobeLL pLL;
+			AuPoint worldP = a.WorldPoint(0.0, yP_A);
+			if(world.LLOfLoc(pLL, worldP)) worldP = world.LocOfLL(pLL, avgAlt);
+
+			LegacyRoadCrossing c;
+			c.axisA = i;
+			c.axisB = j;
+			c.worldP = worldP;
+			c.altitudeMSL = avgAlt;
+			c.yP_A = yP_A;
+			c.yP_B = yP_B;
+			c.sinAngle = sinAngle;
+			c.cosAngle = std::abs(uy);
+			c.halfCutA = halfCutA;
+			c.halfCutB = halfCutB;
+			c.maxHalfWidth = qMax(a.halfWidth, b.halfWidth);
+			crossings.append(c);
+		}
+	}
+
+	// Cluster overlapping crossings to identify 5+ way hubs (3+ distinct directions).
+	QVector<int> crossParent(crossings.size());
+	for(int i = 0; i < crossings.size(); ++i) crossParent[i] = i;
+	auto findCrossRoot = [&crossParent](int x) -> int {
+		while(crossParent[x] != x) { crossParent[x] = crossParent[crossParent[x]]; x = crossParent[x]; }
+		return x;
+	};
+	for(int i = 0; i < crossings.size(); ++i)
+	{
+		for(int j = i + 1; j < crossings.size(); ++j)
+		{
+			if(std::abs(crossings.at(i).altitudeMSL - crossings.at(j).altitudeMSL) > AltTolerance) continue;
+			const double clusterDist = crossings.at(i).maxHalfWidth + crossings.at(j).maxHalfWidth + 20.0;
+			if(crossings.at(i).worldP.Distance2(crossings.at(j).worldP) <= clusterDist * clusterDist)
+			{
+				const int ra = findCrossRoot(i), rb = findCrossRoot(j);
+				if(ra != rb) crossParent[rb] = ra;
+			}
+		}
+	}
+
+	QHash<int, QVector<int>> clusters;
+	for(int i = 0; i < crossings.size(); ++i)
+		clusters[findCrossRoot(i)].append(i);
+
+	QVector<LegacyRoadPairJunction> pairJunctions;
+	QVector<LegacyRoadHub> hubs;
+	for(QHash<int, QVector<int>>::const_iterator cit = clusters.cbegin(); cit != clusters.cend(); ++cit)
+	{
+		const QVector<int>& memberCrossings = cit.value();
+		QVector<int> clusterAxes;
+		for(int m = 0; m < memberCrossings.size(); ++m)
+		{
+			const LegacyRoadCrossing& c = crossings.at(memberCrossings.at(m));
+			if(!clusterAxes.contains(c.axisA)) clusterAxes.append(c.axisA);
+			if(!clusterAxes.contains(c.axisB)) clusterAxes.append(c.axisB);
+		}
+		// Count distinct non-collinear directions in this cluster.
+		QVector<AuPoint> distinctDirs;
+		for(int k = 0; k < clusterAxes.size(); ++k)
+		{
+			const AuPoint& d = axes.at(clusterAxes.at(k)).dir;
+			bool matched = false;
+			for(int u = 0; u < distinctDirs.size(); ++u)
+			{
+				if(std::abs(distinctDirs.at(u).Dot(d)) >= CosCollinear) { matched = true; break; }
+			}
+			if(!matched) distinctDirs.append(d);
+		}
+
+		if(distinctDirs.size() >= 3)
+		{
+			// 5+ way hub: circular radius cutout fallback + crosswalks on arms.
+			AuPoint sumP(0, 0, 0);
+			double altSum = 0.0;
+			double maxHalfW = 0.0;
+			for(int m = 0; m < memberCrossings.size(); ++m)
+			{
+				const LegacyRoadCrossing& c = crossings.at(memberCrossings.at(m));
+				sumP += c.worldP;
+				altSum += c.altitudeMSL;
+				maxHalfW = qMax(maxHalfW, c.maxHalfWidth);
+			}
+			const double avgAlt = altSum / memberCrossings.size();
+			AuPoint hubCenter = sumP / double(memberCrossings.size());
+			AuGlobeLL hubLL;
+			if(!world.LLOfLoc(hubLL, hubCenter)) continue;
+			hubCenter = world.LocOfLL(hubLL, avgAlt);
+			double maxCrossDist = 0.0;
+			for(int m = 0; m < memberCrossings.size(); ++m)
+				maxCrossDist = qMax(maxCrossDist, hubCenter.Distance(crossings.at(memberCrossings.at(m)).worldP));
+
+			LegacyRoadHub hub;
+			hub.center = hubCenter;
+			hub.altitudeMSL = avgAlt;
+			hub.radius = qMin(maxHalfW * 3.0, qMax(maxHalfW * 1.15, maxCrossDist + maxHalfW * 0.75));
+			AuMatrix4x4 hubPlacement;
+			world.BuildingConstructionTransform(hubCenter, 0.0, nullptr, AuPoint(), hubPlacement);
+			hub.inverse = hubPlacement.Inverse();
+			hub.axes = clusterAxes;
+			hub.armFlags.reserve(clusterAxes.size());
+			hub.yHub.reserve(clusterAxes.size());
+			for(int k = 0; k < clusterAxes.size(); ++k)
+			{
+				const LegacyRoadAxis& ax = axes.at(clusterAxes.at(k));
+				const AuPoint hLocal = ax.LocalPoint(world.LocOfLL(hubLL, ax.altitudeMSL));
+				const double yH = hLocal.y + ax.halfLength;
+				const bool negArm = (yH - hub.radius) >= MinArmLength;
+				const bool posArm = ((2.0 * ax.halfLength - yH) - hub.radius) >= MinArmLength;
+				hub.armFlags.append((negArm ? 1 : 0) | (posArm ? 2 : 0));
+				hub.yHub.append(float(yH));
+			}
+			hubs.append(hub);
+		}
+		else
+		{
+			// Standard 2-direction crossing(s): crosswalk intersection or L-corner.
+			for(int m = 0; m < memberCrossings.size(); ++m)
+			{
+				const LegacyRoadCrossing& c = crossings.at(memberCrossings.at(m));
+				const LegacyRoadAxis& a = axes.at(c.axisA);
+				const LegacyRoadAxis& b = axes.at(c.axisB);
+				const double lenA = 2.0 * a.halfLength;
+				const double lenB = 2.0 * b.halfLength;
+				const double yPosA = c.yP_A + a.halfLength;
+				const double yPosB = c.yP_B + b.halfLength;
+				const bool negArmA = (yPosA - c.halfCutA) >= MinArmLength;
+				const bool posArmA = ((lenA - yPosA) - c.halfCutA) >= MinArmLength;
+				const bool negArmB = (yPosB - c.halfCutB) >= MinArmLength;
+				const bool posArmB = ((lenB - yPosB) - c.halfCutB) >= MinArmLength;
+				const int armsA = (negArmA ? 1 : 0) + (posArmA ? 1 : 0);
+				const int armsB = (negArmB ? 1 : 0) + (posArmB ? 1 : 0);
+
+				LegacyRoadPairJunction pj;
+				pj.axisA = c.axisA;
+				pj.axisB = c.axisB;
+				pj.worldP = c.worldP;
+				pj.altitudeMSL = c.altitudeMSL;
+				pj.yP_A = c.yP_A;
+				pj.yP_B = c.yP_B;
+				pj.spanA = (b.halfWidth + CrosswalkMargin + a.halfWidth * c.cosAngle) / c.sinAngle;
+				pj.spanB = (a.halfWidth + CrosswalkMargin + b.halfWidth * c.cosAngle) / c.sinAngle;
+				pj.zoneRadius = qMax(std::hypot(pj.spanA, a.halfWidth), std::hypot(pj.spanB, b.halfWidth)) + 8.0;
+
+				if(armsA == 1 && armsB == 1)
+				{
+					// Pure L-corner: clip each street's dashes right at the corner, no crosswalks.
+					pj.mode = 2;
+					const float cornerA = float(qMax(0.01, qBound(0.0, yPosA, lenA)));
+					const float cornerB = float(qMax(0.01, qBound(0.0, yPosB, lenB)));
+					pj.paramA = negArmA ? cornerA : -cornerA;
+					pj.paramB = negArmB ? cornerB : -cornerB;
+				}
+				else
+				{
+					// T / Y / + / angled crossing: zebra crosswalks on every continuing arm.
+					pj.mode = 1;
+					const double dxB_dyA = a.dir.Dot(b.right);
+					int flagsA = 0;
+					if(negArmA) flagsA |= (dxB_dyA > 0.0 ? 1 : 2);
+					if(posArmA) flagsA |= (dxB_dyA > 0.0 ? 2 : 1);
+					const double dxA_dyB = b.dir.Dot(a.right);
+					int flagsB = 0;
+					if(negArmB) flagsB |= (dxA_dyB > 0.0 ? 1 : 2);
+					if(posArmB) flagsB |= (dxA_dyB > 0.0 ? 2 : 1);
+					pj.paramA = float(flagsA);
+					pj.paramB = float(flagsB);
+				}
+				pairJunctions.append(pj);
+			}
+		}
+	}
+
+	// Detect road-to-slab junctions (white stop bar where a street enters a slab).
+	QVector<LegacyRoadSlabJunction> slabJunctions;
+	for(int i = 0; i < axes.size(); ++i)
+	{
+		const LegacyRoadAxis& a = axes.at(i);
+		for(int s = 0; s < slabs.size(); ++s)
+		{
+			const LegacyRoadPaintSite& slab = slabs.at(s);
+			if(std::abs(a.altitudeMSL - slab.altitudeMSL) > AltTolerance) continue;
+			const double coarse = a.radius + slab.radius + 16.0;
+			if(a.center.Distance2(slab.center) > coarse * coarse) continue;
+
+			AuGlobeLL llStart, llEnd;
+			if(!world.LLOfLoc(llStart, a.WorldPoint(0.0, -a.halfLength - 8.0))
+				|| !world.LLOfLoc(llEnd, a.WorldPoint(0.0, a.halfLength + 8.0))) continue;
+			const AuPoint p0 = slab.inverse.Project(world.LocOfLL(llStart, slab.altitudeMSL));
+			const AuPoint p1 = slab.inverse.Project(world.LocOfLL(llEnd, slab.altitudeMSL));
+			if(!SegmentIntersectsRect2D(p0.x, p0.y, p1.x, p1.y, slab.halfWidth, slab.halfLength)) continue;
+
+			LegacyRoadSlabJunction sj;
+			sj.axis = i;
+			sj.slab = s;
+			slabJunctions.append(sj);
+		}
+	}
+
+	// Assign dual-road junction attributes or single-road attributes per triangle.
+	for(int ti = 0; ti < triangles.size(); ++ti)
+	{
+		AuGlobeTriAltVegNPave& triangle = triangles[ti];
+		const AuPoint positions[3] = {triangle.m_Vert0.m_Loc, triangle.m_Vert1.m_Loc, triangle.m_Vert2.m_Loc};
+		const AuPoint center = (positions[0] + positions[1] + positions[2]) / 3.0;
 		const double altitude = world.AltitudeMSL(center);
-		double radius = 0;
-		AuGlobeLL locations[3]; bool valid = true;
+		double triRadius = 0.0;
+		AuGlobeLL locations[3];
+		bool valid = true;
 		for(int corner = 0; corner < 3; ++corner)
 		{
 			valid &= world.LLOfLoc(locations[corner], positions[corner]);
-			radius = qMax(radius, center.Distance(positions[corner]));
+			triRadius = qMax(triRadius, center.Distance(positions[corner]));
 		}
 		if(!valid) continue;
-		for(const auto* site : roads)
+		AuGlobeLL midLL;
+		if(!world.LLOfLoc(midLL, center)) midLL = locations[0];
+
+		// 1. Check 5+ way hub zones first.
+		bool assigned = false;
+		double bestHubDist2 = std::numeric_limits<double>::max();
+		int bestHubIdx = -1;
+		int bestHubAxisSlot = -1;
+		AuPoint bestHubLocalA[3];
+		for(int hIdx = 0; hIdx < hubs.size(); ++hIdx)
 		{
-			const auto& dev = site->state;
-			const double reach = 2 * (site->radius + 32.8084) + radius + std::abs(altitude - dev.altitudeMSL);
-			if(center.Distance2(site->placement.Translation()) > reach * reach) continue;
+			const LegacyRoadHub& hub = hubs.at(hIdx);
+			const double hubReach = hub.radius + CrosswalkMargin + triRadius + std::abs(altitude - hub.altitudeMSL);
+			const double hubD2 = center.Distance2(hub.center);
+			if(hubD2 > hubReach * hubReach) continue;
+
+			double bestStreetDist = std::numeric_limits<double>::max();
+			int bestSlot = -1;
+			AuPoint localA[3];
+			for(int k = 0; k < hub.axes.size(); ++k)
+			{
+				const LegacyRoadAxis& ax = axes.at(hub.axes.at(k));
+				AuPoint loc[3];
+				for(int corner = 0; corner < 3; ++corner)
+					loc[corner] = ax.LocalPoint(world.LocOfLL(locations[corner], ax.altitudeMSL));
+				const AuPoint mn = loc[0].Min(loc[1]).Min(loc[2]);
+				const AuPoint mx = loc[0].Max(loc[1]).Max(loc[2]);
+				if(mx.x < -ax.halfWidth || mn.x > ax.halfWidth || mx.y < -ax.halfLength || mn.y > ax.halfLength) continue;
+				const AuPoint mid = (loc[0] + loc[1] + loc[2]) / 3.0;
+				const double pastEnd = qMax(0.0, std::abs(mid.y) - ax.halfLength);
+				const double d = mid.x * mid.x + pastEnd * pastEnd;
+				if(d < bestStreetDist)
+				{
+					bestStreetDist = d;
+					bestSlot = k;
+					for(int corner = 0; corner < 3; ++corner) localA[corner] = loc[corner];
+				}
+			}
+			if(bestSlot >= 0 && hubD2 < bestHubDist2)
+			{
+				bestHubDist2 = hubD2;
+				bestHubIdx = hIdx;
+				bestHubAxisSlot = bestSlot;
+				for(int corner = 0; corner < 3; ++corner) bestHubLocalA[corner] = localA[corner];
+			}
+		}
+		if(bestHubIdx >= 0)
+		{
+			const LegacyRoadHub& hub = hubs.at(bestHubIdx);
+			const LegacyRoadAxis& ax = axes.at(hub.axes.at(bestHubAxisSlot));
+			const bool asphaltA = AxisMaterialIsAsphalt(ax, streets, world, midLL);
+			const float widthA = float(asphaltA ? -ax.halfWidth : ax.halfWidth);
+			const float lenA = float(2.0 * ax.halfLength);
+			const QVector4D junc(4.f, float(hub.armFlags.at(bestHubAxisSlot)), hub.yHub.at(bestHubAxisSlot), 0.f);
+			for(int corner = 0; corner < 3; ++corner)
+			{
+				const AuPoint hLoc = hub.inverse.Project(world.LocOfLL(locations[corner], hub.altitudeMSL));
+				triangle.m_RoadPaint[corner] = QVector4D(float(bestHubLocalA[corner].x),
+					float(bestHubLocalA[corner].y + ax.halfLength), lenA, widthA);
+				triangle.m_RoadPaint2[corner] = QVector4D(float(hLoc.x), float(hLoc.y), float(hub.radius), 0.f);
+				triangle.m_RoadJunction[corner] = junc;
+			}
+			triangle.m_RoadPaintDistance = 0.0;
+			assigned = true;
+		}
+		if(assigned) continue;
+
+		// 2. Check 2-road junctions (crosswalks and L-corners).
+		double bestPairDist2 = std::numeric_limits<double>::max();
+		int bestPairIdx = -1;
+		AuPoint bestPairLocalA[3], bestPairLocalB[3];
+		for(int pIdx = 0; pIdx < pairJunctions.size(); ++pIdx)
+		{
+			const LegacyRoadPairJunction& pj = pairJunctions.at(pIdx);
+			const double reach = pj.zoneRadius + triRadius + std::abs(altitude - pj.altitudeMSL);
+			const double d2 = center.Distance2(pj.worldP);
+			if(d2 > reach * reach || d2 >= bestPairDist2) continue;
+
+			const LegacyRoadAxis& a = axes.at(pj.axisA);
+			const LegacyRoadAxis& b = axes.at(pj.axisB);
+			AuPoint locA[3], locB[3];
+			for(int corner = 0; corner < 3; ++corner)
+			{
+				locA[corner] = a.LocalPoint(world.LocOfLL(locations[corner], a.altitudeMSL));
+				locB[corner] = b.LocalPoint(world.LocOfLL(locations[corner], b.altitudeMSL));
+			}
+			const AuPoint mnA = locA[0].Min(locA[1]).Min(locA[2]);
+			const AuPoint mxA = locA[0].Max(locA[1]).Max(locA[2]);
+			const AuPoint mnB = locB[0].Min(locB[1]).Min(locB[2]);
+			const AuPoint mxB = locB[0].Max(locB[1]).Max(locB[2]);
+			const bool hitA = mxA.x >= -a.halfWidth && mnA.x <= a.halfWidth
+				&& mxA.y >= -a.halfLength && mnA.y <= a.halfLength
+				&& mxA.y >= pj.yP_A - pj.spanA && mnA.y <= pj.yP_A + pj.spanA;
+			const bool hitB = mxB.x >= -b.halfWidth && mnB.x <= b.halfWidth
+				&& mxB.y >= -b.halfLength && mnB.y <= b.halfLength
+				&& mxB.y >= pj.yP_B - pj.spanB && mnB.y <= pj.yP_B + pj.spanB;
+			if(!hitA && !hitB) continue;
+
+			bestPairDist2 = d2;
+			bestPairIdx = pIdx;
+			for(int corner = 0; corner < 3; ++corner)
+			{
+				bestPairLocalA[corner] = locA[corner];
+				bestPairLocalB[corner] = locB[corner];
+			}
+		}
+
+		// 3. Check road-to-slab junctions (white stop bar).
+		double bestSlabJuncDist2 = std::numeric_limits<double>::max();
+		int bestSlabJuncIdx = -1;
+		AuPoint bestSjLocalA[3], bestSjLocalB[3];
+		for(int sjIdx = 0; sjIdx < slabJunctions.size(); ++sjIdx)
+		{
+			const LegacyRoadSlabJunction& sj = slabJunctions.at(sjIdx);
+			const LegacyRoadAxis& a = axes.at(sj.axis);
+			const LegacyRoadPaintSite& slab = slabs.at(sj.slab);
+			const double reachA = 2.0 * (a.radius + 32.8084) + triRadius + std::abs(altitude - a.altitudeMSL);
+			const double reachB = 2.0 * (slab.radius + 32.8084) + triRadius + std::abs(altitude - slab.altitudeMSL);
+			if(center.Distance2(a.center) > reachA * reachA || center.Distance2(slab.center) > reachB * reachB) continue;
+
+			AuPoint locA[3], locB[3];
+			for(int corner = 0; corner < 3; ++corner)
+			{
+				locA[corner] = a.LocalPoint(world.LocOfLL(locations[corner], a.altitudeMSL));
+				locB[corner] = slab.inverse.Project(world.LocOfLL(locations[corner], slab.altitudeMSL));
+			}
+			const AuPoint mnA = locA[0].Min(locA[1]).Min(locA[2]);
+			const AuPoint mxA = locA[0].Max(locA[1]).Max(locA[2]);
+			const AuPoint mnB = locB[0].Min(locB[1]).Min(locB[2]);
+			const AuPoint mxB = locB[0].Max(locB[1]).Max(locB[2]);
+			const bool inStreet = mxA.x >= -a.halfWidth && mnA.x <= a.halfWidth
+				&& mxA.y >= -a.halfLength && mnA.y <= a.halfLength;
+			const bool inSlab = mxB.x >= -slab.halfWidth && mnB.x <= slab.halfWidth
+				&& mxB.y >= -slab.halfLength && mnB.y <= slab.halfLength;
+			const bool nearStreet = mxA.x >= -a.halfWidth - StopBarMargin && mnA.x <= a.halfWidth + StopBarMargin
+				&& mxA.y >= -a.halfLength - StopBarMargin && mnA.y <= a.halfLength + StopBarMargin;
+			const bool nearSlab = mxB.x >= -slab.halfWidth - StopBarMargin && mnB.x <= slab.halfWidth + StopBarMargin
+				&& mxB.y >= -slab.halfLength - StopBarMargin && mnB.y <= slab.halfLength + StopBarMargin;
+			if(!((inStreet && nearSlab) || (inSlab && nearStreet))) continue;
+
+			const AuPoint midB = (locB[0] + locB[1] + locB[2]) / 3.0;
+			const double dxB = qMax(0.0, std::abs(midB.x) - slab.halfWidth);
+			const double dyB = qMax(0.0, std::abs(midB.y) - slab.halfLength);
+			const double d2 = dxB * dxB + dyB * dyB;
+			if(d2 < bestSlabJuncDist2)
+			{
+				bestSlabJuncDist2 = d2;
+				bestSlabJuncIdx = sjIdx;
+				for(int corner = 0; corner < 3; ++corner)
+				{
+					bestSjLocalA[corner] = locA[corner];
+					bestSjLocalB[corner] = locB[corner];
+				}
+			}
+		}
+
+		if(bestPairIdx >= 0 && (bestSlabJuncIdx < 0 || bestPairDist2 <= bestSlabJuncDist2 + 16.0))
+		{
+			const LegacyRoadPairJunction& pj = pairJunctions.at(bestPairIdx);
+			const LegacyRoadAxis& a = axes.at(pj.axisA);
+			const LegacyRoadAxis& b = axes.at(pj.axisB);
+			const bool asphaltA = AxisMaterialIsAsphalt(a, streets, world, midLL);
+			const bool asphaltB = AxisMaterialIsAsphalt(b, streets, world, midLL);
+			const float widthA = float(asphaltA ? -a.halfWidth : a.halfWidth);
+			const float widthB = float(asphaltB ? -b.halfWidth : b.halfWidth);
+			const float lenA = float(2.0 * a.halfLength);
+			const float lenB = float(2.0 * b.halfLength);
+			const QVector4D junc(float(pj.mode), pj.paramA, pj.paramB, 0.f);
+			for(int corner = 0; corner < 3; ++corner)
+			{
+				triangle.m_RoadPaint[corner] = QVector4D(float(bestPairLocalA[corner].x),
+					float(bestPairLocalA[corner].y + a.halfLength), lenA, widthA);
+				triangle.m_RoadPaint2[corner] = QVector4D(float(bestPairLocalB[corner].x),
+					float(bestPairLocalB[corner].y + b.halfLength), lenB, widthB);
+				triangle.m_RoadJunction[corner] = junc;
+			}
+			triangle.m_RoadPaintDistance = 0.0;
+			continue;
+		}
+		if(bestSlabJuncIdx >= 0)
+		{
+			const LegacyRoadSlabJunction& sj = slabJunctions.at(bestSlabJuncIdx);
+			const LegacyRoadAxis& a = axes.at(sj.axis);
+			const LegacyRoadPaintSite& slab = slabs.at(sj.slab);
+			const bool asphaltA = AxisMaterialIsAsphalt(a, streets, world, midLL);
+			const float widthA = float(asphaltA ? -a.halfWidth : a.halfWidth);
+			const float widthB = float(slab.isAsphalt ? -slab.halfWidth : slab.halfWidth);
+			const float lenA = float(2.0 * a.halfLength);
+			const float lenB = float(-2.0 * slab.halfLength);
+			const QVector4D junc(3.f, 0.f, 0.f, 0.f);
+			for(int corner = 0; corner < 3; ++corner)
+			{
+				triangle.m_RoadPaint[corner] = QVector4D(float(bestSjLocalA[corner].x),
+					float(bestSjLocalA[corner].y + a.halfLength), lenA, widthA);
+				triangle.m_RoadPaint2[corner] = QVector4D(float(bestSjLocalB[corner].x),
+					float(bestSjLocalB[corner].y + slab.halfLength), lenB, widthB);
+				triangle.m_RoadJunction[corner] = junc;
+			}
+			triangle.m_RoadPaintDistance = 0.0;
+			continue;
+		}
+
+		// 4. Plain single road or slab (mode 0).
+		for(int aIdx = 0; aIdx < axes.size(); ++aIdx)
+		{
+			const LegacyRoadAxis& ax = axes.at(aIdx);
+			const double reach = 2.0 * (ax.radius + 32.8084) + triRadius + std::abs(altitude - ax.altitudeMSL);
+			if(center.Distance2(ax.center) > reach * reach) continue;
 			AuPoint local[3];
 			for(int corner = 0; corner < 3; ++corner)
-				local[corner] = site->inverse.Project(world.LocOfLL(locations[corner], dev.altitudeMSL));
+				local[corner] = ax.LocalPoint(world.LocOfLL(locations[corner], ax.altitudeMSL));
 			const AuPoint minimum = local[0].Min(local[1]).Min(local[2]);
 			const AuPoint maximum = local[0].Max(local[1]).Max(local[2]);
-			if(maximum.x < -site->halfWidth || minimum.x > site->halfWidth
-				|| maximum.y < -site->halfLength || minimum.y > site->halfLength) continue;
-			// Keep a single coordinate frame across all three corners. Near a
-			// junction, the nearest centreline or slab border supplies the paint.
-			const AuPoint middle = (local[0] + local[1] + local[2]) / 3;
-			const double pastEnd = qMax(0.0, std::abs(middle.y) - site->halfLength);
-			double distance = middle.x * middle.x + pastEnd * pastEnd;
-			if(dev.roadSlab)
-			{
-				// Match the shader's ten-foot inset from the paved footprint,
-				// including the road sampler's eight-foot lateral margin.
-				const double border = qMax(std::abs(middle.x) - (site->halfWidth - 10.0),
-					std::abs(middle.y) - (site->halfLength - 10.0));
-				distance = border * border;
-			}
+			if(maximum.x < -ax.halfWidth || minimum.x > ax.halfWidth
+				|| maximum.y < -ax.halfLength || minimum.y > ax.halfLength) continue;
+			const AuPoint middle = (local[0] + local[1] + local[2]) / 3.0;
+			const double pastEnd = qMax(0.0, std::abs(middle.y) - ax.halfLength);
+			const double distance = middle.x * middle.x + pastEnd * pastEnd;
 			if(distance >= triangle.m_RoadPaintDistance) continue;
 			triangle.m_RoadPaintDistance = distance;
-			const float width = dev.constructionProcessId == 3 ? -site->halfWidth : site->halfWidth;
-			const float length = (dev.roadSlab ? -2 : 2) * site->halfLength;
+			const bool asphalt = AxisMaterialIsAsphalt(ax, streets, world, midLL);
+			const float width = float(asphalt ? -ax.halfWidth : ax.halfWidth);
+			const float length = float(2.0 * ax.halfLength);
 			for(int corner = 0; corner < 3; ++corner)
+			{
 				triangle.m_RoadPaint[corner] = QVector4D(float(local[corner].x),
-					float(local[corner].y + site->halfLength), length, width);
+					float(local[corner].y + ax.halfLength), length, width);
+				triangle.m_RoadPaint2[corner] = QVector4D();
+				triangle.m_RoadJunction[corner] = QVector4D();
+			}
+		}
+		for(int sIdx = 0; sIdx < slabs.size(); ++sIdx)
+		{
+			const LegacyRoadPaintSite& slab = slabs.at(sIdx);
+			const double reach = 2.0 * (slab.radius + 32.8084) + triRadius + std::abs(altitude - slab.altitudeMSL);
+			if(center.Distance2(slab.center) > reach * reach) continue;
+			AuPoint local[3];
+			for(int corner = 0; corner < 3; ++corner)
+				local[corner] = slab.inverse.Project(world.LocOfLL(locations[corner], slab.altitudeMSL));
+			const AuPoint minimum = local[0].Min(local[1]).Min(local[2]);
+			const AuPoint maximum = local[0].Max(local[1]).Max(local[2]);
+			if(maximum.x < -slab.halfWidth || minimum.x > slab.halfWidth
+				|| maximum.y < -slab.halfLength || minimum.y > slab.halfLength) continue;
+			const AuPoint middle = (local[0] + local[1] + local[2]) / 3.0;
+			// Match the shader's ten-foot inset from the paved footprint,
+			// including the road sampler's eight-foot lateral margin.
+			const double border = qMax(std::abs(middle.x) - (slab.halfWidth - 10.0),
+				std::abs(middle.y) - (slab.halfLength - 10.0));
+			const double distance = border * border;
+			if(distance >= triangle.m_RoadPaintDistance) continue;
+			triangle.m_RoadPaintDistance = distance;
+			const float width = float(slab.isAsphalt ? -slab.halfWidth : slab.halfWidth);
+			const float length = float(-2.0 * slab.halfLength);
+			for(int corner = 0; corner < 3; ++corner)
+			{
+				triangle.m_RoadPaint[corner] = QVector4D(float(local[corner].x),
+					float(local[corner].y + slab.halfLength), length, width);
+				triangle.m_RoadPaint2[corner] = QVector4D();
+				triangle.m_RoadJunction[corner] = QVector4D();
+			}
 		}
 	}
+}
+}
+
+void DaLegacyCity::AddRoadPaint(const DaWorldLL& world, QList<AuGlobeTriAltVegNPave>& triangles) const
+{
+	if(!g_Au.IsLegacyGeneration() || IsDead() || triangles.isEmpty()) return;
+	DaAtomList single;
+	single.append(const_cast<DaLegacyCity*>(this));
+	AddRoadPaint(world, single, triangles);
+}
+
+void DaLegacyCity::AddRoadPaint(const DaWorldLL& world, const DaAtomList& atoms, QList<AuGlobeTriAltVegNPave>& triangles)
+{
+	if(!g_Au.IsLegacyGeneration() || triangles.isEmpty()) return;
+
+	AuPoint chunkMin = triangles.first().m_Vert0.m_Loc;
+	AuPoint chunkMax = chunkMin;
+	for(int i = 0; i < triangles.size(); ++i)
+	{
+		const AuGlobeTriAltVegNPave& t = triangles.at(i);
+		chunkMin = chunkMin.Min(t.m_Vert0.m_Loc).Min(t.m_Vert1.m_Loc).Min(t.m_Vert2.m_Loc);
+		chunkMax = chunkMax.Max(t.m_Vert0.m_Loc).Max(t.m_Vert1.m_Loc).Max(t.m_Vert2.m_Loc);
+	}
+
+	QVector<LegacyRoadPaintSite> roads;
+	for(DaAtomList::const_iterator it = atoms.cbegin(); it != atoms.cend(); ++it)
+	{
+		const DaLegacyCity* city = dynamic_cast<const DaLegacyCity*>(*it);
+		if(!city || city->IsDead()) continue;
+		QMutexLocker lock(&city->m_Runtime->lock);
+		city->m_Runtime->EnsureSites(*city, world);
+		for(int s = 0; s < city->m_Runtime->sites.size(); ++s)
+		{
+			const Runtime::Site& site = city->m_Runtime->sites.at(s);
+			const AuLegacyCity::Development& dev = site.state;
+			if(dev.industryId != 2 || dev.demolished || !dev.constructed || !dev.components.isEmpty()
+				|| (dev.constructionProcessId != 3 && dev.constructionProcessId != 4)) continue;
+			const AuPoint center = site.placement.Translation();
+			const double cullRadius = 2.0 * (site.radius + 32.8084) + 160.0;
+			if(PointToBoxDistance2(center, chunkMin, chunkMax) > cullRadius * cullRadius) continue;
+
+			LegacyRoadPaintSite item;
+			item.placement = site.placement;
+			item.inverse = site.inverse;
+			item.center = center;
+			item.dir = site.placement.Project(AuPoint(0, 1, 0)) - center;
+			item.dir.Unit();
+			item.right = site.placement.Project(AuPoint(1, 0, 0)) - center;
+			item.right.Unit();
+			item.altitudeMSL = dev.altitudeMSL;
+			item.halfWidth = site.halfWidth;
+			item.halfLength = site.halfLength;
+			item.radius = site.radius;
+			item.isAsphalt = (dev.constructionProcessId == 3);
+			item.isSlab = dev.roadSlab;
+			roads.append(item);
+		}
+	}
+	if(roads.isEmpty()) return;
+	ApplyLegacyRoadPaint(world, roads, triangles);
 }
 
 void DaLegacyCity::RemoveInteriorRocks(const DaWorldLL& world, QMap<AuResKey, AuGlobeRock>& rocks) const
