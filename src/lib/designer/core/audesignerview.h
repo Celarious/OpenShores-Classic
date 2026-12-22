@@ -789,6 +789,54 @@ private:
 	QReadWriteLock						m_SceneLock;			// Locked while accessing the scene atom pointer in m_SceneEther.
 	AuEther								m_SceneEther;			// Ether of this scene.
 
+	// Visual-only client-side interpolation and short-horizon extrapolation for remote moving atoms.
+	struct RemoteQuat
+	{
+		double w;
+		double x;
+		double y;
+		double z;
+	};
+	struct RemoteMotionSample
+	{
+		double timeSec;
+		AuPoint pos;
+		RemoteQuat rot;
+	};
+	struct RemoteMotionState
+	{
+		AuId parentId;
+		AuAtomPos lastServerPos;
+		bool lastAtRest;
+		bool hasDisplayed;
+		bool converged;
+		AuPoint displayedPos;
+		RemoteQuat displayedRot;
+		RemoteMotionSample samples[4];
+		int sampleCount;
+		double estIntervalSec;
+		double lastPosUpdateSec;
+		AuPoint vel;
+		AuPoint angVelAxis;
+		double angVelRadPerSec;
+		bool hasVelocity;
+	};
+	QElapsedTimer						m_RemoteMotionClock;
+	double								m_RemoteMotionLastUpdateSec;
+	unordered_map<AuId, RemoteMotionState, AuIdHash>	m_RemoteMotion;
+
+	static RemoteQuat NormalizeRemoteQuat(const RemoteQuat& q);
+	static RemoteQuat ConjRemoteQuat(const RemoteQuat& q);
+	static RemoteQuat MulRemoteQuat(const RemoteQuat& a, const RemoteQuat& b);
+	static RemoteQuat AxisAngleToRemoteQuat(const AuPoint& axis, double angleRad);
+	static RemoteQuat SlerpRemoteQuat(const RemoteQuat& a, const RemoteQuat& b, double t);
+	static bool MatrixToPosRemoteQuat(const AuMatrix4x4& m, AuPoint& outPos, RemoteQuat& outRot);
+	static AuMatrix4x4 PosRemoteQuatToMatrix(const AuPoint& pos, const RemoteQuat& q);
+
+	bool IsSmoothableRemoteAtom(const DaAtom* atom, const DaPerson* sceneAtom) const;
+	void RecordRemoteMotionUpdate(DaAtom* viewAtom, const AuAtomPos& incomingPos, bool incomingAtRest);
+	void UpdateRemoteMotion();
+
 private:
 	// Targeting.
 	mutable QReadWriteLock				m_TargetLock;

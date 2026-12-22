@@ -1782,6 +1782,8 @@ AuDesignerView::AuDesignerView(QWidget* parent) : QOpenGLWidget(parent), m_Scene
 	m_ActiveMouseMods = Qt::NoModifier;
 	m_AnchorLoc = QPoint(-1,-1);
 	m_Animated.start();		// Init to a valid time.
+	m_RemoteMotionClock.start();
+	m_RemoteMotionLastUpdateSec = 0.0;
 	m_AgentBits = 0;
 	m_AtomKeyMods = Qt::NoModifier;
 	m_AtomMouseMods = Qt::NoModifier;
@@ -2530,6 +2532,7 @@ void AuDesignerView::AnimateScene()
 	}
 
 	// GL context is already current.
+	UpdateRemoteMotion();
 	bool fadeToDeath = false;
 	bool deferLegacyAnimation = false;
 	DaPerson* sceneAtom;
@@ -6956,11 +6959,582 @@ bool AuDesignerView::ProcessCameraMouseMove(QMouseEvent* e)
 	return false;
 }
 
+namespace
+{
+inline double ClampDouble(double v, double lo, double hi)
+{
+	return v < lo ? lo : (v > hi ? hi : v);
+}
+} // namespace
+
+AuDesignerView::RemoteQuat AuDesignerView::NormalizeRemoteQuat(const RemoteQuat& q)
+{
+	const double lenSq = q.w*q.w + q.x*q.x + q.y*q.y + q.z*q.z;
+	if(lenSq <= 1e-24 || !std::isfinite(lenSq))
+	{
+		RemoteQuat ident = {1.0, 0.0, 0.0, 0.0};
+		return ident;
+	}
+	const double invLen = 1.0 / std::sqrt(lenSq);
+	RemoteQuat out = {q.w * invLen, q.x * invLen, q.y * invLen, q.z * invLen};
+	return out;
+}
+
+AuDesignerView::RemoteQuat AuDesignerView::ConjRemoteQuat(const RemoteQuat& q)
+{
+	RemoteQuat out = {q.w, -q.x, -q.y, -q.z};
+	return out;
+}
+
+AuDesignerView::RemoteQuat AuDesignerView::MulRemoteQuat(const RemoteQuat& a, const RemoteQuat& b)
+{
+	RemoteQuat out = {
+		a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z,
+		a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y,
+		a.w*b.y - a.x*b.z + a.y*b.w + a.z*b.x,
+		a.w*b.z + a.x*b.y - a.y*b.x + a.z*b.w
+	};
+	return out;
+}
+
+AuDesignerView::RemoteQuat AuDesignerView::AxisAngleToRemoteQuat(const AuPoint& axis, double angleRad)
+{
+	const double half = 0.5 * angleRad;
+	const double s = std::sin(half);
+	RemoteQuat out = {std::cos(half), axis.x * s, axis.y * s, axis.z * s};
+	return NormalizeRemoteQuat(out);
+}
+
+AuDesignerView::RemoteQuat AuDesignerView::SlerpRemoteQuat(const RemoteQuat& a,
+	const RemoteQuat& bIn, double t)
+{
+	RemoteQuat b = bIn;
+	double dot = a.w*b.w + a.x*b.x + a.y*b.y + a.z*b.z;
+	if(dot < 0.0)
+	{
+		dot = -dot;
+		b.w = -b.w; b.x = -b.x; b.y = -b.y; b.z = -b.z;
+	}
+	if(dot > 0.999995)
+	{
+		RemoteQuat out = {
+			a.w + (b.w - a.w) * t,
+			a.x + (b.x - a.x) * t,
+			a.y + (b.y - a.y) * t,
+			a.z + (b.z - a.z) * t
+		};
+		return NormalizeRemoteQuat(out);
+	}
+	const double theta = std::acos(ClampDouble(dot, -1.0, 1.0));
+	const double sinTheta = std::sin(theta);
+	if(sinTheta <= 1e-12)
+		return a;
+	const double w0 = std::sin((1.0 - t) * theta) / sinTheta;
+	const double w1 = std::sin(t * theta) / sinTheta;
+	RemoteQuat out = {
+		a.w * w0 + b.w * w1,
+		a.x * w0 + b.x * w1,
+		a.y * w0 + b.y * w1,
+		a.z * w0 + b.z * w1
+	};
+	return NormalizeRemoteQuat(out);
+}
+
+bool AuDesignerView::MatrixToPosRemoteQuat(const AuMatrix4x4& m, AuPoint& outPos, RemoteQuat& outRot)
+{
+	const double r00 = m[0], r10 = m[1], r20 = m[2];
+	const double r01 = m[4], r11 = m[5], r21 = m[6];
+	const double r02 = m[8], r12 = m[9], r22 = m[10];
+	const double px = m[12], py = m[13], pz = m[14];
+	if(!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pz))
+		return false;
+
+	const double len0 = r00*r00 + r10*r10 + r20*r20;
+	const double len1 = r01*r01 + r11*r11 + r21*r21;
+	const double len2 = r02*r02 + r12*r12 + r22*r22;
+	if(!std::isfinite(len0) || !std::isfinite(len1) || !std::isfinite(len2))
+		return false;
+	if(len0 < 0.98 || len0 > 1.02 || len1 < 0.98 || len1 > 1.02 || len2 < 0.98 || len2 > 1.02)
+		return false;
+
+	outPos = AuPoint(px, py, pz);
+	const double trace = r00 + r11 + r22;
+	RemoteQuat q;
+	if(trace > 0.0)
+	{
+		const double s = 2.0 * std::sqrt(trace + 1.0);
+		q.w = 0.25 * s;
+		q.x = (r21 - r12) / s;
+		q.y = (r02 - r20) / s;
+		q.z = (r10 - r01) / s;
+	}
+	else if(r00 > r11 && r00 > r22)
+	{
+		const double s = 2.0 * std::sqrt(1.0 + r00 - r11 - r22);
+		q.w = (r21 - r12) / s;
+		q.x = 0.25 * s;
+		q.y = (r01 + r10) / s;
+		q.z = (r02 + r20) / s;
+	}
+	else if(r11 > r22)
+	{
+		const double s = 2.0 * std::sqrt(1.0 + r11 - r00 - r22);
+		q.w = (r02 - r20) / s;
+		q.x = (r01 + r10) / s;
+		q.y = 0.25 * s;
+		q.z = (r12 + r21) / s;
+	}
+	else
+	{
+		const double s = 2.0 * std::sqrt(1.0 + r22 - r00 - r11);
+		q.w = (r10 - r01) / s;
+		q.x = (r02 + r20) / s;
+		q.y = (r12 + r21) / s;
+		q.z = 0.25 * s;
+	}
+	outRot = NormalizeRemoteQuat(q);
+	return true;
+}
+
+AuMatrix4x4 AuDesignerView::PosRemoteQuatToMatrix(const AuPoint& pos, const RemoteQuat& qIn)
+{
+	const RemoteQuat q = NormalizeRemoteQuat(qIn);
+	const double xx = q.x * q.x;
+	const double yy = q.y * q.y;
+	const double zz = q.z * q.z;
+	const double xy = q.x * q.y;
+	const double xz = q.x * q.z;
+	const double yz = q.y * q.z;
+	const double wx = q.w * q.x;
+	const double wy = q.w * q.y;
+	const double wz = q.w * q.z;
+
+	double m[16];
+	m[0] = 1.0 - 2.0 * (yy + zz);
+	m[1] = 2.0 * (xy + wz);
+	m[2] = 2.0 * (xz - wy);
+	m[3] = 0.0;
+
+	m[4] = 2.0 * (xy - wz);
+	m[5] = 1.0 - 2.0 * (xx + zz);
+	m[6] = 2.0 * (yz + wx);
+	m[7] = 0.0;
+
+	m[8] = 2.0 * (xz + wy);
+	m[9] = 2.0 * (yz - wx);
+	m[10] = 1.0 - 2.0 * (xx + yy);
+	m[11] = 0.0;
+
+	m[12] = pos.x;
+	m[13] = pos.y;
+	m[14] = pos.z;
+	m[15] = 1.0;
+	return AuMatrix4x4(m);
+}
+
+bool AuDesignerView::IsSmoothableRemoteAtom(const DaAtom* atom, const DaPerson* sceneAtom) const
+{
+	if(!atom || !sceneAtom)
+		return false;
+	if(auApp->IsSingleUserMode() || sceneAtom->InDesignEnvironment())
+		return false;
+	if(atom->Is(m_idSceneAtom) || atom->IsDead())
+		return false;
+	const DaAtom* sceneControl = sceneAtom->ParentControlAtom();
+	if(sceneControl && atom->Is(sceneControl->Id()))
+		return false;
+
+	switch(atom->AtomType())
+	{
+	case DaAtom::ATOM_Animal:
+	case DaAtom::ATOM_Creature:
+	case DaAtom::ATOM_Avatar:
+	case DaAtom::ATOM_Citizen:
+	case DaAtom::ATOM_Npc:
+	case DaAtom::ATOM_Sentient:
+	case DaAtom::ATOM_Vehicle:
+	case DaAtom::ATOM_Vessel:
+	case DaAtom::ATOM_Sc:
+	case DaAtom::ATOM_Missile:
+	case DaAtom::ATOM_Asteroid:
+		return true;
+	default:
+		return false;
+	}
+}
+
+void AuDesignerView::RecordRemoteMotionUpdate(DaAtom* viewAtom, const AuAtomPos& incomingPos, bool incomingAtRest)
+{
+	if(!viewAtom)
+		return;
+
+	AuPoint newPos;
+	RemoteQuat newRot;
+	if(!MatrixToPosRemoteQuat(incomingPos.Transform(), newPos, newRot))
+	{
+		m_RemoteMotion.erase(viewAtom->Id());
+		return;
+	}
+
+	const double nowSec = m_RemoteMotionClock.nsecsElapsed() * 1e-9;
+	auto it = m_RemoteMotion.find(viewAtom->Id());
+	if(it == m_RemoteMotion.end())
+	{
+		RemoteMotionState st;
+		st.parentId = incomingPos.ParentId();
+		st.lastServerPos = incomingPos;
+		st.lastAtRest = incomingAtRest;
+		st.hasDisplayed = true;
+		st.converged = true;
+		st.displayedPos = newPos;
+		st.displayedRot = newRot;
+		st.samples[0].timeSec = nowSec;
+		st.samples[0].pos = newPos;
+		st.samples[0].rot = newRot;
+		st.sampleCount = 1;
+		st.estIntervalSec = 0.04;
+		st.lastPosUpdateSec = nowSec;
+		st.vel = AuPoint(0, 0, 0);
+		st.angVelAxis = AuPoint(0, 1, 0);
+		st.angVelRadPerSec = 0.0;
+		st.hasVelocity = false;
+		m_RemoteMotion.insert(std::make_pair(viewAtom->Id(), st));
+		return;
+	}
+
+	RemoteMotionState& st = it->second;
+	st.lastAtRest = incomingAtRest;
+
+	// Parent change: snap cleanly in the new parent frame.
+	if(incomingPos.ParentId() != st.parentId)
+	{
+		st.parentId = incomingPos.ParentId();
+		st.lastServerPos = incomingPos;
+		st.hasDisplayed = true;
+		st.converged = true;
+		st.displayedPos = newPos;
+		st.displayedRot = newRot;
+		st.samples[0].timeSec = nowSec;
+		st.samples[0].pos = newPos;
+		st.samples[0].rot = newRot;
+		st.sampleCount = 1;
+		st.lastPosUpdateSec = nowSec;
+		st.vel = AuPoint(0, 0, 0);
+		st.angVelRadPerSec = 0.0;
+		st.hasVelocity = false;
+		return;
+	}
+
+	// Non-position update (pose, HP, effects, etc.): keep current smoothed display transform.
+	if(st.lastServerPos == incomingPos)
+	{
+		if(st.hasDisplayed && !st.converged)
+		{
+			AuAtomPos disp(st.parentId, PosRemoteQuatToMatrix(st.displayedPos, st.displayedRot));
+			viewAtom->ChangePos(disp);
+		}
+		return;
+	}
+
+	const RemoteMotionSample& prev = st.samples[st.sampleCount - 1];
+	const double dt = nowSec - prev.timeSec;
+	const AuPoint deltaPos = newPos - prev.pos;
+	const double stepDist = deltaPos.Length();
+
+	// Snap guard for teleports / warps.
+	bool isCreature = false;
+	switch(viewAtom->AtomType())
+	{
+	case DaAtom::ATOM_Animal:
+	case DaAtom::ATOM_Creature:
+	case DaAtom::ATOM_Avatar:
+	case DaAtom::ATOM_Citizen:
+	case DaAtom::ATOM_Npc:
+	case DaAtom::ATOM_Sentient:
+		isCreature = true;
+		break;
+	default:
+		break;
+	}
+	bool teleported = false;
+	if(isCreature && stepDist > 60.0)
+	{
+		teleported = true;
+	}
+	else if(!isCreature && st.hasVelocity && dt > 0.0)
+	{
+		const double prevSpeed = st.vel.Length();
+		const double maxPlausible = std::max(500.0, prevSpeed * std::max(dt, 0.05) * 10.0 + 500.0);
+		if(stepDist > maxPlausible)
+			teleported = true;
+	}
+
+	st.lastServerPos = incomingPos;
+	st.lastPosUpdateSec = nowSec;
+
+	if(teleported)
+	{
+		st.hasDisplayed = true;
+		st.converged = true;
+		st.displayedPos = newPos;
+		st.displayedRot = newRot;
+		st.samples[0].timeSec = nowSec;
+		st.samples[0].pos = newPos;
+		st.samples[0].rot = newRot;
+		st.sampleCount = 1;
+		st.vel = AuPoint(0, 0, 0);
+		st.angVelRadPerSec = 0.0;
+		st.hasVelocity = false;
+		return;
+	}
+
+	st.converged = false;
+
+	if(dt < 0.005)
+	{
+		// Multiple updates arrived in the same render frame; replace newest sample in place.
+		st.samples[st.sampleCount - 1].timeSec = nowSec;
+		st.samples[st.sampleCount - 1].pos = newPos;
+		st.samples[st.sampleCount - 1].rot = newRot;
+	}
+	else if(dt > 0.35)
+	{
+		// Atom was idle and just started moving again: anchor the previous resting pose just behind now
+		// so interpolation starts smoothly without stretching across the idle pause.
+		const double anchorDt = ClampDouble(st.estIntervalSec, 0.033, 0.08);
+		st.samples[0].timeSec = nowSec - anchorDt;
+		st.samples[0].pos = prev.pos;
+		st.samples[0].rot = prev.rot;
+		st.samples[1].timeSec = nowSec;
+		st.samples[1].pos = newPos;
+		st.samples[1].rot = newRot;
+		st.sampleCount = 2;
+		st.vel = deltaPos / anchorDt;
+		st.hasVelocity = true;
+
+		RemoteQuat qDelta = MulRemoteQuat(newRot, ConjRemoteQuat(prev.rot));
+		if(qDelta.w < 0.0)
+		{
+			qDelta.w = -qDelta.w; qDelta.x = -qDelta.x; qDelta.y = -qDelta.y; qDelta.z = -qDelta.z;
+		}
+		const double sinHalf = std::sqrt(qDelta.x*qDelta.x + qDelta.y*qDelta.y + qDelta.z*qDelta.z);
+		const double angle = 2.0 * std::atan2(sinHalf, ClampDouble(qDelta.w, -1.0, 1.0));
+		if(sinHalf > 1e-8 && angle > 1e-6)
+		{
+			st.angVelAxis = AuPoint(qDelta.x / sinHalf, qDelta.y / sinHalf, qDelta.z / sinHalf);
+			st.angVelRadPerSec = std::min(angle / anchorDt, 4.0 * PI);
+		}
+		else
+		{
+			st.angVelRadPerSec = 0.0;
+		}
+	}
+	else
+	{
+		// Normal cadence update.
+		st.estIntervalSec = st.estIntervalSec * 0.8 + dt * 0.2;
+		if(st.sampleCount < 4)
+		{
+			st.samples[st.sampleCount].timeSec = nowSec;
+			st.samples[st.sampleCount].pos = newPos;
+			st.samples[st.sampleCount].rot = newRot;
+			st.sampleCount++;
+		}
+		else
+		{
+			st.samples[0] = st.samples[1];
+			st.samples[1] = st.samples[2];
+			st.samples[2] = st.samples[3];
+			st.samples[3].timeSec = nowSec;
+			st.samples[3].pos = newPos;
+			st.samples[3].rot = newRot;
+		}
+
+		st.vel = deltaPos / dt;
+		st.hasVelocity = true;
+
+		RemoteQuat qDelta = MulRemoteQuat(newRot, ConjRemoteQuat(prev.rot));
+		if(qDelta.w < 0.0)
+		{
+			qDelta.w = -qDelta.w; qDelta.x = -qDelta.x; qDelta.y = -qDelta.y; qDelta.z = -qDelta.z;
+		}
+		const double sinHalf = std::sqrt(qDelta.x*qDelta.x + qDelta.y*qDelta.y + qDelta.z*qDelta.z);
+		const double angle = 2.0 * std::atan2(sinHalf, ClampDouble(qDelta.w, -1.0, 1.0));
+		if(sinHalf > 1e-8 && angle > 1e-6)
+		{
+			st.angVelAxis = AuPoint(qDelta.x / sinHalf, qDelta.y / sinHalf, qDelta.z / sinHalf);
+			st.angVelRadPerSec = std::min(angle / dt, 4.0 * PI);
+		}
+		else
+		{
+			st.angVelRadPerSec = 0.0;
+		}
+	}
+
+	// Preserve the currently displayed smoothed transform until UpdateRemoteMotion advances it this frame.
+	if(st.hasDisplayed)
+	{
+		AuAtomPos disp(st.parentId, PosRemoteQuatToMatrix(st.displayedPos, st.displayedRot));
+		viewAtom->ChangePos(disp);
+	}
+}
+
+void AuDesignerView::UpdateRemoteMotion()
+{
+	if(m_RemoteMotion.empty())
+		return;
+
+	const double nowSec = m_RemoteMotionClock.nsecsElapsed() * 1e-9;
+	double frameDt = nowSec - m_RemoteMotionLastUpdateSec;
+	m_RemoteMotionLastUpdateSec = nowSec;
+	if(frameDt <= 0.0 || frameDt > 0.25)
+		frameDt = 1.0 / 60.0;
+
+	DaPerson* sceneAtom = nullptr;
+	LockSceneAtomForWrite(&sceneAtom);
+	if(!sceneAtom || auApp->IsSingleUserMode() || sceneAtom->InDesignEnvironment())
+	{
+		m_RemoteMotion.clear();
+		UnlockSceneAtom();
+		return;
+	}
+
+	bool invalidSceneEnv = false;
+	const DaAtom* sceneAncestors[16];
+	int sceneAncestorCount = 0;
+	for(const DaAtom* anc = sceneAtom->Parent(); anc && sceneAncestorCount < 16; anc = anc->Parent())
+		sceneAncestors[sceneAncestorCount++] = anc;
+	const double blendAlpha = 1.0 - std::exp(-frameDt / 0.035);
+	const double kMaxExtrapSec = 0.20;
+
+	for(auto it = m_RemoteMotion.begin(); it != m_RemoteMotion.end(); )
+	{
+		DaAtom* pAtom = m_SceneEther.FindAtom(it->first);
+		RemoteMotionState& st = it->second;
+		if(!pAtom || !IsSmoothableRemoteAtom(pAtom, sceneAtom) || pAtom->ParentId() != st.parentId)
+		{
+			it = m_RemoteMotion.erase(it);
+			continue;
+		}
+
+		if(st.converged || st.sampleCount <= 0)
+		{
+			++it;
+			continue;
+		}
+
+		const double delaySec = ClampDouble(st.estIntervalSec * 1.25, 0.045, 0.14);
+		const double renderTime = nowSec - delaySec;
+		const RemoteMotionSample& oldest = st.samples[0];
+		const RemoteMotionSample& newest = st.samples[st.sampleCount - 1];
+
+		AuPoint targetPos = newest.pos;
+		RemoteQuat targetRot = newest.rot;
+
+		if(renderTime <= oldest.timeSec)
+		{
+			targetPos = oldest.pos;
+			targetRot = oldest.rot;
+		}
+		else if(renderTime < newest.timeSec)
+		{
+			for(int i = 0; i < st.sampleCount - 1; ++i)
+			{
+				const RemoteMotionSample& s0 = st.samples[i];
+				const RemoteMotionSample& s1 = st.samples[i + 1];
+				if(renderTime >= s0.timeSec && renderTime <= s1.timeSec)
+				{
+					const double span = s1.timeSec - s0.timeSec;
+					const double alpha = span > 1e-6 ? ClampDouble((renderTime - s0.timeSec) / span, 0.0, 1.0) : 1.0;
+					targetPos = s0.pos + (s1.pos - s0.pos) * alpha;
+					targetRot = SlerpRemoteQuat(s0.rot, s1.rot, alpha);
+					break;
+				}
+			}
+		}
+		else if(!st.lastAtRest && st.hasVelocity)
+		{
+			// Short-horizon damped extrapolation when the next server packet is slightly late;
+			// if no update arrives after kMaxExtrapSec, gently settle back onto the last server pose.
+			const double extra = renderTime - newest.timeSec;
+			double effT = 0.0;
+			if(extra <= kMaxExtrapSec)
+			{
+				effT = extra - 0.5 * (extra * extra) / kMaxExtrapSec;
+			}
+			else
+			{
+				const double settleFrac = 1.0 - ClampDouble((extra - kMaxExtrapSec) / 0.25, 0.0, 1.0);
+				effT = 0.5 * kMaxExtrapSec * settleFrac;
+			}
+			if(effT > 0.0)
+			{
+				targetPos = newest.pos + st.vel * effT;
+				if(st.angVelRadPerSec > 1e-6)
+				{
+					const RemoteQuat qExtrap = AxisAngleToRemoteQuat(st.angVelAxis, st.angVelRadPerSec * effT);
+					targetRot = NormalizeRemoteQuat(MulRemoteQuat(qExtrap, newest.rot));
+				}
+			}
+		}
+
+		if(!st.hasDisplayed)
+		{
+			st.displayedPos = targetPos;
+			st.displayedRot = targetRot;
+			st.hasDisplayed = true;
+		}
+		else
+		{
+			st.displayedPos = st.displayedPos + (targetPos - st.displayedPos) * blendAlpha;
+			st.displayedRot = SlerpRemoteQuat(st.displayedRot, targetRot, blendAlpha);
+		}
+
+		// Once settled at rest (or long after the last update), snap cleanly to exact server pose and stop per-frame work.
+		const double posErr = (st.displayedPos - newest.pos).Length();
+		const double rotDot = std::abs(st.displayedRot.w*newest.rot.w + st.displayedRot.x*newest.rot.x
+			+ st.displayedRot.y*newest.rot.y + st.displayedRot.z*newest.rot.z);
+		if((st.lastAtRest || (nowSec - st.lastPosUpdateSec > kMaxExtrapSec + 0.5))
+			&& renderTime >= newest.timeSec && posErr < 1e-4 && rotDot > 0.999999)
+		{
+			st.displayedPos = newest.pos;
+			st.displayedRot = newest.rot;
+			st.converged = true;
+			pAtom->ChangePos(st.lastServerPos);
+		}
+		else
+		{
+			AuAtomPos smoothed(st.parentId, PosRemoteQuatToMatrix(st.displayedPos, st.displayedRot));
+			pAtom->ChangePos(smoothed);
+		}
+
+		if(!invalidSceneEnv)
+		{
+			for(int i = 0; i < sceneAncestorCount; ++i)
+			{
+				if(pAtom == sceneAncestors[i])
+				{
+					invalidSceneEnv = true;
+					break;
+				}
+			}
+		}
+
+		++it;
+	}
+
+	if(invalidSceneEnv)
+		sceneAtom->InvalidateEnvironment();
+
+	UnlockSceneAtom();
+}
+
 // Add a new atom to my display objects.
 void AuDesignerView::AtomAdded(DaAtom* atom)
 {
 	DaPerson* sceneAtom;
 	LockSceneAtomForWrite(&sceneAtom);
+	m_RemoteMotion.erase(atom->Id());
 	DaAtom* vwPar = m_SceneEther.FindAtom(atom->ParentId());	// Find the view's copy of the parent atom.
 	if(!vwPar)
 	{
@@ -6990,6 +7564,7 @@ void AuDesignerView::AtomAdded(DaAtom* atom)
 // Remove the rows from my display objects.
 void AuDesignerView::AtomDeparted(const AuId& atomId)
 {
+	m_RemoteMotion.erase(atomId);
 	DaAtom* sub = m_SceneEther.FindAtom(atomId);
 	if(sub)
 	{
@@ -7002,6 +7577,7 @@ void AuDesignerView::AtomParentChanged(const DaAtom* atom)
 {
 	DaPerson* sceneAtom;
 	LockSceneAtomForWrite(&sceneAtom);
+	m_RemoteMotion.erase(atom->Id());
 	DaAtom* pMyChild = m_SceneEther.FindAtom(atom->Id());
 	if(!pMyChild)
 	{
@@ -7093,7 +7669,14 @@ void AuDesignerView::AtomChanged(DaAtom* atom)
 	}
 
 	// Refresh view atom from model data.
+	const bool smoothRemote = IsSmoothableRemoteAtom(pMyAtom, sceneAtom);
+	const AuAtomPos incomingPos = smoothRemote ? atom->Pos() : AuAtomPos();
+	const bool incomingAtRest = smoothRemote ? atom->IsAtRest() : false;
 	pMyAtom->Refresh(atom, m_RenderInfo);
+	if(smoothRemote)
+		RecordRemoteMotionUpdate(pMyAtom, incomingPos, incomingAtRest);
+	else
+		m_RemoteMotion.erase(pMyAtom->Id());
 	if(invalidEnv)
 		sceneAtom->InvalidateEnvironment();
 	UnlockSceneAtom();
@@ -7150,6 +7733,7 @@ void AuDesignerView::ResetGameGeneration()
 void AuDesignerView::AtomsCleared()
 {
 	m_SceneLock.lockForWrite();
+	m_RemoteMotion.clear();
 	m_SceneEther.DeleteDeviceObjects(*m_RenderInfo);
 	m_SceneEther.DeleteEther();
 	m_SceneLock.unlock();
