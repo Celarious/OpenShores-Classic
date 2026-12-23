@@ -691,7 +691,7 @@ void AuStoryDialog::MessageReceived(const AuCommPacket& msg)
 				AuStoryMsgWidget* mw = new AuStoryMsgWidget(tr("%1 says,").arg(m_Speaker), this);
 				m_MsgLayout->addWidget(mw);
 			}
-			else if(m_SpeakerChannel == AuCommStdChannel::VoiceChannelName())
+			else if(m_SpeakerChannel == AuCommStdChannel::ThoughtsChannelName())
 			{
 				AuStoryMsgWidget* mw = new AuStoryMsgWidget(tr("%1 thinks,").arg(m_Speaker), this);
 				m_MsgLayout->addWidget(mw);
