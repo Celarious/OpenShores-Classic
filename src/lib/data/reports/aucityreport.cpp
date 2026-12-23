@@ -518,16 +518,11 @@ QString LegacyPopulationHtml(const AuCityReport& report, quint32 homes)
 			}
 		}
 
-		if(quint32(population) < report.m_PopOrig)
-			html += QObject::tr("<span style=\"color:red;\">Population decreased by <b>%1</b> to <b>%2</b>.</span><br><br>").arg(report.m_PopOrig - population).arg(population);
-		else if(quint32(population) > report.m_PopOrig)
-			html += QObject::tr("<span style=\"color:green;\">Population increased by <b>%1</b> to <b>%2</b>.</span><br><br>").arg(population - report.m_PopOrig).arg(population);
-		else html += QObject::tr("Population remained steady at <b>%1</b>.<br><br>").arg(population);
+		population = result.population;
 	}
 	else html += QObject::tr("Population %1.<br><br>").arg(population);
 
 	{
-		population = result.population;
 		const AuLegacyCityCatalogue* catalogue = AuLegacyCityCatalogue::BuiltIn();
 		if(catalogue)
 		{
@@ -555,6 +550,14 @@ QString LegacyPopulationHtml(const AuCityReport& report, quint32 homes)
 				}
 			}
 		}
+	}
+	if(report.m_AirConsumed >= 0)
+	{
+		if(quint32(population) < report.m_PopOrig)
+			html += QObject::tr("<span style=\"color:red;\">Population decreased by <b>%1</b> to <b>%2</b>.</span><br><br>").arg(report.m_PopOrig - population).arg(population);
+		else if(quint32(population) > report.m_PopOrig)
+			html += QObject::tr("<span style=\"color:green;\">Population increased by <b>%1</b> to <b>%2</b>.</span><br><br>").arg(population - report.m_PopOrig).arg(population);
+		else html += QObject::tr("Population remained steady at <b>%1</b>.<br><br>").arg(population);
 	}
 	if(population)
 	{
