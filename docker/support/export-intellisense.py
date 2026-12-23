@@ -2,6 +2,7 @@
 """Export Docker toolchain headers for compiler-free VS Code IntelliSense."""
 
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -98,10 +99,19 @@ def copy_tree_contents(source, destination):
     shutil.copytree(source, destination, dirs_exist_ok=True, symlinks=False)
 
 
+def remove_tree(path):
+    def onerror(func, target, exc_info):
+        if issubclass(exc_info[0], FileNotFoundError):
+            return
+        raise exc_info[1]
+
+    if path.exists():
+        shutil.rmtree(path, onerror=onerror)
+
+
 def replace_directory(source, destination):
-    backup = destination.with_name(f".{destination.name}.old")
-    if backup.exists():
-        shutil.rmtree(backup)
+    backup = destination.with_name(f".{destination.name}.old.{os.getpid()}")
+    remove_tree(backup)
     if destination.exists():
         destination.rename(backup)
     try:
@@ -110,8 +120,7 @@ def replace_directory(source, destination):
         if backup.exists() and not destination.exists():
             backup.rename(destination)
         raise
-    if backup.exists():
-        shutil.rmtree(backup)
+    remove_tree(backup)
 
 
 def write_defines(path, compiler_macros, definitions):
@@ -184,66 +193,67 @@ def main():
     output_root = arguments.output_root
     output_root.mkdir(parents=True, exist_ok=True)
 
-    database = json.loads(arguments.compile_commands.read_text())
-    compile_includes, definitions = collect_compile_settings(database)
-    compiler_includes, compiler_macros = compiler_settings(arguments.compiler)
-    all_includes = list(dict.fromkeys([*compile_includes, *compiler_includes]))
+    with (output_root / ".export.lock").open("w") as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
 
-    external_includes = [
-        Path(path) for path in all_includes
-        if not is_under(path, source_root) and not is_under(path, build_root)
-    ]
-    generated_includes = [
-        Path(path) for path in compile_includes
-        if Path(path) == build_root / "generated"
-    ]
+        database = json.loads(arguments.compile_commands.read_text())
+        compile_includes, definitions = collect_compile_settings(database)
+        compiler_includes, compiler_macros = compiler_settings(arguments.compiler)
+        all_includes = list(dict.fromkeys([*compile_includes, *compiler_includes]))
 
-    image_marker = output_root / "image-id"
-    snapshot_key = f"2:{arguments.image_id}"
-    if not image_marker.exists() or image_marker.read_text().strip() != snapshot_key:
-        include_temp = Path(tempfile.mkdtemp(prefix=".include-", dir=output_root))
+        external_includes = [
+            Path(path) for path in all_includes
+            if not is_under(path, source_root) and not is_under(path, build_root)
+        ]
+        generated_includes = [
+            Path(path) for path in compile_includes
+            if Path(path) == build_root / "generated"
+        ]
+
+        image_marker = output_root / "image-id"
+        snapshot_key = f"2:{arguments.image_id}"
+        if not image_marker.exists() or image_marker.read_text().strip() != snapshot_key:
+            include_temp = Path(tempfile.mkdtemp(prefix=".include-", dir=output_root))
+            try:
+                for index, source in enumerate(external_includes):
+                    copy_tree_contents(source, include_temp / f"{index:02d}")
+                replace_directory(include_temp, output_root / "include")
+            finally:
+                remove_tree(include_temp)
+            image_marker.write_text(snapshot_key + "\n")
+
+        generated_temp = Path(tempfile.mkdtemp(prefix=".generated-", dir=output_root))
         try:
-            for index, source in enumerate(external_includes):
-                copy_tree_contents(source, include_temp / f"{index:02d}")
-            replace_directory(include_temp, output_root / "include")
+            for source in generated_includes:
+                copy_tree_contents(source, generated_temp)
+            replace_directory(generated_temp, output_root / "generated")
         finally:
-            if include_temp.exists():
-                shutil.rmtree(include_temp)
-        image_marker.write_text(snapshot_key + "\n")
+            remove_tree(generated_temp)
 
-    generated_temp = Path(tempfile.mkdtemp(prefix=".generated-", dir=output_root))
-    try:
-        for source in generated_includes:
-            copy_tree_contents(source, generated_temp)
-        replace_directory(generated_temp, output_root / "generated")
-    finally:
-        if generated_temp.exists():
-            shutil.rmtree(generated_temp)
+        defines_temp = output_root / ".defines.h.tmp"
+        write_defines(defines_temp, compiler_macros, definitions)
+        defines_temp.replace(output_root / "defines.h")
 
-    defines_temp = output_root / ".defines.h.tmp"
-    write_defines(defines_temp, compiler_macros, definitions)
-    defines_temp.replace(output_root / "defines.h")
+        rewritten = rewrite_database(
+            database,
+            source_root,
+            build_root,
+            arguments.workspace_root,
+            output_root,
+            external_includes,
+        )
+        database_temp = output_root / ".compile_commands.json.tmp"
+        database_temp.write_text(json.dumps(rewritten, indent=2) + "\n")
+        database_temp.replace(output_root / "compile_commands.json")
 
-    rewritten = rewrite_database(
-        database,
-        source_root,
-        build_root,
-        arguments.workspace_root,
-        output_root,
-        external_includes,
-    )
-    database_temp = output_root / ".compile_commands.json.tmp"
-    database_temp.write_text(json.dumps(rewritten, indent=2) + "\n")
-    database_temp.replace(output_root / "compile_commands.json")
-
-    metadata = {
-        "compiler": arguments.compiler,
-        "image": arguments.image_id,
-        "includeDirectories": [str(path) for path in external_includes],
-    }
-    metadata_temp = output_root / ".metadata.json.tmp"
-    metadata_temp.write_text(json.dumps(metadata, indent=2) + "\n")
-    metadata_temp.replace(output_root / "metadata.json")
+        metadata = {
+            "compiler": arguments.compiler,
+            "image": arguments.image_id,
+            "includeDirectories": [str(path) for path in external_includes],
+        }
+        metadata_temp = output_root / ".metadata.json.tmp"
+        metadata_temp.write_text(json.dumps(metadata, indent=2) + "\n")
+        metadata_temp.replace(output_root / "metadata.json")
 
 
 if __name__ == "__main__":
