@@ -10,6 +10,43 @@
 #include "auclientview.h"
 #include "auintro.h"
 #include "AuMsgDialog.h"
+#if defined(Q_OS_WIN)
+#include <QEvent>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+namespace
+{
+void ApplyDarkTitleBar(QWidget* widget)
+{
+	if(!widget || !widget->testAttribute(Qt::WA_WState_Created))
+		return;
+
+	HWND hwnd = reinterpret_cast<HWND>(widget->winId());
+	if(!hwnd)
+		return;
+
+	typedef HRESULT (WINAPI *DwmSetWindowAttributeFn)(HWND, DWORD, LPCVOID, DWORD);
+	static HMODULE dwmModule = LoadLibraryW(L"dwmapi.dll");
+	static DwmSetWindowAttributeFn setWindowAttribute = dwmModule
+		? reinterpret_cast<DwmSetWindowAttributeFn>(GetProcAddress(dwmModule, "DwmSetWindowAttribute"))
+		: 0;
+	if(!setWindowAttribute)
+		return;
+
+	const BOOL useDarkMode = TRUE;
+	const DWORD dwmwaUseImmersiveDarkModeBefore20H1 = 19;
+	const DWORD dwmwaUseImmersiveDarkMode = 20;
+	if(FAILED(setWindowAttribute(hwnd, dwmwaUseImmersiveDarkMode, &useDarkMode, sizeof(useDarkMode))))
+		setWindowAttribute(hwnd, dwmwaUseImmersiveDarkModeBefore20H1, &useDarkMode, sizeof(useDarkMode));
+}
+}
+#endif
 
 AuClientFrame::AuClientFrame(QWidget *parent) : AuDesignerFrame(parent)
 {
@@ -31,6 +68,15 @@ AuClientFrame::AuClientFrame(QWidget *parent) : AuDesignerFrame(parent)
 AuClientFrame::~AuClientFrame()
 {
 }
+
+#if defined(Q_OS_WIN)
+bool AuClientFrame::event(QEvent* e)
+{
+	if(e && (e->type() == QEvent::WinIdChange || e->type() == QEvent::Show))
+		ApplyDarkTitleBar(this);
+	return AuDesignerFrame::event(e);
+}
+#endif
 
 AuDesignerView* AuClientFrame::CreateViewWidget()
 {

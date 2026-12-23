@@ -23,6 +23,11 @@ public:
 
 	virtual AuDesignerView* CreateViewWidget();
 
+#if defined(Q_OS_WIN)
+protected:
+	virtual bool event(QEvent* e);
+#endif
+
 protected slots:
 	void HideShaderCompileMsg();
 };
