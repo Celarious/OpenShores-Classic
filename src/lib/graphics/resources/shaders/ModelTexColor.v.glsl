@@ -285,9 +285,9 @@ void main()
 		if(texCoordShine.z > .5)
 		{
 			// Baked city-wide distant building attributes: RGB8 color in z, building-local facade grid in xy, window class in w.
-			float packed = texCoordShine.z - 1.;
-			float r = floor(packed / 65536.);
-			float rem = packed - r * 65536.;
+			float packedColor = texCoordShine.z - 1.;
+			float r = floor(packedColor / 65536.);
+			float rem = packedColor - r * 65536.;
 			float g = floor(rem / 256.);
 			float b = rem - g * 256.;
 			baseColor *= vec3(r, g, b) / 255.;
