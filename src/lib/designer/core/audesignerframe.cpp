@@ -6048,8 +6048,7 @@ void AuDesignerFrame::LaunchDesigner()
 		return;
 
 	QMessageBox choice(QMessageBox::Question, tr("Choose Designer"),
-		tr("Choose a designer.\n\n"
-			"Old is a work in progress."),
+		tr("Choose a designer:"),
 		QMessageBox::NoButton, this);
 	QPushButton* modern = choice.addButton(tr("Modern Designer"), QMessageBox::AcceptRole);
 	QPushButton* spacecraft = choice.addButton(tr("Old Spacecraft Designer"), QMessageBox::ActionRole);
