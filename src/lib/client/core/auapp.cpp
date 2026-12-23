@@ -739,8 +739,15 @@ void AuApp::TestClientConnection()
 #endif
 
 		StopThreads();
+		QByteArray& txbuf = LockSceneTcpBuffer("AuApp::TestClientConnection");
+		txbuf.clear();
+		UnlockSceneTcpBuffer("AuApp::TestClientConnection");
 		g_Au.ResetSceneServer();
 		StartSceneClientThread();
+		if(RunState() == LoggedIn)
+			SceneLogin();
+		else if(RunState() == InitWait)
+			RestartNewAvatar();
 	}
 }
 
@@ -1065,6 +1072,9 @@ void AuApp::StartSceneCommunications(AuId personId)
 {
 	if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
 		g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: Start scene communications"));
+
+	// Ensure the scene connection thread is still alive before queuing PL_Login.
+	TestClientConnection();
 
 	// Select the current active unit, which will be null for new avatars until we get the InitSucceeded signal.
 	DgData& gd = g_Au.LockDataForWrite();
@@ -1810,8 +1820,13 @@ void AuApp::RestartNewAvatar()
 
 	qDebug() << "AuApp::RestartNewAvatar" << charname << "dna" << (dna?true:false);
 	if(dna)
+	{
+		// Re-authenticate on the fresh master connection before sending PE_StartNewAvatar.
+		SceneLogin();
 		StartNewAvatar(charname, *dna, (AuDNABase::CHROMATID)chroma, (HANDEDNESS)hand, m_NewProximity, m_NewGalaxy,
 				(SCENARIO)scenario, asteroidImpact, joinEmpire, joinPassCrypt, joinSectorId);
+		delete dna;
+	}
 }
 
 void AuApp::ProcessControlInput(const AuId& toAtom, DiControlInputArray& aActiveControls, const AuGearPos& pos, qint8 chSelValue,

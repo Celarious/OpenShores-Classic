@@ -26782,7 +26782,8 @@ void DaBd::RxHailRequest(const AuCommHailRequest* msg, DaVessel* ship, const AuI
 		person->SystemVisited(systemId, *this);
 
 	QString cityBldName(CityBuildingName());
-	QString channame = QString("%1 %2-%3").arg(cityBldName).arg(Id().StringId()).arg(msg->FromId().StringId());
+	QString channame = AuCommStdChannel::PrivateChannelName(cityBldName,
+			QString(" %1-%2").arg(Id().StringId()).arg(msg->FromId().StringId()));
 	if(msg->ChannelName() != channame)
 	{
 		// Notify the person on the current channel that we sent a response on a different channel.
@@ -27115,7 +27116,8 @@ void DaBd::RxRequestInventory(const AuCommRequestInventory* msg, DaVessel* ship,
 			QString channame;
 			if(msg->ChannelName() == AuCommStdChannel::TradeChannelName())
 			{
-				channame = QString("%1 %2-%3").arg(CityBuildingName()).arg(Id().StringId()).arg(msg->FromId().StringId());
+				channame = AuCommStdChannel::PrivateChannelName(CityBuildingName(),
+						QString(" %1-%2").arg(Id().StringId()).arg(msg->FromId().StringId()));
 
 				// Notify the person on the current channel that we have sent a response on a different channel.
 				AuCommCityMessage mymsg(AuCommCityMessage::ReportOnPrivateChannel, msg->ChannelName(), Id(), CityBuildingName(),
@@ -27337,7 +27339,8 @@ void DaBd::RxRequestInventory(const AuCommRequestInventory* msg, DaVessel* ship,
 			QString channame;
 			if(msg->ChannelName() == AuCommStdChannel::TradeChannelName())
 			{
-				channame = QString("%1 %2-%3").arg(CityBuildingName()).arg(Id().StringId()).arg(msg->FromId().StringId());
+				channame = AuCommStdChannel::PrivateChannelName(CityBuildingName(),
+						QString(" %1-%2").arg(Id().StringId()).arg(msg->FromId().StringId()));
 
 				// Notify the person on the current channel that we have sent a response on a different channel.
 				AuCommCityMessage mymsg(AuCommCityMessage::ReportOnPrivateChannel, msg->ChannelName(), Id(), CityBuildingName(),
@@ -27503,7 +27506,8 @@ void DaBd::RxRequestInventory(const AuCommRequestInventory* msg, DaVessel* ship,
 			QString channame;
 			if(msg->ChannelName() == AuCommStdChannel::TradeChannelName())
 			{
-				channame = QString("%1 %2-%3").arg(CityBuildingName()).arg(Id().StringId()).arg(msg->FromId().StringId());
+				channame = AuCommStdChannel::PrivateChannelName(CityBuildingName(),
+						QString(" %1-%2").arg(Id().StringId()).arg(msg->FromId().StringId()));
 
 				// Notify the person on the current channel that we have sent a response on a different channel.
 				AuCommCityMessage mymsg(AuCommCityMessage::ReportOnPrivateChannel, msg->ChannelName(), Id(), CityBuildingName(),
@@ -29409,7 +29413,8 @@ void DaBd::TxForSaleChat(const AuCommPacket& msg, const AuId& sectorId, COMMODIT
 	QString channame;
 	if(msg.ChannelName() == AuCommStdChannel::TradeChannelName())
 	{
-		channame = QString("%1 %2-%3").arg(CityBuildingName()).arg(Id().StringId()).arg(msg.FromId().StringId());
+		channame = AuCommStdChannel::PrivateChannelName(CityBuildingName(),
+				QString(" %1-%2").arg(Id().StringId()).arg(msg.FromId().StringId()));
 
 		// Notify the person on the current channel that we have
 		// sent a response on a different channel.
@@ -32693,7 +32698,8 @@ void DaBd::RxRequestUpgradeSystem(const AuCommRequestUpgradeSystem* msg, DaVesse
 	QString channame;
 	if(msg->ChannelName() == AuCommStdChannel::TradeChannelName())
 	{
-		channame = QString("%1 %2-%3").arg(CityBuildingName()).arg(Id().StringId()).arg(msg->FromId().StringId());
+		channame = AuCommStdChannel::PrivateChannelName(CityBuildingName(),
+				QString(" %1-%2").arg(Id().StringId()).arg(msg->FromId().StringId()));
 
 		// Notify the person on the current channel that we have sent a response on a different channel.
 		AuCommCityMessage mymsg(AuCommCityMessage::UpgradesOnPrivateChannel, msg->ChannelName(), Id(), CityBuildingName(), sectorId,
@@ -36441,7 +36447,8 @@ void DaBd::SalesmanCalled(const DaPerson& person)
 
 	// Open a channel.
 	QString cityBldName(CityBuildingName());
-	QString channame = QString("%1 %2-%3").arg(cityBldName).arg(Id().StringId()).arg(person.Id().StringId());
+	QString channame = AuCommStdChannel::PrivateChannelName(cityBldName,
+			QString(" %1-%2").arg(Id().StringId()).arg(person.Id().StringId()));
 	g_Au.OpenChannel(channame, AuCommStdChannel::Everyone, Id(), CityBuildingName(), sectorId, Galaxy(), person.Id(), false);
 
 	// Welcome them.
@@ -37460,7 +37467,8 @@ void DaBd::SolicitShipments(DaPerson* person, DaVessel* ship, const AuCommPacket
 	QString channame;
 	if(msg.ChannelName() == AuCommStdChannel::TradeChannelName())
 	{
-		channame = QString("%1 %2-%3").arg(CityBuildingName()).arg(Id().StringId()).arg(msg.FromId().StringId());
+		channame = AuCommStdChannel::PrivateChannelName(CityBuildingName(),
+				QString(" %1-%2").arg(Id().StringId()).arg(msg.FromId().StringId()));
 
 		// Notify the person on the current channel that we have
 		// sent a response on a different channel.

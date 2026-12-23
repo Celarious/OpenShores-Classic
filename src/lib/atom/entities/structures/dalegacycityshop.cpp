@@ -390,7 +390,8 @@ void DaLegacyCity::RxChatMessage(const AuCommPacket* message, quint32& countSupp
 	QString channel = message->ChannelName();
 	if(AuCommStdChannel::IsTradeChannel(channel))
 	{
-		channel = QStringLiteral("%1 %2-%3").arg(cityName).arg(Id().StringId()).arg(person->Id().StringId());
+		channel = AuCommStdChannel::PrivateChannelName(cityName,
+			QStringLiteral(" %1-%2").arg(Id().StringId(), person->Id().StringId()));
 		AuCommCityMessage notice(AuCommCityMessage::ItemsOnPrivateChannel, message->ChannelName(), Id(), cityName,
 			sector->Id(), Galaxy(), range, message->Scope());
 		g_Au.SendAtomChat(notice);

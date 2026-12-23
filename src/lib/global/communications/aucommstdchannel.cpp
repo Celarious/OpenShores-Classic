@@ -480,15 +480,69 @@ bool AuCommStdChannel::IsValidChannelName(const QString& channelName)
 		return false;
 	for(int i = 0; i < channelName.length(); ++i)
 	{
-		const ushort u = channelName.at(i).unicode();
-		const bool ok = (u >= 'A' && u <= 'Z') ||
-			(u >= 'a' && u <= 'z') ||
-			(u >= '0' && u <= '9') ||
-			u == ' ' || u == '_' || u == '-' || u == '.' || u == '\'' || u == '(' || u == ')';
-		if(!ok)
+		if(!IsSafeNameChar(channelName.at(i).unicode()))
 			return false;
 	}
 	return true;
+}
+
+//static
+QString AuCommStdChannel::PrivateChannelName(const QString& prefix, const QString& suffix)
+{
+	QString cleanSuffix;
+	cleanSuffix.reserve(suffix.length());
+	for(int i = 0; i < suffix.length(); ++i)
+	{
+		const ushort u = suffix.at(i).unicode();
+		cleanSuffix.append(IsSafeNameChar(u) ? QChar(u) : QLatin1Char('_'));
+	}
+	while(cleanSuffix.contains(QStringLiteral("..")))
+		cleanSuffix.replace(QStringLiteral(".."), QStringLiteral("_"));
+	while(!cleanSuffix.isEmpty() && (cleanSuffix.endsWith(QLatin1Char('.')) || cleanSuffix.endsWith(QLatin1Char(' '))))
+		cleanSuffix.chop(1);
+	if(cleanSuffix.length() > 64)
+		cleanSuffix = cleanSuffix.right(64);
+
+	QString cleanPrefix;
+	cleanPrefix.reserve(prefix.length());
+	for(int i = 0; i < prefix.length(); ++i)
+	{
+		const ushort u = prefix.at(i).unicode();
+		cleanPrefix.append(IsSafeNameChar(u) ? QChar(u) : QLatin1Char('_'));
+	}
+	while(cleanPrefix.contains(QStringLiteral("..")))
+		cleanPrefix.replace(QStringLiteral(".."), QStringLiteral("_"));
+	while(!cleanPrefix.isEmpty() && (cleanPrefix.startsWith(QLatin1Char('.')) || cleanPrefix.startsWith(QLatin1Char(' '))))
+		cleanPrefix.remove(0, 1);
+
+	const int maxPrefix = 64 - cleanSuffix.length();
+	if(maxPrefix <= 0)
+	{
+		while(!cleanSuffix.isEmpty() && (cleanSuffix.startsWith(QLatin1Char('.')) || cleanSuffix.startsWith(QLatin1Char(' '))))
+			cleanSuffix.remove(0, 1);
+		return cleanSuffix.isEmpty() ? QStringLiteral("channel") : cleanSuffix;
+	}
+	if(cleanPrefix.length() > maxPrefix)
+		cleanPrefix.truncate(maxPrefix);
+	while(!cleanPrefix.isEmpty() && cleanPrefix.endsWith(QLatin1Char(' ')))
+		cleanPrefix.chop(1);
+	if(cleanSuffix.isEmpty())
+	{
+		while(!cleanPrefix.isEmpty() && cleanPrefix.endsWith(QLatin1Char('.')))
+			cleanPrefix.chop(1);
+	}
+
+	QString result = cleanPrefix + cleanSuffix;
+	while(result.contains(QStringLiteral("..")))
+		result.replace(QStringLiteral(".."), QStringLiteral("_"));
+	result = result.trimmed();
+	while(!result.isEmpty() && result.startsWith(QLatin1Char('.')))
+		result.remove(0, 1);
+	while(!result.isEmpty() && result.endsWith(QLatin1Char('.')))
+		result.chop(1);
+	if(result.isEmpty())
+		result = QStringLiteral("channel");
+	return result;
 }
 
 //static

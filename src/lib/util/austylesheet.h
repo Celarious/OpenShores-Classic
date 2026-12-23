@@ -12,6 +12,7 @@
 #include <QLabel>
 #include <QPainter>
 #include <QPalette>
+#include <QStyleFactory>
 #include <QToolButton>
 #include <QVariant>
 
@@ -194,6 +195,15 @@ public:
 
 	inline static void SetStyle(bool paletteOnly)
 	{
+#if defined(Q_OS_LINUX)
+		if(!paletteOnly)
+		{
+			// Avoid native Linux styles (e.g. Breeze/Kvantum) injecting ARGB window
+			// translucency or conflicting with the custom Hazeron stylesheet.
+			if(QStyle* fusion = QStyleFactory::create(QStringLiteral("Fusion")))
+				qApp->setStyle(fusion);
+		}
+#endif
 		QPalette palette;
 		MakePalette(palette);
 		qApp->setPalette(palette);

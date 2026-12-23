@@ -75,10 +75,19 @@ int main(int argc, char** argv)
 		//QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
 
 		// Must set default OpenGL version before app constructor, particularly for Mac.
+#if defined(Q_OS_LINUX)
+		// Qt 5's Wayland QPA causes QOpenGLWidget alpha/compositing artifacts (see-through /
+		// hall-of-mirrors) and frameless dialog / mouse capture issues; default to XCB unless
+		// a non-Wayland backend (e.g. offscreen) was explicitly requested.
+		if(!qEnvironmentVariableIsSet("QT_QPA_PLATFORM")
+			|| qgetenv("QT_QPA_PLATFORM").startsWith("wayland"))
+			qputenv("QT_QPA_PLATFORM", "xcb");
+#endif
 		QSurfaceFormat glformat;
 		glformat.setProfile(QSurfaceFormat::CoreProfile);
 		glformat.setVersion(GLMajorVersion, GLMinorVersion);
 		glformat.setDepthBufferSize(24);
+		glformat.setAlphaBufferSize(0);
 
 		{
 			QSettings::Format settingsFormat = QSettings::NativeFormat;

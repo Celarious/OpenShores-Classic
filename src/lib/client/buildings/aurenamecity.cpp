@@ -151,7 +151,7 @@ bool AuRenameCity::IsCityNameOk() const
 	Q_ASSERT(m_CityNameEdit);
 
 	QString name = m_CityNameEdit->text().simplified();
-	if(!IsNameValid(name))
+	if(!IsCityNameValid(name))
 		return false;						// Name must not be invalid.
 	return true;
 }

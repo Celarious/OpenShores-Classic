@@ -609,7 +609,11 @@ void DtChatChannel::ProcessLegacyConstructionRequest(const AuLegacyCityProtocol:
 	std::unique_ptr<DaLegacyCity> created;
 	if(founding)
 	{
-		if(!IsNameValid(request.cityName)) { reply.message = tr("Enter a valid city name (1 to 30 characters)."); return; }
+		if(!IsCityNameValid(request.cityName))
+		{
+			reply.message = tr("Enter a valid city name (1 to 30 characters; letters, digits, spaces, and basic punctuation only).");
+			return;
+		}
 		if((!request.solarSystemName.isEmpty() && !IsNameValid(request.solarSystemName))
 			|| (!request.sectorName.isEmpty() && !IsNameValid(request.sectorName)))
 		{ reply.message = tr("Enter valid solar system and sector names (1 to 30 characters)."); return; }

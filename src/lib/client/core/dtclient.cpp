@@ -199,39 +199,29 @@ void DtClient::run()
 
 	// Basic metadata is loaded only after the login generation is negotiated.
 
-	while(Alive() && tcpSocket.state() != QAbstractSocket::UnconnectedState)
+	while(Alive())
 	{
-		if(!tcpSocket.waitForDisconnected(10))
+		while(Alive() && tcpSocket.state() != QAbstractSocket::UnconnectedState)
 		{
-			// Send anything that's ready to go.
-			TxData(tcpSocket);
+			if(!tcpSocket.waitForDisconnected(10))
+			{
+				// Send anything that's ready to go.
+				TxData(tcpSocket);
 
-			// Pull in any data that is waiting for us.
-			// Note: If we wait for the signal, it appears to come from the gui
-			// thread, which causes us grief. It's better for us to get the data
-			// when it's there.
-			RxData(tcpSocket);
+				// Pull in any data that is waiting for us.
+				// Note: If we wait for the signal, it appears to come from the gui
+				// thread, which causes us grief. It's better for us to get the data
+				// when it's there.
+				RxData(tcpSocket);
+			}
 		}
-	}
 
-	if(m_semLogout.available() && tcpSocket.state() == QAbstractSocket::ConnectedState)
-	{
-		TxData(tcpSocket);
-		QByteArray ba;
-		QDataStream out(&ba, QIODevice::WriteOnly);
-		out.setVersion(QDataStream::Qt_4_1);
-		out << (quint8)DtSceneServerPacket::PL_Logout;
-		AuUtil::WritePacketSize(tcpSocket, ba.size());
-		tcpSocket.write(ba);
-		tcpSocket.disconnectFromHost();
-		if(tcpSocket.state() != QAbstractSocket::UnconnectedState)
-			tcpSocket.waitForDisconnected(1000);
-	}
+		if(!Alive() || !gp_AuGlobal)
+			break;
 
-	// We don't like to disconnect.
-	m_isConnected = false;
-	if(Alive() && gp_AuGlobal)
-	{
+		// We don't like to disconnect.
+		m_isConnected = false;
+
 		// Defer back to the master.
 		m_PacketSize = 0;
 		m_PacketSizeBytesLeft = 0;
@@ -248,20 +238,42 @@ void DtClient::run()
 		// Attempt to reconnect to the master.
 		tcpSocket.connectToHost(g_Au.SceneServer(), g_Au.ScenePort());
 		tcpSocket.waitForConnected(10000);
-		if(tcpSocket.state() != QAbstractSocket::UnconnectedState)
+		if(tcpSocket.state() != QAbstractSocket::ConnectedState)
 		{
-			// Signal that scene was deferred to next server. This will clear the scene model and view data.
-			m_isConnected = true;
-			m_GenerationNegotiated = false;
-			SendGenerationCapability(tcpSocket);
 			if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
-				g_Au.Log(g_Au.CacheApp()+"/soh.txt", "Client: Scene deferred, connection lost");
-			emit SceneDeferred(AuApp::DeferScene);
+				g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("Client: Disconnected"));
+			break;
 		}
 
+		m_isConnected = true;
+		m_GenerationNegotiated = false;
+		SendGenerationCapability(tcpSocket);
 		if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
-			g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("Client: Disconnected"));
+			g_Au.Log(g_Au.CacheApp()+"/soh.txt", "Client: Scene deferred, connection lost");
+
+		const AuApp::RUNSTATE state = auApp ? auApp->RunState() : AuApp::NotLoggedIn;
+		if(state == AuApp::LoggedInInit)
+			emit Connected();
+		else if(state == AuApp::InitWait)
+			emit RestartNewAvatar();
+		else
+			emit SceneDeferred(AuApp::DeferScene);
 	}
+
+	if(m_semLogout.available() && tcpSocket.state() == QAbstractSocket::ConnectedState)
+	{
+		TxData(tcpSocket);
+		QByteArray ba;
+		QDataStream out(&ba, QIODevice::WriteOnly);
+		out.setVersion(QDataStream::Qt_4_1);
+		out << (quint8)DtSceneServerPacket::PL_Logout;
+		AuUtil::WritePacketSize(tcpSocket, ba.size());
+		tcpSocket.write(ba);
+		tcpSocket.disconnectFromHost();
+		if(tcpSocket.state() != QAbstractSocket::UnconnectedState)
+			tcpSocket.waitForDisconnected(1000);
+	}
+	m_isConnected = false;
 }
 
 void DtClient::NetworkError(QAbstractSocket::SocketError socketError)

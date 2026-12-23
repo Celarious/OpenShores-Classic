@@ -1169,6 +1169,16 @@ namespace AuDef
 		return 30;
 	}
 
+	inline bool IsSafeNameChar(ushort u)
+	{
+		return (u >= 'A' && u <= 'Z') ||
+			(u >= 'a' && u <= 'z') ||
+			(u >= '0' && u <= '9') ||
+			u == ' ' || u == '_' || u == '-' || u == '.' || u == ',' ||
+			u == '\'' || u == '(' || u == ')' || u == '[' || u == ']' ||
+			u == '&' || u == '+' || u == '#';
+	}
+
 	inline bool IsNameValid(const QString& name)
 	{
 		if(name.isEmpty())
@@ -1181,6 +1191,25 @@ namespace AuDef
 			return false;				// Percent signs are used for formatting. They give us grief if someone puts one in a string, especially if its followed by a number. e.g. Athena%1
 		if(!IsTextValid(name, MaxNameLength()))
 			return false;
+		return true;
+	}
+
+	// City names also appear in auto-generated comm channel names, so restrict them to safe characters.
+	inline bool IsCityNameValid(const QString& name)
+	{
+		if(!IsNameValid(name))
+			return false;
+		if(name.trimmed() != name)
+			return false;
+		if(name.startsWith(QLatin1Char('.')) || name.endsWith(QLatin1Char('.')))
+			return false;
+		if(name.contains(QStringLiteral("..")))
+			return false;
+		for(int i = 0; i < name.length(); ++i)
+		{
+			if(!IsSafeNameChar(name.at(i).unicode()))
+				return false;
+		}
 		return true;
 	}
 

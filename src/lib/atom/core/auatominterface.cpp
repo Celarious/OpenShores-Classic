@@ -4604,6 +4604,8 @@ bool AuAtomInterface::Rename(quint8 renameWhat, const QString& nuName, const AuI
 		return false;
 	if(!nuName.isEmpty() && !IsNameValid(nuName))
 		return false;
+	if(renameWhat == 0 && !IsCityNameValid(nuName))
+		return false;
 
 	QString resultMsg;
 	AuId renameId;												// Will be set if the rename was successful, for emission of signal.
@@ -8375,7 +8377,7 @@ void AuAtomInterface::BdFoundCity(INDUSTRYID industryId, quint32 designId, COMMO
         float zRotation, const AuId& onPlatform, quint16 mpid, bool workerOk, const QString& cityName,
         const QString& solarSystemName, const QString& sectorNameGiven)
 {
-	if(!IsNameValid(cityName))
+	if(!IsCityNameValid(cityName))
 		return;
 	if(!solarSystemName.isEmpty() && !IsNameValid(solarSystemName))
 		return;

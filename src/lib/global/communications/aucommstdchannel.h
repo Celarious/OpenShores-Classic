@@ -155,6 +155,9 @@ public:
 	// Sanitizes a channel name for safe use inside a single local filename component.
 	static QString SanitizeChannelFileName(const QString& channelName);
 
+	// Builds a valid private channel name (<= 64 chars) from a display prefix and unique ID suffix.
+	static QString PrivateChannelName(const QString& prefix, const QString& suffix = QString());
+
 	static bool IsWithinRange(double atDistance, RANGE testRange);
 
 	// Limits 'range' to the maximum imposed by 'maxRange'

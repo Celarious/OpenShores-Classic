@@ -142,7 +142,8 @@ bool DaLegacyCity::RxCivicChat(const AuCommPacket* message)
 		if(stance == POL_Enemy) return true;
 		if(state.controllingEmpire && state.controllingEmpire == person->EmpireId())
 			person->LegacySystemVisited(system->Id(), *this);
-		const QString channel = QStringLiteral("%1-%2").arg(state.name, person->Id().StringId());
+		const QString channel = AuCommStdChannel::PrivateChannelName(state.name,
+			QStringLiteral("-%1").arg(person->Id().StringId()));
 		if(channel != message->ChannelName())
 		{
 			g_Au.OpenChannel(channel, AuCommStdChannel::Everyone, Id(), state.name, sector->Id(), Galaxy(), person->Id(), false);

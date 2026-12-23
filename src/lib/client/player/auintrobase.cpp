@@ -2339,12 +2339,18 @@ void AuIntroCreateAvatar::SetDNA(const DhDNA& dna)
 void AuIntroCreateAvatar::EnterNewAvatar()
 {
 	if(m_AvatarSample->DNAVersion() != 3)
+	{
+		auApp->SetRunState(AuApp::LoggedInInit);
 		return;
+	}
 	const DgData& gd = g_Au.LockDataForRead();
 	int avatarIndex = gd.ClientUnitAvailableIndex();
 	g_Au.UnlockData();
 	if(avatarIndex < 0)
+	{
+		auApp->SetRunState(AuApp::LoggedInInit);
 		return;
+	}
 
 	QString name = m_Individual->Name();
 	AuDNABase::CHROMATID chroma = m_Individual->Chromatid();
@@ -3005,12 +3011,18 @@ void AuIntroCreateAvatar4::SetDNA(const AuDNA& dna)
 void AuIntroCreateAvatar4::EnterNewAvatar()
 {
 	if(m_AvatarSample->DNAVersion() != 4)
+	{
+		auApp->SetRunState(AuApp::LoggedInInit);
 		return;
+	}
 	const DgData& gd = g_Au.LockDataForRead();
 	int avatarIndex = gd.ClientUnitAvailableIndex();
 	g_Au.UnlockData();
 	if(avatarIndex < 0)
+	{
+		auApp->SetRunState(AuApp::LoggedInInit);
 		return;
+	}
 
 	QString name = m_Individual->Name();
 	AuDNABase::CHROMATID chroma = m_Individual->Chromatid();

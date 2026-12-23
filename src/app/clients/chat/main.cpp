@@ -66,9 +66,15 @@ int main(int argc, char** argv)
 		//QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
 
 		// Must set default OpenGL version before app constructor, particularly for Mac.
+#if defined(Q_OS_LINUX)
+		if(!qEnvironmentVariableIsSet("QT_QPA_PLATFORM")
+			|| qgetenv("QT_QPA_PLATFORM").startsWith("wayland"))
+			qputenv("QT_QPA_PLATFORM", "xcb");
+#endif
 		QSurfaceFormat glformat;
 		glformat.setProfile(QSurfaceFormat::CoreProfile);
 		glformat.setVersion(GLMajorVersion, GLMinorVersion);
+		glformat.setAlphaBufferSize(0);
 		QSurfaceFormat::setDefaultFormat(glformat);
 
 		// Create an object from each library, so their constructors can call the appropriate Q_INIT_RESOURCE macros.

@@ -821,6 +821,7 @@ void AuDesignerFrame::Timer()
 				if(m_Intro)
 					m_Intro->ShowWaitInfoMsg();
 			}
+			auApp->TestClientConnection();
 		}
 		return;
 
@@ -833,7 +834,8 @@ void AuDesignerFrame::Timer()
 
 	case AuApp::InitWait:
 		// App is waiting for a reply to the init information transmitted.
-		// Do nothing; keep waiting.
+		// Recover if the scene connection thread died during avatar creation or deferral.
+		auApp->TestClientConnection();
 		return;
 
 	case AuApp::Designer:

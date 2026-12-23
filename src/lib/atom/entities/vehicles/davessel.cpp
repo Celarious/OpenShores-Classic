@@ -12643,7 +12643,7 @@ void DaVessel::RxHailRequest(const AuCommHailRequest* msg, DaPerson* person, AuC
 			if(IsSpaceStation() && !InArena() && !InDesignPreview())
 			{
 				// Stations will answer hail requests as far as solar system range.
-				QString channame = QString("%1-%2").arg(Name()).arg(msg->FromId().StringId());
+				QString channame = AuCommStdChannel::PrivateChannelName(Name(), QString("-%1").arg(msg->FromId().StringId()));
 				if(msg->ChannelName() != channame)
 				{
 					// Open a channel to the sender.
@@ -12719,7 +12719,7 @@ void DaVessel::RxHailRequest(const AuCommHailRequest* msg, DaPerson* person, AuC
 					// We would not be here if our stance toward the sender was enemy.
 					// Ship replies to person who is spawn tied aboard.
 					// Do not reply to hail from someone who is aboard.
-					QString channame = QString("%1-%2").arg(Name()).arg(msg->FromId().StringId());
+					QString channame = AuCommStdChannel::PrivateChannelName(Name(), QString("-%1").arg(msg->FromId().StringId()));
 					if(msg->ChannelName() != channame)
 					{
 						// Open a channel to the sender.
@@ -12747,7 +12747,7 @@ void DaVessel::RxHailRequest(const AuCommHailRequest* msg, DaPerson* person, AuC
 	{
 		// Ship answers on company channel. Could only be a hail from the owner.
 		DaSentient* officer = FindOfficer();					// Find any officer, even if they don't have the con.
-		QString channame(Name());
+		QString channame = AuCommStdChannel::PrivateChannelName(Name());
 		if(msg->ChannelName() == AuCommStdChannel::CompanyChannelName())
 		{
 			// Open a channel to the sender.
@@ -12766,7 +12766,7 @@ void DaVessel::RxHailRequest(const AuCommHailRequest* msg, DaPerson* person, AuC
 	{
 		// Ship answers on fleet channel. Could only be a hail from command.
 		DaSentient* officer = FindOfficer();					// Find any officer, even if they don't have the con.
-		QString channame(Name());
+		QString channame = AuCommStdChannel::PrivateChannelName(Name());
 		if(msg->ChannelName() == AuCommStdChannel::FleetChannelName())
 		{
 			// Open a channel to the sender.
@@ -13440,12 +13440,12 @@ void DaVessel::RxRequestInventory(const AuCommRequestInventory* msg, const AuId&
 	QString channame;
 	AuCommStdChannel::SCOPE scope;
 	quint32 scopeData;
-	if(msg->ChannelName() != Name() &&
+	if(msg->ChannelName() != AuCommStdChannel::PrivateChannelName(Name()) &&
 			msg->ChannelName() != AuCommStdChannel::CrewChannelName() &&
 			msg->ChannelName() != AuCommStdChannel::IntercomChannelName())
 	{
 		// Open a channel to the sender.
-		channame = Name();
+		channame = AuCommStdChannel::PrivateChannelName(Name());
 		scope = AuCommStdChannel::Fleet;
 		scopeData = EmpireId();
 		g_Au.m_OpenChannels.append(AuOpenChannel(channame, scope, Id(), Name(), sectorId, Galaxy(), msg->FromId(), true));
