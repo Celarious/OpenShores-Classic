@@ -244,7 +244,7 @@ services:
 
   scene-master:
     <<: *server
-    image: ${COMPOSE_PROJECT_NAME}-scene-master:${SERVER_BUILD_CONFIG:-debug}
+    image: ${SCENE_MASTER_IMAGE:-${COMPOSE_PROJECT_NAME}-scene-master:${SERVER_BUILD_CONFIG:-debug}}
     build:
       context: ./environments
       dockerfile: scene-master.Dockerfile
