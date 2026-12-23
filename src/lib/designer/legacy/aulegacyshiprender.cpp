@@ -2609,14 +2609,13 @@ void AuLegacyShipRender::CleanupGL()
 	if (context())
 		makeCurrent();
 	m_Impl->console.DeleteGL();
-	for(const QString& id : {QStringLiteral("LegacyEngineStreak"), QStringLiteral("LegacyEngineGlow")})
+	AuGLEffects* re = SceneRenderInfo().re;
+	if(re)
 	{
-		AuGLEffects& re = *SceneRenderInfo().re;
-		if(auto* texture = re.FindTexture(id))
+		for(const QString& id : {QStringLiteral("LegacyEngineStreak"), QStringLiteral("LegacyEngineGlow")})
 		{
-			const GLuint name = texture->GlName();
-			re.glDeleteTextures(1, &name);
-			re.DeleteTexture(STATIC_TEXTURE_ID, id);
+			if(re->FindTexture(id))
+				re->DeleteTexture(STATIC_TEXTURE_ID, id);
 		}
 	}
 	m_Impl->contrailStreak = m_Impl->contrailGlow = 0;
@@ -2624,12 +2623,14 @@ void AuLegacyShipRender::CleanupGL()
 	if(m_Impl->ready) DpConsole::ReleaseSharedDeviceObjects(SceneRenderInfo());
 	if(m_Impl->skyJob)
 	{
-		m_Impl->skyJob->Cancel(*SceneRenderInfo().re);
+		if(re)
+			m_Impl->skyJob->Cancel(*re);
 		m_Impl->skyJob.reset();
 	}
 	if(m_Impl->sky)
 	{
-		m_Impl->sky->DeleteDeviceObjects(*SceneRenderInfo().re);
+		if(re)
+			m_Impl->sky->DeleteDeviceObjects(*re);
 		m_Impl->sky.reset();
 		m_Impl->skyError.clear();
 	}

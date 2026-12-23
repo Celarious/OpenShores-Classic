@@ -616,11 +616,14 @@ bool DtClient::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 					tries++;
 				}
 
-				// Signal that init was deferred to next server.
-				m_isConnected = true;
-				m_GenerationNegotiated = false;
-				SendGenerationCapability(tcpSocket);
-				emit EstDeferred(m_idDeferAtom);
+				// Signal that init was deferred to next server only if reconnect succeeded.
+				if(tcpSocket.state() == QAbstractSocket::ConnectedState)
+				{
+					m_isConnected = true;
+					m_GenerationNegotiated = false;
+					SendGenerationCapability(tcpSocket);
+					emit EstDeferred(m_idDeferAtom);
+				}
 			}
 			break;
 
@@ -656,11 +659,14 @@ bool DtClient::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 						tries++;
 					}
 
-					// Signal that init was deferred to next server.
-					m_isConnected = true;
-					m_GenerationNegotiated = false;
-					SendGenerationCapability(tcpSocket);
-					emit RestartNewAvatar();
+					// Signal that init was deferred to next server only if reconnect succeeded.
+					if(tcpSocket.state() == QAbstractSocket::ConnectedState)
+					{
+						m_isConnected = true;
+						m_GenerationNegotiated = false;
+						SendGenerationCapability(tcpSocket);
+						emit RestartNewAvatar();
+					}
 				}
 				else if(reason == 15 || reason == 16)
 				{
@@ -714,14 +720,17 @@ bool DtClient::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 					tries++;
 				}
 
-				// Signal that scene was deferred to next server. This will clear the scene model and view data.
-				m_isConnected = true;
-				m_GenerationNegotiated = false;
-				SendGenerationCapability(tcpSocket);
-				if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
-					g_Au.Log(g_Au.CacheApp()+"/soh.txt", QString("Client: Scene deferred to %1:%2 mode %3")
-							.arg(toServer).arg(toPort).arg(srvmode));
-				emit SceneDeferred(AuApp::DeferScene);
+				// Signal that scene was deferred to next server only if reconnect succeeded.
+				if(tcpSocket.state() == QAbstractSocket::ConnectedState)
+				{
+					m_isConnected = true;
+					m_GenerationNegotiated = false;
+					SendGenerationCapability(tcpSocket);
+					if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
+						g_Au.Log(g_Au.CacheApp()+"/soh.txt", QString("Client: Scene deferred to %1:%2 mode %3")
+								.arg(toServer).arg(toPort).arg(srvmode));
+					emit SceneDeferred(AuApp::DeferScene);
+				}
 			}
 			break;
 		case DtSceneServerPacket::PE_Success:

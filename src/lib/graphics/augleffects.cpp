@@ -1307,11 +1307,38 @@ bool AuGLEffects::LightIntersectsFrustum(const AuGLLight& light) const
 AuGLEffects::~AuGLEffects()
 {
 	ReleaseVolClouds();
-	if(QOpenGLContext::currentContext() != 0)
+	const bool hasContext = (QOpenGLContext::currentContext() != 0);
+	if(hasContext)
+	{
 		m_SceneDepth.Release(*this);
+		if(m_StreamSpriteRing.vbo)
+		{
+			glDeleteBuffers(1, &m_StreamSpriteRing.vbo);
+			m_StreamSpriteRing.vbo = 0;
+		}
+		if(m_StreamSpriteRing.vao)
+		{
+			glDeleteVertexArrays(1, &m_StreamSpriteRing.vao);
+			m_StreamSpriteRing.vao = 0;
+		}
+		if(m_StreamTexRing.vbo)
+		{
+			glDeleteBuffers(1, &m_StreamTexRing.vbo);
+			m_StreamTexRing.vbo = 0;
+		}
+		if(m_StreamTexRing.vao)
+		{
+			glDeleteVertexArrays(1, &m_StreamTexRing.vao);
+			m_StreamTexRing.vao = 0;
+		}
+	}
 	// Clean up textures.
 	for(QVector<AuGLTexture*>::iterator it = m_Textures.begin(); it != m_Textures.end(); it++)
+	{
+		if(hasContext)
+			(*it)->Delete(*this);
 		delete *it;
+	}
 	m_Textures.clear();
 }
 
@@ -1775,6 +1802,8 @@ void AuGLEffects::DeleteTexture(unsigned int uiUserId, const QString &sTextureId
 			}
 		}
 		m_muTextures.unlock();
+		if(QOpenGLContext::currentContext() != 0)
+			pTex->Delete(*this);
 		delete pTex;
 	}
 }
@@ -1791,6 +1820,7 @@ void AuGLEffects::DeleteTextures(unsigned int uiUserId)
 		}
 		else ++pending;
 	}
+	QVector<AuGLTexture*> toDelete;
 	m_muTextures.lock();
 	QVector<AuGLTexture*>::iterator it = m_Textures.begin();
 	while(it != m_Textures.end())
@@ -1800,8 +1830,8 @@ void AuGLEffects::DeleteTextures(unsigned int uiUserId)
 			if((*it)->RemoveUser(uiUserId))
 			{
 				// The last user was removed from the texture object.
-				// Delete the unused texture object.
-				delete *it;
+				// Delete the unused texture object after releasing the mutex.
+				toDelete.append(*it);
 				it = m_Textures.erase(it);
 			}
 			else
@@ -1811,6 +1841,13 @@ void AuGLEffects::DeleteTextures(unsigned int uiUserId)
 			it++;
 	}
 	m_muTextures.unlock();
+	const bool hasContext = (QOpenGLContext::currentContext() != 0);
+	for(QVector<AuGLTexture*>::iterator it = toDelete.begin(); it != toDelete.end(); ++it)
+	{
+		if(hasContext)
+			(*it)->Delete(*this);
+		delete *it;
+	}
 }
 
 void AuGLEffects::GetRenderTextItem(AuGLTextItem& textItem, const QString& str, const QFont& font, int flags, int wrapWidth)

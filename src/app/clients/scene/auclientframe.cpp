@@ -99,14 +99,9 @@ AuDesignerView* AuClientFrame::CreateViewWidget()
 	auApp->processEvents(QEventLoop::ExcludeUserInputEvents);
 
 	// Replace the splash screen with the game UI.
+	// setCentralWidget() synchronously deletes the previous central widget (m_Intro).
+	m_Intro = 0;
 	setCentralWidget(view);
-
-	// Close the splash screen widget now that it is no longer the central widget.
-	if(m_Intro)
-	{
-		m_Intro->close();
-		m_Intro = 0;
-	}
 	return view;
 }
 

@@ -1187,13 +1187,14 @@ public:
 	{
 		for(unsigned int ilight=0; ilight<MaxLights(); ilight++)
 			m_Lights[ilight].m_bEnabled = false;
+		GLSL().InvalidateLights();
 	}
 
 	inline void DisableSuns()					// all suns without changing settings
 	{
 		for(int isun=0; isun<MAX_SUNS; isun++)
 			m_Suns[isun].m_Enabled = false;
-		GLSL().InvalidateLights();
+		GLSL().InvalidateSuns();
 	}
 
 	inline void DisableSuns(QList<int>& sunsDisabled)	// all suns without changing settings. Fills list of those disabled.
@@ -1204,7 +1205,7 @@ public:
 				m_Suns[isun].m_Enabled = false;
 				sunsDisabled.append(isun);
 			}
-		GLSL().InvalidateLights();
+		GLSL().InvalidateSuns();
 	}
 
 	// Enables all lights that were created by a particular 'atomId'.

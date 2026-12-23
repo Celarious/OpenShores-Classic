@@ -7564,6 +7564,7 @@ void AuDesignerView::AtomAdded(DaAtom* atom)
 // Remove the rows from my display objects.
 void AuDesignerView::AtomDeparted(const AuId& atomId)
 {
+	m_SceneLock.lockForWrite();
 	m_RemoteMotion.erase(atomId);
 	DaAtom* sub = m_SceneEther.FindAtom(atomId);
 	if(sub)
@@ -7571,6 +7572,7 @@ void AuDesignerView::AtomDeparted(const AuId& atomId)
 		sub->DeleteDeviceObjects(*m_RenderInfo);	// Clean up the atom's rendering resources recursively.
 	}
 	m_SceneEther.TrashAtom(atomId);
+	m_SceneLock.unlock();
 }
 
 void AuDesignerView::AtomParentChanged(const DaAtom* atom)

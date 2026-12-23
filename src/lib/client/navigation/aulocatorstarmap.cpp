@@ -1308,9 +1308,10 @@ void AuLocatorStarMap::AddSectorPlaces(
 	if(galIdx == QModelIndex())
 	{
 		// Galaxy not found. Create an entry.
-		galIdx = AddPlace(QModelIndex(), AuId((*sectI).second.Galaxy()), DaAtom::ATOM_Galaxy,
-				QIcon(":data/RangeGalaxy.png"), GalaxyName((*sectI).second.Galaxy()), s_GalaxyColor, AuPoint(0,0), "",
-				AuId(0), (*sectI).second.Galaxy(), false,false,0,0,false,false, 0, 0);
+		galaxy = (*sectI).second.Galaxy();
+		galIdx = AddPlace(QModelIndex(), AuId(galaxy), DaAtom::ATOM_Galaxy,
+				QIcon(":data/RangeGalaxy.png"), GalaxyName(galaxy), s_GalaxyColor, AuPoint(0,0), "",
+				AuId(0), galaxy, false,false,0,0,false,false, 0, 0);
 	}
 
 	//qDebug() << "sector" << sectI.key() << (*sectI).second.m_Name << "loc" << (*sectI).second.m_Loc;
