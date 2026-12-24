@@ -118,6 +118,16 @@ bool DaLegacyCity::ReportCurrent(AuCityReport& report)
 	population.loyalPopulation = state.loyalPopulation;
 	population.reportedLastTribute = accounting.lastTribute;
 	population.troopsAtCity = quint16(std::min(65535, int(state.garrisonTroops) + facts.assignedTroops));
+	const QByteArray citizenKey = state.citizenSpecies.isEmpty() ? facts.citizenSpeciesFallback : state.citizenSpecies;
+	std::unique_ptr<AuDNABase> citizenDNA;
+	if(ReadSpeciesDNA(citizenKey, citizenDNA))
+	{
+		const ECOROLE ecoRole = citizenDNA->EcoRole();
+		population.foodPerMeal = CitizenFoodPerMeal(*citizenDNA, accounting.foodPerMeal, state.population);
+		population.foodTypes = quint8(std::min(255, std::max(0, inventory.AvailableFoodTypes(ecoRole))));
+		population.foodUnits = quint32(std::max(0, inventory.TotalFoodUnits(ecoRole)));
+	}
+	else population.foodPerMeal = accounting.foodPerMeal;
 	QHash<quint32, quint32> enabled;
 	for(const auto& process : production.processes) if(process.enabled) ++enabled[process.developmentId];
 	auto developments = state.developments;

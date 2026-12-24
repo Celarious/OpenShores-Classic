@@ -16,6 +16,7 @@ namespace AuLegacyCity
 // Reads either original DNA3 or current DNA4 without converting the species.
 // Invalid or truncated keys leave dna empty.
 AUATOM_DLL bool ReadSpeciesDNA(const QByteArray& key, std::unique_ptr<AuDNABase>& dna);
+AUATOM_DLL quint16 CitizenFoodPerMeal(const AuDNABase& citizenDNA, quint16 storedFoodPerMeal, int population);
 
 struct PopulationRuntimeFacts
 {

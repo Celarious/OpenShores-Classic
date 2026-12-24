@@ -2483,6 +2483,17 @@ public:
 		m_LogConnectFileLock.unlock();
 	}
 
+	static inline QString DefaultLoginHost()
+	{
+		return QStringLiteral("classicshores.com");
+	}
+
+	inline QString AccountHost()
+	{
+		QString host = Settings().readEntry("/Account/Host", DefaultLoginHost()).trimmed();
+		return host.isEmpty() ? DefaultLoginHost() : host;
+	}
+
 	inline const QString& LoginMasterName() const
 	{
 		return m_LoginMasterName;

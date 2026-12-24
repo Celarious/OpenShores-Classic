@@ -24,7 +24,7 @@ AuMailLogin::AuMailLogin(QWidget* parent) : AuDialog(parent)
 	setAuDlgIcon(QIcon(":/data/Login.png"));
 	setAuDlgTitle(g_Au.ApplicationName() + " Login");
 
-	QString connect_target = g_Au.Settings().readEntry("/Account/Host","");
+	QString connect_target = g_Au.AccountHost();
 	m_AcctName = g_Au.Settings().readEntry("/Account/Name","");
 	int savePassword = g_Au.Settings().readNumEntry("/Account/SavePass", 0);
 	if(savePassword)

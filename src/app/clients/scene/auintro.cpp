@@ -747,7 +747,7 @@ AuIntroLogin::AuIntroLogin(AuIntro* parent) : QWidget(parent)
 {
 	QString accountName = g_Au.Settings().readEntry("/Account/Name","");
 	int savePassword = g_Au.Settings().readNumEntry("/Account/SavePass", 0);
-	QString connect_target = g_Au.Settings().readEntry("/Account/Host","");
+	QString connect_target = g_Au.AccountHost();
 	QString password;
 	if(savePassword)
 		g_Au.Settings().readEntry("/Account/Password", m_PassCrypt);

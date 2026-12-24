@@ -74,6 +74,26 @@ bool ReadSpeciesDNA(const QByteArray& key, std::unique_ptr<AuDNABase>& dna)
 	return true;
 }
 
+quint16 CitizenFoodPerMeal(const AuDNABase& citizenDNA, quint16 storedFoodPerMeal, int population)
+{
+	quint16 foodPerMeal = storedFoodPerMeal;
+	if(population > 0 && foodPerMeal == 0)
+	{
+		if(const DhDNA* original = dynamic_cast<const DhDNA*>(&citizenDNA))
+		{
+			DpBody body('\1', true, *original);
+			foodPerMeal = body.MaxHitPoints() / 5;
+		}
+		else
+		{
+			AuAnimalia body(*static_cast<const AuDNA*>(&citizenDNA), AuDNABase::Alpha, LeftHanded, Mature);
+			foodPerMeal = body.MaxHitPoints() / 5;
+		}
+		if(!foodPerMeal) foodPerMeal = 10;
+	}
+	return foodPerMeal;
+}
+
 namespace
 {
 bool CanSendTribute(DaLegacyCity& city, const AuId& destinationGalaxy)
@@ -293,21 +313,7 @@ bool ApplyCityPopulation(State& state, AuItemHash& inventory, AccountingState& a
 		|| taxes.income < 0 || taxes.income > 100 || taxes.sales < 0 || taxes.sales > 100
 		|| !std::isfinite(taxes.income) || !std::isfinite(taxes.sales))
 	{ error = QStringLiteral("Invalid legacy population or account inputs."); return false; }
-	quint16 foodPerMeal = accounting.foodPerMeal;
-	if(c.population > 0 && foodPerMeal == 0)
-	{
-		if(const DhDNA* original = dynamic_cast<const DhDNA*>(citizenDNA.get()))
-		{
-			DpBody body('\1', true, *original);
-			foodPerMeal = body.MaxHitPoints() / 5;
-		}
-		else
-		{
-			AuAnimalia body(*static_cast<const AuDNA*>(citizenDNA.get()), AuDNABase::Alpha, LeftHanded, Mature);
-			foodPerMeal = body.MaxHitPoints() / 5;
-		}
-		if(!foodPerMeal) foodPerMeal = 10;
-	}
+	const quint16 foodPerMeal = CitizenFoodPerMeal(*citizenDNA, accounting.foodPerMeal, c.population);
 	const quint64 requestedFood = quint64(c.population) * (foodPerMeal < 2 ? 10 : foodPerMeal);
 	if(requestedFood > quint64(std::numeric_limits<quint32>::max()))
 	{ error = QStringLiteral("Legacy city meal exceeds the original inventory quantity range."); return false; }
