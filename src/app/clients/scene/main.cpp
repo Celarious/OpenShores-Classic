@@ -76,12 +76,17 @@ int main(int argc, char** argv)
 
 		// Must set default OpenGL version before app constructor, particularly for Mac.
 #if defined(Q_OS_LINUX)
-		// Qt 5's Wayland QPA causes QOpenGLWidget alpha/compositing artifacts (see-through /
-		// hall-of-mirrors) and frameless dialog / mouse capture issues; default to XCB unless
-		// a non-Wayland backend (e.g. offscreen) was explicitly requested.
+		// Qt 5's Wayland QPA and native desktop platform themes (qgtk3/KDE/qt5ct) cause
+		// QOpenGLWidget alpha/compositing artifacts and libxkbcommon crashes when mixed with xcb.
+		// Force XCB + Fusion with no desktop platform theme during QApplication startup.
 		if(!qEnvironmentVariableIsSet("QT_QPA_PLATFORM")
 			|| qgetenv("QT_QPA_PLATFORM").startsWith("wayland"))
 			qputenv("QT_QPA_PLATFORM", "xcb");
+		qputenv("QT_QPA_PLATFORMTHEME", "none");
+		qputenv("QT_STYLE_OVERRIDE", "Fusion");
+		const bool hadDesktop = qEnvironmentVariableIsSet("XDG_CURRENT_DESKTOP");
+		const QByteArray savedDesktop = hadDesktop ? qgetenv("XDG_CURRENT_DESKTOP") : QByteArray();
+		qputenv("XDG_CURRENT_DESKTOP", "none");
 #endif
 		QSurfaceFormat glformat;
 		glformat.setProfile(QSurfaceFormat::CoreProfile);
@@ -140,6 +145,12 @@ int main(int argc, char** argv)
 		AuUtil auUtil;
 
 		AuClientApp a(argc, argv);
+#if defined(Q_OS_LINUX)
+		if(hadDesktop)
+			qputenv("XDG_CURRENT_DESKTOP", savedDesktop);
+		else
+			qunsetenv("XDG_CURRENT_DESKTOP");
+#endif
 		QStringList args = a.arguments();
 		if(args.contains("-version") || args.contains("-v"))
 		{

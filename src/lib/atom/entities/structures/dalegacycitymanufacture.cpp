@@ -113,31 +113,50 @@ bool DaLegacyCity::OperateIndustryProcess(DaPerson& person, quint32 developmentI
 			accounting.accounts.Credit(CitizenIncome::Salary, money, taxes);
 		}
 	}
-	if(run && CanRunProduction(*process))
+	if(run)
 	{
 		const bool hasPower = ringworld || inventory.RawCount(COMMODITYID(catalogue->RuntimeCommodityId(CommodityId(3))));
-		for(auto& component : process->components)
+		bool canStart = process->processId && !process->completeAt && !process->spacecraftRetryAt
+			&& process->minimumTechnology <= process->buildingTechnology;
+		if(canStart)
 		{
-			if(component.applied || (component.effect != 2 && component.effect != 6
-				&& !(component.effect == 5 && !component.required))) continue;
-			if(component.commodityId == 3) { if(hasPower) component.applied = 1; }
-			else if(ready.value(component.commodityId).IsValid())
-			{ component.applied = 1; wornGear.append(ready.value(component.commodityId)); }
-			else if(UseProductionTool(*catalogue, component.commodityId, production, inventory)) component.applied = 1;
+			// Verify every required component (including non-consumed tools from
+			// the player's ready gear or city stock) before wearing any tool.
+			for(const auto& component : process->components)
+			{
+				if(component.effect != 5 || component.IsSatisfied()) continue;
+				if(component.required) { canStart = false; break; }
+				const bool available = component.commodityId == 3 ? hasPower
+					: ready.value(component.commodityId).IsValid()
+						|| HasProductionTool(*catalogue, component.commodityId, production, inventory);
+				if(!available) { canStart = false; break; }
+			}
 		}
-		started = RunProduction(*process, QDateTime::currentMSecsSinceEpoch());
-		if(started)
+		if(canStart)
 		{
-			// DpBuilding::MakeOne 0x5a2e60: one crono salary, with the
-			// treasury-independent reward channel covering a citizen-bank shortfall.
-			// Original CVTSD2SS/DIVSS/MULSS/SUBSS at0x5a325f..0x5a32dd:
-			// the ledger is double, but this individual wage is calculated in float.
-			const float gross=qMin(1.0f,float(accounting.accounts.citizens));
-			salaryReward=double(1.0f-gross);
-			accounting.accounts.Debit(CitizenExpense::Salary,double(gross));
-			const float incomeTax=(taxes.income/100.0f)*gross;
-			accounting.accounts.Credit(GovernmentIncome::IncomeTax,double(incomeTax),taxes.hasCapital);
-			salary=double(gross-incomeTax);
+			for(auto& component : process->components)
+			{
+				if(component.applied || (component.effect != 2 && component.effect != 6
+					&& !(component.effect == 5 && !component.required))) continue;
+				if(component.commodityId == 3) { if(hasPower) component.applied = 1; }
+				else if(ready.value(component.commodityId).IsValid())
+				{ component.applied = 1; wornGear.append(ready.value(component.commodityId)); }
+				else if(UseProductionTool(*catalogue, component.commodityId, production, inventory)) component.applied = 1;
+			}
+			started = RunProduction(*process, QDateTime::currentMSecsSinceEpoch());
+			if(started)
+			{
+				// DpBuilding::MakeOne 0x5a2e60: one crono salary, with the
+				// treasury-independent reward channel covering a citizen-bank shortfall.
+				// Original CVTSD2SS/DIVSS/MULSS/SUBSS at0x5a325f..0x5a32dd:
+				// the ledger is double, but this individual wage is calculated in float.
+				const float gross=qMin(1.0f,float(accounting.accounts.citizens));
+				salaryReward=double(1.0f-gross);
+				accounting.accounts.Debit(CitizenExpense::Salary,double(gross));
+				const float incomeTax=(taxes.income/100.0f)*gross;
+				accounting.accounts.Credit(GovernmentIncome::IncomeTax,double(incomeTax),taxes.hasCapital);
+				salary=double(gross-incomeTax);
+			}
 		}
 	}
 	if(!WriteCityInventory(inventory, state.inventory, error)

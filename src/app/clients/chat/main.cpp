@@ -70,6 +70,11 @@ int main(int argc, char** argv)
 		if(!qEnvironmentVariableIsSet("QT_QPA_PLATFORM")
 			|| qgetenv("QT_QPA_PLATFORM").startsWith("wayland"))
 			qputenv("QT_QPA_PLATFORM", "xcb");
+		qputenv("QT_QPA_PLATFORMTHEME", "none");
+		qputenv("QT_STYLE_OVERRIDE", "Fusion");
+		const bool hadDesktop = qEnvironmentVariableIsSet("XDG_CURRENT_DESKTOP");
+		const QByteArray savedDesktop = hadDesktop ? qgetenv("XDG_CURRENT_DESKTOP") : QByteArray();
+		qputenv("XDG_CURRENT_DESKTOP", "none");
 #endif
 		QSurfaceFormat glformat;
 		glformat.setProfile(QSurfaceFormat::CoreProfile);
@@ -90,6 +95,12 @@ int main(int argc, char** argv)
 		AuUtil auUtil;
 
 		AuClientApp a(argc, argv);
+#if defined(Q_OS_LINUX)
+		if(hadDesktop)
+			qputenv("XDG_CURRENT_DESKTOP", savedDesktop);
+		else
+			qunsetenv("XDG_CURRENT_DESKTOP");
+#endif
 		QStringList args = a.arguments();
 		if(args.contains("-version") || args.contains("-v"))
 		{
