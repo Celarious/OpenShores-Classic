@@ -306,7 +306,7 @@ QString s_bodyStart("<body class=\"generated-page\">\n"
 
 QString s_htmlFooter("</body></html>\n");
 QString s_titleBar("<head><link rel=\"stylesheet\" href=\"/styles.css\"><meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\"><title>Shores of Hazeron - %1</title></head>\n"
-		"<link rel=\"shortcut icon\" href=\"https://hazeron.com/favicon.png\" type=\"image/png\">\n");
+		"<link rel=\"icon\" type=\"image/png\" href=\"/images/favicon.png\">\n");
 QString s_PageTitle("<div class=\"page-title\"><big class=\"page-title-text\">"
 	"<br><span class=\"page-highlight\">Empire Standings</span></big><br><small><small>%1 &middot Updated Every 20 Minutes</small></small></div>");
 QString s_UniTotals("<b>Universe Totals</b>"
@@ -2233,7 +2233,6 @@ bool AuEmpireReport::ReportPlayers(QSqlDatabase& dbUniverse, bool staticPages)
 	if(staticPages)
 	{
 		titleBar.replace("<head>", "<head><base href=\"/reports/avatars/\">");
-		titleBar.remove("<link rel=\"shortcut icon\" href=\"https://hazeron.com/favicon.png\" type=\"image/png\">\n");
 		bodyStart.remove("<?php include(\"../sohpageheader.html\"); ?><br>");
 		bodyStart += "<p><a class=\"ll\" href=\"/\">Home</a> | <a class=\"ll\" href=\"/avatars\">Avatars</a></p>\n";
 	}

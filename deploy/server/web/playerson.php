@@ -38,6 +38,7 @@ if ($avatars === null) {
         body { background: #0B0B3B; color: white; font-family: sans-serif; }
         a { color: #a0b3f9; }
     </style>
+    <link rel="icon" type="image/png" href="/images/favicon.png">
 </head>
 <body>
     <main>
