@@ -78,7 +78,10 @@ int main(int argc, char** argv)
 #if defined(Q_OS_LINUX)
 		// Qt 5's Wayland QPA and native desktop platform themes (qgtk3/KDE/qt5ct) cause
 		// QOpenGLWidget alpha/compositing artifacts and libxkbcommon crashes when mixed with xcb.
-		// Force XCB + Fusion with no desktop platform theme during QApplication startup.
+		// Force X11/XCB + Fusion + C.UTF-8 with no desktop platform theme during QApplication startup.
+		qputenv("LC_ALL", "C.UTF-8");
+		qputenv("GDK_BACKEND", "x11");
+		qputenv("SDL_VIDEODRIVER", "x11");
 		if(!qEnvironmentVariableIsSet("QT_QPA_PLATFORM")
 			|| qgetenv("QT_QPA_PLATFORM").startsWith("wayland"))
 			qputenv("QT_QPA_PLATFORM", "xcb");

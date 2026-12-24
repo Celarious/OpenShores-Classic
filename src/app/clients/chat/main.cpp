@@ -67,6 +67,9 @@ int main(int argc, char** argv)
 
 		// Must set default OpenGL version before app constructor, particularly for Mac.
 #if defined(Q_OS_LINUX)
+		qputenv("LC_ALL", "C.UTF-8");
+		qputenv("GDK_BACKEND", "x11");
+		qputenv("SDL_VIDEODRIVER", "x11");
 		if(!qEnvironmentVariableIsSet("QT_QPA_PLATFORM")
 			|| qgetenv("QT_QPA_PLATFORM").startsWith("wayland"))
 			qputenv("QT_QPA_PLATFORM", "xcb");
