@@ -244,21 +244,36 @@ body.generated-page {
     width: auto;
     max-width: 50%;
     margin-inline: auto;
-    border: 0;
-    border-spacing: 6px;
+    border-collapse: collapse;
     border: 2px solid grey;
-    background-color: #0B0B3B;
+    background-color: #060624;
 }
 
 .avatars-page .avatar-list td:first-child { 
     width: 1%;
 }
 
+.avatars-page .avatar-list td:first-child img {
+    width: 36px;
+    height: 24px;
+    object-fit: contain;
+    display: block;
+}
+
+/* AuEmpireReport appends a <br> after each flag; hide it so rows stay compact and uniform */
+.avatars-page .avatar-list td:first-child br {
+    display: none;
+}
+
 .avatars-page .avatar-list tr:not(:last-child) > td { /* Dividing line between each avatar */
     border-bottom: 1px solid grey;
 }
 
-.avatars-page .avatar-list td { padding: 2px; }
+.avatars-page .avatar-list tr:hover > td {
+    background-color: #0B0B3B;
+}
+
+.avatars-page .avatar-list td { padding: 6px 10px; }
 .avatars-page .avatar-highborn { color: #fc0; }
 .avatars-page .avatar-demiavatar { color: #0038b8; }
 .avatars-page .avatar-selfie {
