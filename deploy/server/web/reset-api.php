@@ -212,6 +212,26 @@ if ($action === 'request') {
     respondJson(200, true, 'reset_requested', $genericOkMessage);
 }
 
+if ($action === 'verify') {
+    $token = trim((string)($_POST['token'] ?? ''));
+    if (!preg_match('/^[0-9a-f]{64}$/', $token)) {
+        respondJson(400, false, 'invalid_token', 'This password reset link is invalid or has expired.');
+    }
+
+    $tokenPath = RESET_TOKEN_DIR . '/' . hash('sha256', $token) . '.json';
+    $raw = @file_get_contents($tokenPath);
+    $record = is_string($raw) ? json_decode($raw, true) : null;
+    if (!is_array($record) || !isset($record['account'], $record['expiresAt']) || !is_string($record['account'])) {
+        respondJson(400, false, 'invalid_token', 'This password reset link is invalid or has expired.');
+    }
+    if ((int)$record['expiresAt'] <= time()) {
+        @unlink($tokenPath);
+        respondJson(400, false, 'expired_token', 'This password reset link has expired. Please request a new one.');
+    }
+
+    respondJson(200, true, 'token_valid', 'Reset link is valid.');
+}
+
 if ($action === 'confirm') {
     $token = trim((string)($_POST['token'] ?? ''));
     $newPassword1 = (string)($_POST['newpassword1'] ?? '');

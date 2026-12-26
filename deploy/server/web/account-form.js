@@ -97,20 +97,61 @@
         });
     }
 
-    function setupResetPage() {
+    async function setupResetPage() {
         const requestForm = document.getElementById('reset-request-form');
         const confirmForm = document.getElementById('reset-confirm-form');
         if (!requestForm || !confirmForm) {
             return;
         }
         const token = (new URLSearchParams(window.location.search).get('token') || '').trim();
-        if (token) {
-            const tokenInput = confirmForm.querySelector('input[name="token"]');
-            if (tokenInput) {
-                tokenInput.value = token;
+        if (!token) {
+            return;
+        }
+
+        requestForm.hidden = true;
+        confirmForm.hidden = true;
+        const resultEl = requestForm.parentElement.querySelector('.form-result');
+
+        try {
+            const params = new URLSearchParams();
+            params.append('action', 'verify');
+            params.append('token', token);
+            const actionUrl = confirmForm.getAttribute('action') || '/reset-api.php';
+            const response = await fetch(actionUrl, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                    'Accept': 'application/json',
+                },
+                body: params.toString(),
+                cache: 'no-store',
+            });
+            const data = await response.json();
+            if (data && data.ok === true) {
+                const tokenInput = confirmForm.querySelector('input[name="token"]');
+                if (tokenInput) {
+                    tokenInput.value = token;
+                }
+                confirmForm.hidden = false;
+                return;
             }
-            requestForm.hidden = true;
-            confirmForm.hidden = false;
+            if (resultEl) {
+                const msg = (data && typeof data.message === 'string')
+                    ? data.message
+                    : 'This password reset link is invalid or has expired.';
+                renderResult(resultEl, false, msg, []);
+                const retryP = document.createElement('p');
+                retryP.className = 'form-result-retry';
+                const retryLink = document.createElement('a');
+                retryLink.href = '/reset';
+                retryLink.textContent = 'Request a new reset link';
+                retryP.appendChild(retryLink);
+                resultEl.appendChild(retryP);
+            }
+        } catch (_) {
+            if (resultEl) {
+                renderResult(resultEl, false, 'Unable to verify reset link. Please try again.', []);
+            }
         }
     }
 
