@@ -54,5 +54,5 @@ RUN chmod 0755 /usr/local/bin/openshores-web /opt/openshores/bin/AuServerStatus 
     && apache2ctl -t
 
 EXPOSE 80
-STOPSIGNAL SIGWINCH
+STOPSIGNAL SIGTERM
 ENTRYPOINT ["/usr/local/bin/openshores-web"]

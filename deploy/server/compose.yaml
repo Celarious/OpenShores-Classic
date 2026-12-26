@@ -40,7 +40,7 @@ services:
     build:
       context: ${WEB_BUILD_CONTEXT:-./web}
     restart: unless-stopped
-    stop_grace_period: 30s
+    stop_grace_period: 5s
     cap_drop:
       - ALL
     cap_add:
