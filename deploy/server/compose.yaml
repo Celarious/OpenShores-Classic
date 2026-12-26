@@ -57,6 +57,16 @@ services:
       AU_WEBMASTER_PASSWORD: ${AU_WEBMASTER_PASSWORD}
       AU_MGR_SECRET: ${AU_MGR_SECRET}
       AU_INTERNAL_SECRET: ${AU_INTERNAL_SECRET}
+      GALACTIC_CHAT_MAX_MESSAGES: ${GALACTIC_CHAT_MAX_MESSAGES:-30}
+      SITE_URL: ${SITE_URL:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURITY: ${SMTP_SECURITY:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_FROM_NAME: ${SMTP_FROM_NAME:-ClassicShores}
+      SMTP_DEV_LOG: ${SMTP_DEV_LOG:-0}
     ports:
       - target: 80
         published: "${WEB_PORT:-80}"
@@ -68,6 +78,8 @@ services:
       empire-standings:
         condition: service_started
       avatar-reports:
+        condition: service_started
+      galactic-chat:
         condition: service_started
     networks:
       - server
@@ -122,6 +134,18 @@ services:
   avatar-reports:
     <<: *web-report
     entrypoint: ["/opt/openshores/bin/report-scheduler", "avatars"]
+
+  galactic-chat:
+    <<: *web-report
+    entrypoint: ["/opt/openshores/bin/report-scheduler", "chat"]
+    environment:
+      AU_MGR_SECRET: ${AU_MGR_SECRET}
+      HOME: /home/openshores
+      GALACTIC_CHAT_POLL_SECONDS: ${GALACTIC_CHAT_POLL_SECONDS:-60}
+      GALACTIC_CHAT_MAX_MESSAGES: ${GALACTIC_CHAT_MAX_MESSAGES:-30}
+    depends_on:
+      scene-master:
+        condition: service_healthy
 
   postgres:
     image: ${POSTGRES_IMAGE}

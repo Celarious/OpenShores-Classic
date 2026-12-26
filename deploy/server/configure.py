@@ -22,6 +22,8 @@ COMMON_DEFAULTS = {
     "WEB_BIND_ADDRESS": "127.0.0.1",
     "WEB_PORT": "80",
     "REPORT_INTERVAL_MINUTES": "20",
+    "GALACTIC_CHAT_POLL_SECONDS": "60",
+    "GALACTIC_CHAT_MAX_MESSAGES": "30",
     "LOGIN_WORKER_PORT": "16767",
     "MAIL_WORKER_PORT": "16768",
     "SCENE_MANAGER_PORT": "16769",
@@ -41,6 +43,15 @@ COMMON_DEFAULTS = {
     "GAME_GENERATION": "legacy",
     "GALAXY_GEN": "1galaxy",
     "MAIL_REPORTS": "true",
+    "SITE_URL": "http://127.0.0.1",
+    "SMTP_HOST": "",
+    "SMTP_PORT": "587",
+    "SMTP_SECURITY": "",
+    "SMTP_USER": "",
+    "SMTP_PASS": "",
+    "SMTP_FROM": "",
+    "SMTP_FROM_NAME": "ClassicShores",
+    "SMTP_DEV_LOG": "1",
 }
 
 PRODUCTION_DEFAULTS = {
@@ -63,6 +74,15 @@ PRODUCTION_DEFAULTS = {
     "GAME_GENERATION": "modern",
     "GALAXY_GEN": "all",
     "MAIL_REPORTS": "false",
+    "SITE_URL": "",
+    "SMTP_HOST": "",
+    "SMTP_PORT": "587",
+    "SMTP_SECURITY": "",
+    "SMTP_USER": "",
+    "SMTP_PASS": "",
+    "SMTP_FROM": "",
+    "SMTP_FROM_NAME": "ClassicShores",
+    "SMTP_DEV_LOG": "0",
 }
 
 

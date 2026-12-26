@@ -121,6 +121,7 @@ void DtLoginDb::PerformQueuedOperations()
 	QVector<AuNewPlayer> pendingNewPlayers;
 	QVector<AuSetEmail> localSetEmail;
 	QVector<AuSetPassword> localSetPassword;
+	QVector<AuResetPassword> pendingResetPassword;
 	QVector<AuLoginAttempt> pendingLoginAttempts;
 
 	auLoginServerApp->m_LoginMutex.lock();
@@ -132,6 +133,12 @@ void DtLoginDb::PerformQueuedOperations()
 	}
 	localSetEmail.swap(auLoginServerApp->m_SetEmail);
 	localSetPassword.swap(auLoginServerApp->m_SetPassword);
+	for(QVector<AuResetPassword>::const_iterator it = auLoginServerApp->m_ResetPassword.constBegin();
+			it != auLoginServerApp->m_ResetPassword.constEnd(); ++it)
+	{
+		if(!(*it).IsResolved())
+			pendingResetPassword.append(*it);
+	}
 	for(QVector<AuLoginAttempt>::const_iterator it = auLoginServerApp->m_LoginAttempts.constBegin();
 			it != auLoginServerApp->m_LoginAttempts.constEnd(); ++it)
 	{
@@ -277,6 +284,86 @@ void DtLoginDb::PerformQueuedOperations()
 			// The player record must be flushed from the login cache due to this change.
 			DeleteLoginCacheItem(player.Id());
 		}
+	}
+
+	// Authenticated password reset lookup/apply requests (runs PBKDF2 outside m_LoginMutex).
+	if(!pendingResetPassword.isEmpty())
+	{
+		for(QVector<AuResetPassword>::iterator it = pendingResetPassword.begin();
+				it != pendingResetPassword.end(); ++it)
+		{
+			AuPlayerRec player;
+			if(!player.Select((*it).m_Name) || !player.Id() ||
+					player.AccountType() == ACCT_Server || player.AccountType() == ACCT_LockedOut)
+			{
+				(*it).m_Result = AuResetPassword::NotFound;
+				continue;
+			}
+
+			if((*it).m_Op == AuResetPassword::OpLookup)
+			{
+				if(!AuUtil::IsValidEmailAddress(player.Email()))
+				{
+					(*it).m_Result = AuResetPassword::NotFound;
+					continue;
+				}
+				(*it).m_ResolvedName = player.LoginName();
+				(*it).m_ResolvedEmail = player.Email();
+				(*it).m_Result = AuResetPassword::Success;
+			}
+			else if((*it).m_Op == AuResetPassword::OpApply)
+			{
+				if((*it).m_NewPassCrypt.size() != 20)
+				{
+					(*it).m_Result = AuResetPassword::DbError;
+					continue;
+				}
+				const QByteArray protectedHash = AuPassHash::Protect((*it).m_NewPassCrypt);
+				if(protectedHash.isEmpty())
+				{
+					(*it).m_Result = AuResetPassword::DbError;
+					continue;
+				}
+
+				QSqlQuery ql(QString(), db);
+				ql.prepare(QString("UPDATE g_Player SET passcrypt=? WHERE id=%1;").arg(player.Id()));
+				ql.addBindValue(protectedHash);
+				if(!ql.exec())
+				{
+					qWarning() << "ERROR! PerformQueuedOperations - Player" << player.Id() << "password reset UPDATE FAILED.";
+					(*it).m_Result = AuResetPassword::DbError;
+					continue;
+				}
+
+				DeleteLoginCacheItem(player.Id());
+				(*it).m_ResolvedName = player.LoginName();
+				(*it).m_Result = AuResetPassword::Success;
+			}
+			else
+			{
+				(*it).m_Result = AuResetPassword::NotFound;
+			}
+		}
+
+		auLoginServerApp->m_LoginMutex.lock();
+		for(QVector<AuResetPassword>::const_iterator done = pendingResetPassword.constBegin();
+				done != pendingResetPassword.constEnd(); ++done)
+		{
+			for(QVector<AuResetPassword>::iterator live = auLoginServerApp->m_ResetPassword.begin();
+					live != auLoginServerApp->m_ResetPassword.end(); ++live)
+			{
+				if(!(*live).IsResolved() && (*live).m_ServerId == (*done).m_ServerId &&
+						(*live).m_Op == (*done).m_Op && (*live).m_Name == (*done).m_Name)
+				{
+					(*live).m_Result = (*done).m_Result;
+					(*live).m_ResolvedName = (*done).m_ResolvedName;
+					(*live).m_ResolvedEmail = (*done).m_ResolvedEmail;
+					break;
+				}
+			}
+		}
+		auLoginServerApp->m_LoginMutex.unlock();
+		auLoginServerApp->m_LoginResultCond.wakeAll();
 	}
 
 	// Resolve player login attempts (runs PBKDF2 and universe avatar lookup outside m_LoginMutex).
@@ -674,14 +761,6 @@ void DtLoginDb::PerformQueuedOperations()
 			}
 		}
 		auLoginServerApp->m_UnitTransfer.clear();
-	}
-
-	// Player password reset is disabled (no shell/mail delivery configured).
-	if(!auLoginServerApp->m_ResetPassword.isEmpty())
-	{
-		g_Au.Log(QObject::tr("Ignoring %1 disabled password reset request(s).")
-			.arg(auLoginServerApp->m_ResetPassword.size()));
-		auLoginServerApp->m_ResetPassword.clear();
 	}
 
 #if defined(AUSTEAM)

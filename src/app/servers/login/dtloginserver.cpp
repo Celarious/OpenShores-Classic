@@ -467,6 +467,39 @@ void DtLoginServer::run()
 				}
 			}
 
+			// Answer authenticated password reset lookup/apply requests.
+			for(QVector<AuResetPassword>::iterator it = auLoginServerApp->m_ResetPassword.begin();
+					it != auLoginServerApp->m_ResetPassword.end();)
+			{
+				if((*it).m_ServerId == m_Id)
+				{
+					if(!(*it).IsResolved())
+					{
+						anyUnresolved = true;
+						it++;
+					}
+					else
+					{
+						QByteArray ba;
+						QDataStream out(&ba, QIODevice::WriteOnly);
+						out.setVersion(QDataStream::Qt_4_1);
+						out << (quint8)P_AccountResetPass;
+						out << (quint8)(*it).m_Result;
+						out << (*it).m_ResolvedName;
+						out << (*it).m_ResolvedEmail;
+						m_BytesTx += AuUtil::WritePacketSize(tcpSocket, ba.size());
+						m_BytesTx += tcpSocket.write(ba);
+						tcpSocket.waitForBytesWritten();
+
+						it = auLoginServerApp->m_ResetPassword.erase(it);
+					}
+				}
+				else
+				{
+					it++;
+				}
+			}
+
 			// Answer attempts to login.
 			for(QVector<AuLoginAttempt>::iterator it = auLoginServerApp->m_LoginAttempts.begin();
 					it != auLoginServerApp->m_LoginAttempts.end();)
@@ -1628,12 +1661,47 @@ void DtLoginServer::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket, bool
 		}
 		break;
 
-	case P_AccountResetPass:	// Disabled: password reset via unauthenticated TCP packet is unsupported.
-		logmsg = QObject::tr("%1 WARNING! Received disabled TCP packet "
-				"P_AccountResetPass size %2.")
+	case P_AccountResetPass:	// Internal-authenticated password reset lookup/apply from web backend.
+		if(!internalAuth)
+		{
+			logmsg = QObject::tr("%1 HACKER WARNING! Rejected unauthenticated P_AccountResetPass size %2.")
 				.arg((unsigned long)currentThreadId()).arg(ba.count());
-		g_Au.Log(logmsg);
-		m_BadPackets++;
+			g_Au.Log(logmsg);
+			m_BadPackets++;
+			break;
+		}
+		if(g_Au.IsLoginWorker())
+		{
+			quint8 op = 0;
+			QString acctName;
+			QByteArray newPass;
+			block >> op;
+			block >> acctName;
+			if(op == AuResetPassword::OpApply)
+				block >> newPass;
+
+			const bool validOp = (op == AuResetPassword::OpLookup) ||
+				(op == AuResetPassword::OpApply && newPass.size() == 20);
+			if(block.status() != QDataStream::Ok || !validOp || acctName.isEmpty() || acctName.length() > 64)
+			{
+				m_BadPackets++;
+				break;
+			}
+
+			AuResetPassword req(m_Id, op, acctName, newPass);
+			auLoginServerApp->m_LoginMutex.lock();
+			auLoginServerApp->m_ResetPassword.append(req);
+			auLoginServerApp->m_LoginMutex.unlock();
+		}
+		else
+		{
+			logmsg = QObject::tr("%1 HACKER WARNING! Received TCP packet "
+					"P_AccountResetPass size %2. "
+					"Master server should never receive this.")
+					.arg((unsigned long)currentThreadId()).arg(ba.count());
+			g_Au.Log(logmsg);
+			m_BadPackets++;
+		}
 		break;
 
 	case P_UnitQuery:

@@ -21,14 +21,19 @@ context="$repo_root/build/server/web-context-$config"
 
 web_files=(
     Dockerfile openshores.conf
-    index.php status-common.php server-status.php server-status.js playerson.php galactic.php styles.css register.html reset.html emailchange.html passchange.html
-    health.cgi entrypoint.sh generate-standings.sh generate-avatars.sh report-scheduler.sh api-status.php
+    index.php status-common.php smtp-mailer.php reset-api.php server-status.php server-status.js account-form.js playerson.php galactic.php styles.css register.html reset.html emailchange.html passchange.html status.html
+    health.cgi entrypoint.sh generate-standings.sh generate-avatars.sh generate-chat.sh generate-chat.php report-scheduler.sh api-status.php
 )
 for image in "$web_dir"/images/*; do
     [[ -f "$image" ]] || continue
     web_files+=("images/${image##*/}")
 done
-programs=(AuServerStatus AuAcctNew AuAcctEmail AuAcctPassword AuEmpireReport)
+
+for font in "$web_dir"/fonts/*; do
+    [[ -f "$font" ]] || continue
+    web_files+=("fonts/${font##*/}")
+done
+programs=(AuServerStatus AuAcctNew AuAcctEmail AuAcctPassword AuAcctSendPassword AuEmpireReport)
 
 # Check every input before updating an existing context.
 for filename in "${web_files[@]}"; do
@@ -52,7 +57,7 @@ for library in "$libraries"/*.so*; do
     fi
 done
 
-install -d "$context/bin" "$context/lib" "$context/images"
+install -d "$context/bin" "$context/lib" "$context/images" "$context/fonts"
 # Older staged contexts may still contain the retired build-context allowlist.
 rm -f -- "$context/Dockerfile.dockerignore"
 for filename in "${web_files[@]}"; do
@@ -60,7 +65,7 @@ for filename in "${web_files[@]}"; do
 done
 install -m 0755 "$web_dir/health.cgi" "$web_dir/entrypoint.sh" \
     "$web_dir/generate-standings.sh" "$web_dir/generate-avatars.sh" \
-    "$web_dir/report-scheduler.sh" "$context/"
+    "$web_dir/generate-chat.sh" "$web_dir/report-scheduler.sh" "$context/"
 for program in "${programs[@]}"; do
     install -m 0755 "$artifacts/$program" "$context/bin/$program"
 done

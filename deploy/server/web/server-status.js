@@ -24,6 +24,9 @@
         const content = document.getElementById(contentId);
         const button = document.getElementById(buttonId);
         const message = document.getElementById(messageId);
+        if (!panel || !content || !button || !message) {
+            return;
+        }
         let refreshing = false;
         let hasContent = false;
 
@@ -60,15 +63,56 @@
         refresh();
     }
 
+    async function setupCompactStatusBar() {
+        const bar = document.getElementById('status-bar');
+        if (!bar) {
+            return;
+        }
+        const pills = bar.querySelectorAll('.status-pill[data-service]');
+        const playersLink = document.getElementById('status-bar-players');
+        try {
+            const response = await fetch('/api/status', { cache: 'no-store' });
+            if (!response.ok) {
+                throw new Error('Status request failed');
+            }
+            const data = await response.json();
+            pills.forEach((pill) => {
+                const key = pill.getAttribute('data-service');
+                const online = data[key] === 'online';
+                pill.classList.toggle('status-pill--online', online);
+                pill.classList.toggle('status-pill--offline', !online);
+                pill.title = online ? 'Online' : 'Offline';
+            });
+            if (playersLink && typeof data.players === 'number') {
+                if (data.players === 0) {
+                    playersLink.textContent = 'No avatars online';
+                } else if (data.players === 1) {
+                    playersLink.textContent = '1 avatar online';
+                } else {
+                    playersLink.textContent = data.players + ' avatars online';
+                }
+            }
+        } catch (_) {
+            pills.forEach((pill) => {
+                pill.classList.remove('status-pill--online');
+                pill.classList.add('status-pill--offline');
+                pill.title = 'Unavailable';
+            });
+        }
+    }
+
+    setupCompactStatusBar();
     setupPanel('statusdiv', 'status-content', 'refresh-status', 'status-message',
         '/server-status.php', 'Refresh status', 'Server status could not be loaded.');
     setupPanel('chatdiv', 'chat-content', 'refresh-chat', 'chat-message',
         '/galactic.php', 'Refresh galactic chat', 'Galactic chat could not be loaded.');
 
     const version = document.getElementById('server-version');
-    fetchHtml('/server-status.php?version=1').then(html => {
-        version.innerHTML = html;
-    }).catch(() => {
-        version.textContent = 'Version info failed to load!';
-    });
+    if (version) {
+        fetchHtml('/server-status.php?version=1').then(html => {
+            version.innerHTML = html;
+        }).catch(() => {
+            version.textContent = 'Version info failed to load!';
+        });
+    }
 })();

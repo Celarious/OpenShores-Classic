@@ -14,7 +14,7 @@ const char* g_CopyrightYear = "2026";
 // Version is informational only. Changing the application version has no functional effect on the program.
 // NOTE: Nothing depends on this version number. It appears on the login screen. That is all.
 // This version now tend to track the Universe number.
-const char* g_Version = "7";
+const char* g_Version = "1";
 
 // LoginVersion must be changed if anything changes about the communication stream with the login servers.
 // NOTE: If you changed something in DtLoginServer, this is probably the version number you need to change.

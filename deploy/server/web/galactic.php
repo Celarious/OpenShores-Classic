@@ -1,37 +1,89 @@
 <?php
+declare(strict_types=1);
+
 require_once __DIR__ . '/status-common.php';
 
 header('Content-Type: text/html; charset=UTF-8');
 set_time_limit(20);
 
-$res = openshoresRunStatusCached('-c', 10, 12);
-$exitCode = $res['exitCode'];
-$messages = null;
-if ($exitCode === 0) {
-    $decoded = json_decode($res['output']);
-    if (is_array($decoded)) {
-        $messages = $decoded;
-        foreach ($messages as $message) {
-            if (!is_object($message)
-                || !isset($message->posted, $message->galaxy, $message->broadcast, $message->sender, $message->text)
-                || !is_string($message->posted) || !is_string($message->galaxy)
-                || !is_bool($message->broadcast) || !is_string($message->sender) || !is_string($message->text)) {
-                $messages = null;
-                break;
+$maxRaw = trim((string)getenv('GALACTIC_CHAT_MAX_MESSAGES'));
+$maxMessages = ($maxRaw !== '' && ctype_digit($maxRaw) && (int)$maxRaw > 0)
+    ? min((int)$maxRaw, 500)
+    : 30;
+
+function isValidChatMessage($message): bool
+{
+    return is_object($message)
+        && isset($message->posted, $message->galaxy, $message->broadcast, $message->sender, $message->text)
+        && is_string($message->posted)
+        && is_string($message->galaxy)
+        && is_bool($message->broadcast)
+        && is_string($message->sender)
+        && is_string($message->text);
+}
+
+function chatMessageKey(object $message): string
+{
+    return $message->posted . "\0" . $message->galaxy . "\0" . ($message->broadcast ? '1' : '0')
+        . "\0" . $message->sender . "\0" . $message->text;
+}
+
+$merged = [];
+$hasSource = false;
+
+$historyPath = '/var/lib/openshores/reports/chat/messages.json';
+if (is_file($historyPath)) {
+    $raw = @file_get_contents($historyPath);
+    if (is_string($raw) && $raw !== '') {
+        $decoded = json_decode($raw);
+        if (is_array($decoded)) {
+            $hasSource = true;
+            foreach ($decoded as $message) {
+                if (isValidChatMessage($message)) {
+                    $merged[chatMessageKey($message)] = $message;
+                }
             }
         }
     }
 }
-if ($messages === null) {
+
+$res = openshoresRunStatusCached('-c', 10, 12);
+$exitCode = $res['exitCode'];
+if ($exitCode === 0 && $res['output'] !== '') {
+    $decoded = json_decode($res['output']);
+    if (is_array($decoded)) {
+        $valid = true;
+        foreach ($decoded as $message) {
+            if (!isValidChatMessage($message)) {
+                $valid = false;
+                break;
+            }
+        }
+        if ($valid) {
+            $hasSource = true;
+            foreach ($decoded as $message) {
+                $merged[chatMessageKey($message)] = $message;
+            }
+        }
+    }
+}
+
+if (!$hasSource) {
+    $messages = null;
     http_response_code(503);
     header('Cache-Control: no-store');
     error_log('Galactic chat query failed; AuServerStatus exit code ' . $exitCode);
 } else {
     header('Cache-Control: public, max-age=5');
-    usort($messages, static function ($a, $b) {
+    $messages = array_values($merged);
+    usort($messages, static function (object $a, object $b): int {
         return strcmp($a->posted, $b->posted);
     });
+    if (count($messages) > $maxMessages) {
+        $messages = array_slice($messages, -$maxMessages);
+    }
 }
+
 function chatText(string $text): string
 {
     return htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');

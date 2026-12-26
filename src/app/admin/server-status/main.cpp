@@ -141,8 +141,143 @@ void PrintUsage()
 
 void PrintVersion()
 {
+	QJsonObject payload;
+	payload.insert(QStringLiteral("version"), AuUtil::VersionFull());
 	QTextStream out(stdout);
-	out << "OpenShores Server Status " << AuUtil::VersionFull() << '\n';
+	out.setCodec("UTF-8");
+	out << QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact)) << '\n';
+}
+
+static void WriteJsonLine(const QJsonObject& payload)
+{
+	QTextStream out(stdout);
+	out.setCodec("UTF-8");
+	out << QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Compact)) << '\n';
+}
+
+static QString FormatIsoUtc(const QDateTime& dt)
+{
+	return dt.isValid() ? dt.toUTC().toString(Qt::ISODate) : QString();
+}
+
+static void WriteSimpleServerStatusJson(const QString& service, quint8 status, const QDateTime& tmUp, quint8 workers)
+{
+	QString state;
+	switch(status)
+	{
+	case 0:
+		state = QStringLiteral("up");
+		break;
+	case 100:
+		state = QStringLiteral("confused");
+		break;
+	case 101:
+		state = QStringLiteral("down");
+		break;
+	case 255:
+		state = QStringLiteral("not_up");
+		break;
+	default:
+		state = QStringLiteral("unknown");
+		break;
+	}
+
+	QJsonObject payload;
+	payload.insert(QStringLiteral("service"), service);
+	payload.insert(QStringLiteral("statusCode"), static_cast<int>(status));
+	payload.insert(QStringLiteral("state"), state);
+	payload.insert(QStringLiteral("online"), status == 0 && workers > 0);
+	if(status == 0 && tmUp.isValid())
+		payload.insert(QStringLiteral("upSince"), FormatIsoUtc(tmUp));
+	payload.insert(QStringLiteral("workers"), static_cast<int>(workers));
+	WriteJsonLine(payload);
+}
+
+static void WriteSceneServerStatusJson(quint8 status, const QDateTime& tmUp, int dbLoadTime,
+		quint16 managers, quint16 workers, quint16 workerCores, quint32 players, bool legacyStatusCodes)
+{
+	QString state;
+	bool isUp = false;
+	bool isLoading = false;
+
+	if(legacyStatusCodes)
+	{
+		switch(status)
+		{
+		case 0:
+			if(tmUp.isValid() && tmUp.toLocalTime().secsTo(QDateTime::currentDateTime()) / 60 < dbLoadTime)
+			{
+				state = QStringLiteral("loading");
+				isLoading = true;
+			}
+			else
+			{
+				state = QStringLiteral("up");
+				isUp = true;
+			}
+			break;
+		case 100:
+			state = QStringLiteral("confused");
+			break;
+		case 101:
+			state = QStringLiteral("down");
+			break;
+		case 255:
+			state = QStringLiteral("not_up");
+			break;
+		default:
+			state = QStringLiteral("unknown");
+			break;
+		}
+	}
+	else
+	{
+		switch(status)
+		{
+		case 0:
+			state = QStringLiteral("loading");
+			isLoading = true;
+			break;
+		case 1:
+		case 2:
+			state = QStringLiteral("up");
+			isUp = true;
+			break;
+		case 3:
+			state = QStringLiteral("db_open_failed");
+			break;
+		case 4:
+			state = QStringLiteral("sql_driver_failed");
+			break;
+		case 100:
+			state = QStringLiteral("confused");
+			break;
+		case 101:
+			state = QStringLiteral("down");
+			break;
+		case 255:
+			state = QStringLiteral("not_up");
+			break;
+		default:
+			state = QStringLiteral("unknown");
+			break;
+		}
+	}
+
+	QJsonObject payload;
+	payload.insert(QStringLiteral("service"), QStringLiteral("scene"));
+	payload.insert(QStringLiteral("statusCode"), static_cast<int>(status));
+	payload.insert(QStringLiteral("state"), state);
+	payload.insert(QStringLiteral("online"), isUp && managers > 0 && workers > 0 && workerCores > 0);
+	if((isUp || isLoading) && tmUp.isValid())
+		payload.insert(QStringLiteral("upSince"), FormatIsoUtc(tmUp));
+	if(isLoading && tmUp.isValid())
+		payload.insert(QStringLiteral("estimatedReady"), FormatIsoUtc(tmUp.addSecs(dbLoadTime * 60)));
+	payload.insert(QStringLiteral("managers"), static_cast<int>(managers));
+	payload.insert(QStringLiteral("workers"), static_cast<int>(workers));
+	payload.insert(QStringLiteral("atomManagers"), static_cast<int>(workerCores));
+	payload.insert(QStringLiteral("players"), static_cast<qint64>(players));
+	WriteJsonLine(payload);
 }
 
 void PollLoginServer()
@@ -223,33 +358,7 @@ void PollLoginServer()
 	else
 		status = 101;		// Could not connect to server.
 
-	// Output the server status.
-	QTextStream out(stdout);
-	out << "<b>Login Servers</b><br>";
-	switch(status)
-	{
-	case 0:
-		out << "Master Up " << tmUp.toLocalTime().toString("M/d/yyyy h:mm") << " <br>";
-		if(workers == 0)
-			out << "<span style=\"color: rgb(255, 0, 0);\">No Worker Servers</span>";
-		else if(workers == 1)
-			out << "1 Worker Server";
-		else
-			out << workers << " Worker Servers";
-		break;
-	case 100:	// Invalid response from server.
-		out << "<span style=\"color: rgb(255, 0, 0);\">Confused</span>";
-		break;
-	case 101:	// Could not connect to server.
-		out << "<span style=\"color: rgb(255, 0, 0);\">Down</span>";
-		break;
-	case 255:	// Connected but broken communication.
-		out << "<span style=\"color: rgb(255, 0, 0);\">Not Up</span>";
-		break;
-	default:
-		out << "<span style=\"color: rgb(255, 0, 0);\">Hacked</span>";
-		break;
-	}
+	WriteSimpleServerStatusJson(QStringLiteral("login"), status, tmUp, workers);
 }
 
 void PollMailServer()
@@ -331,33 +440,7 @@ void PollMailServer()
 	else
 		status = 101;		// Could not connect to server.
 
-	// Output the server status.
-	QTextStream out(stdout);
-	out << "<b>Mail Servers</b><br>";
-	switch(status)
-	{
-	case 0:
-		out << "Master Up " << tmUp.toLocalTime().toString("M/d/yyyy h:mm") << " <br>";
-		if(workers == 0)
-			out << "<span style=\"color: rgb(255, 0, 0);\">No Worker Servers</span>";
-		else if(workers == 1)
-			out << "1 Worker Server";
-		else
-			out << workers << " Worker Servers";
-		break;
-	case 100:	// Invalid response from server.
-		out << "<span style=\"color: rgb(255, 0, 0);\">Confused</span>";
-		break;
-	case 101:	// Could not connect to server.
-		out << "<span style=\"color: rgb(255, 0, 0);\">Down</span>";
-		break;
-	case 255:	// Connected but broken communication.
-		out << "<span style=\"color: rgb(255, 0, 0);\">Not Up</span>";
-		break;
-	default:
-		out << "<span style=\"color: rgb(255, 0, 0);\">Hacked</span>";
-		break;
-	}
+	WriteSimpleServerStatusJson(QStringLiteral("mail"), status, tmUp, workers);
 }
 
 void PollSceneServer(int dbLoadTime)
@@ -453,63 +536,7 @@ void PollSceneServer(int dbLoadTime)
 	else
 		status = 101;		// Could not connect to server.
 
-	// Output the server status.
-	QTextStream out(stdout);
-	out << "<b>Scene Servers</b><br>";
-	switch(status)
-	{
-	case 0:
-		// During the dbLoadTime, show orange text and an "estimated" ready time.
-		if(tmUp.toLocalTime().secsTo(QDateTime::currentDateTime())/60 < dbLoadTime)
-			out << "<span style=\"color: rgb(255, 128, 0);\">Master Est. Ready At " <<
-				(tmUp.addSecs(dbLoadTime*60)).toLocalTime().toString("M/d/yyyy h:mm") << " </span><br>";
-		else
-			out << "Master Up " << tmUp.toLocalTime().toString("M/d/yyyy h:mm") << " <br>";
-		if(managers == 0)
-			out << "<span style=\"color: rgb(255, 0, 0);\">No Manager Servers</span>";
-		else if(managers == 1)
-			out << "1 Manager Server";
-		else
-			out << managers << " Manager Servers";
-		out << "<br>";
-
-		if(workers == 0)
-			out << "<span style=\"color: rgb(255, 0, 0);\">No Worker Servers</span>";
-		else if(workers == 1)
-			out << "1 Worker Server";
-		else
-			out << workers << " Worker Servers";
-		out << "<br>";
-
-		if(workerCores == 0)
-			out << "<span style=\"color: rgb(255, 0, 0);\">No Atom Managers</span>";
-		else if(workerCores == 1)
-			out << "1 Atom Manager";
-		else
-			out << workerCores << " Atom Managers";
-		out << "<br>";
-
-		if(players == 0)
-			out << "<a class=\"aon\" style=\"color: rgb(112, 127, 255);\" href=\"/playerson.php\">No Avatars Online</a>";
-		else if(players == 1)
-			out << "<a class=\"aon\" style=\"color: rgb(112, 127, 255);\" href=\"/playerson.php\">1 Avatar Online</a>";
-		else
-			out << QString("<a class=\"aon\" style=\"color: rgb(112, 127, 255);\" href=\"/playerson.php\">%1 Avatars Online</a>").arg(players);
-		break;
-	case 100:	// Invalid response from server.
-		out << "<span style=\"color: rgb(255, 0, 0);\">Confused</span>";
-		break;
-	case 101:	// Could not connect to server.
-		out << "<span style=\"color: rgb(255, 0, 0);\">Down</span>";
-		break;
-	case 255:	// Connected but broken communication.
-		out << "<span style=\"color: rgb(255, 0, 0);\">Not Up</span>";
-		break;
-	default:
-		out << "<span style=\"color: rgb(255, 0, 0);\">Hacked</span>";
-		break;
-	}
-
+	WriteSceneServerStatusJson(status, tmUp, dbLoadTime, managers, workers, workerCores, players, true);
 }
 
 bool PollServerManager(int dbLoadTime, bool chatOnly)
@@ -665,106 +692,7 @@ bool PollServerManager(int dbLoadTime, bool chatOnly)
 		return ReportGalacticChat(posted, galaxies, senders, msgs);
 	}
 
-	// Output the server status.
-	QTextStream out(stdout);
-	out << "<b>Scene Servers</b><br>";
-	switch(status)
-	{
-	case 0:	// NotLoaded,		// Database has not been loaded yet.
-		// During the dbLoadTime, show orange text and an "estimated" ready time.
-		out << "<span style=\"color: rgb(255, 128, 0);\">Master Loading Universe Database<br>"
-			"Load Started " << tmUp.toLocalTime().toString("M/d/yyyy h:mm") << " <br>"
-			"Estimated Ready For Players At " << (tmUp.addSecs(dbLoadTime*60)).toLocalTime().toString("M/d/yyyy h:mm") << " "
-			"</span>";
-
-		// Other status may be known.
-		if(managers)
-		{
-			out << "<br>";
-			if(managers == 1)
-				out << "1 Manager Server";
-			else
-				out << managers << " Manager Servers";
-
-			if(workers)
-			{
-				out << "<br>";
-				if(workers == 1)
-					out << "1 Worker Server";
-				else
-					out << workers << " Worker Servers";
-
-				if(workerCores)
-				{
-					out << "<br>";
-					if(workerCores == 1)
-						out << "1 Atom Manager";
-					else
-						out << workerCores << " Atom Managers";
-				}
-			}
-		}
-		break;
-
-	case 1:	// Loaded,			// Database loaded ok.
-	case 2:	// Storing,		// Database loaded ok and is currently storing.
-		// Master server is up and ready. Manager could still be loading.
-		out << "Master Up " << tmUp.toLocalTime().toString("M/d/yyyy h:mm") << " <br>";
-
-		if(managers == 0)
-			out << "<span style=\"color: rgb(255, 0, 0);\">No Manager Servers</span>";
-		else if(managers == 1)
-			out << "1 Manager Server";
-		else
-			out << managers << " Manager Servers";
-		out << "<br>";
-
-		if(workers == 0)
-			out << "<span style=\"color: rgb(255, 0, 0);\">No Worker Servers</span>";
-		else if(workers == 1)
-			out << "1 Worker Server";
-		else
-			out << workers << " Worker Servers";
-		out << "<br>";
-
-		if(workerCores == 0)
-			out << "<span style=\"color: rgb(255, 0, 0);\">No Atom Managers</span>";
-		else if(workerCores == 1)
-			out << "1 Atom Manager";
-		else
-			out << workerCores << " Atom Managers";
-		out << "<br>";
-
-		if(players == 0)
-			out << "<a class=\"aon\" style=\"color: rgb(112, 127, 255);\" href=\"/playerson.php\">No Avatars Online</a>";
-		else if(players == 1)
-			out << "<a class=\"aon\" style=\"color: rgb(112, 127, 255);\" href=\"/playerson.php\">1 Avatar Online</a>";
-		else
-			out << QString("<a class=\"aon\" style=\"color: rgb(112, 127, 255);\" href=\"/playerson.php\">%1 Avatars Online</a>").arg(players);
-		break;
-
-	case 3:	// OpenError,		// Database did not open ok.
-		out << "<span style=\"color: rgb(255, 0, 0);\">Database Open Failed</span>";
-		break;
-
-	case 4:	// DriverError,	// Database driver did not init ok.
-		out << "<span style=\"color: rgb(255, 0, 0);\">SQL Driver Failed</span>";
-		break;
-
-	case 100:	// Invalid response from server.
-		out << "<span style=\"color: rgb(255, 0, 0);\">Confused</span>";
-		break;
-	case 101:	// Could not connect to server.
-		out << "<span style=\"color: rgb(255, 0, 0);\">Down</span>";
-		break;
-	case 255:	// Connected but broken communication.
-		out << "<span style=\"color: rgb(255, 0, 0);\">Not Up</span>";
-		break;
-	default:
-		out << "<span style=\"color: rgb(255, 0, 0);\">Hacked</span>";
-		break;
-	}
-
+	WriteSceneServerStatusJson(status, tmUp, dbLoadTime, managers, workers, workerCores, players, false);
 	return received;
 }
 
@@ -880,6 +808,8 @@ bool ReportPlayersOnline()
 	{
 		QJsonObject avatar;
 		avatar.insert("name", player.m_Name);
+		avatar.insert("id", player.m_Id.StringId());
+		avatar.insert("empireId", static_cast<qint64>(player.m_EmpireId));
 		avatar.insert("afk", player.IsAFK());
 		avatars.append(avatar);
 	}

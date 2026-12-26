@@ -744,16 +744,48 @@ public:
 class AuResetPassword
 {
 public:
+	enum Op
+	{
+		OpLookup = 1,
+		OpApply = 2
+	};
+
+	enum Result
+	{
+		Success = 0,
+		NotFound = 1,
+		DbError = 2,
+		Unresolved = 255
+	};
+
+	quint32			m_ServerId;			// Server thread handling this request
+	quint8			m_Op;				// OpLookup or OpApply
 	QString			m_Name;				// Player name making the request
+	QByteArray		m_NewPassCrypt;		// 20-byte SHA-1 hash for OpApply
+	quint8			m_Result;			// Result enum
+	QString			m_ResolvedName;		// Canonical account name
+	QString			m_ResolvedEmail;	// Account email (OpLookup only)
 
 public:
 	AuResetPassword()
 	{
+		m_ServerId = 0;
+		m_Op = 0;
+		m_Result = Unresolved;
 	}
 
-	AuResetPassword(const QString& playerName)
+	AuResetPassword(quint32 serverId, quint8 op, const QString& playerName, const QByteArray& newPassCrypt = QByteArray())
 	{
+		m_ServerId = serverId;
+		m_Op = op;
 		m_Name = playerName;
+		m_NewPassCrypt = newPassCrypt;
+		m_Result = Unresolved;
+	}
+
+	inline bool IsResolved() const
+	{
+		return m_Result != Unresolved;
 	}
 };
 

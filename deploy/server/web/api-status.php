@@ -14,18 +14,24 @@ $checks = [
 ];
 
 $status = [
-    'login' => 'offline',
-    'scene' => 'offline',
-    'chat'  => 'offline',
+    'login'   => 'offline',
+    'scene'   => 'offline',
+    'chat'    => 'offline',
+    'players' => 0,
 ];
 
 foreach ($checks as $key => $flag) {
     $res = openshoresRunStatusCached($flag, 10, 3);
-    if ($res['exitCode'] === 0
-        && str_contains($res['output'], 'Master Up ')
-        && !str_contains($res['output'], 'rgb(255, 0, 0)')
-    ) {
-        $status[$key] = 'online';
+    if ($res['exitCode'] === 0 && $res['output'] !== '') {
+        $decoded = json_decode($res['output'], true);
+        if (is_array($decoded)) {
+            if (($decoded['online'] ?? false) === true) {
+                $status[$key] = 'online';
+            }
+            if ($key === 'scene' && isset($decoded['players']) && is_int($decoded['players'])) {
+                $status['players'] = $decoded['players'];
+            }
+        }
     }
 }
 

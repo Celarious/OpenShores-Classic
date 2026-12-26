@@ -16,9 +16,16 @@ AuLoginCheck::AuLoginCheck(QObject* parent) : QObject(parent)
 	m_AccountId = 0;
 	m_LoginPort = AuUtil::LoginMasterPort();
 	m_LoginServer = AuUtil::LoginMasterName();
+	const QString loginServer = qEnvironmentVariable("AU_LOGIN_SERVER");
+	if(!loginServer.isEmpty())
+		m_LoginServer = loginServer;
+	const int loginPort = qEnvironmentVariableIntValue("AU_LOGIN_PORT");
+	if(loginPort > 0 && loginPort <= 65535)
+		m_LoginPort = quint16(loginPort);
 	m_PacketSize = 0;
 	m_PacketSizeBytesLeft = 0;
 	m_Result = 1;		// Start with error code until we succeed.
+	m_ResetReplyReceived = false;
 }
 
 int AuLoginCheck::LoginTestCredentials(const QString& acctName, const QByteArray& acctPassword)
@@ -181,13 +188,23 @@ void AuLoginCheck::ReadPacket(const QByteArray& ba)
 		}
 		break;
 
+	case DtLoginServer::P_AccountResetPass:
+		{
+			quint8 result = 1;
+			block >> result;
+			block >> m_ResetResolvedName;
+			block >> m_ResetResolvedEmail;
+			m_Result = (block.status() == QDataStream::Ok) ? result : 1;
+			m_ResetReplyReceived = true;
+		}
+		break;
+
 	case DtLoginServer::P_Ok:
 		m_Result = 0;
 		break;
 
 	case DtLoginServer::P_AccountEmail:
 	case DtLoginServer::P_AccountPassword:
-	case DtLoginServer::P_AccountResetPass:
 	case DtLoginServer::P_CheckIn:
 	case DtLoginServer::P_ContactAdd:	
 	case DtLoginServer::P_ContactDelete:	
@@ -387,30 +404,120 @@ bool AuLoginCheck::ChangePassword(const QString& acctName, const QByteArray& pas
 	return m_Result == 0;
 }
 
-void AuLoginCheck::ResetPassword(const QString& acctName)
+bool AuLoginCheck::LookupAccountForReset(const QString& acctName, QString& resolvedName, QString& email)
 {
-	// Connect to the login server.
+	m_Result = 1;
+	m_ResetResolvedName.clear();
+	m_ResetResolvedEmail.clear();
+	m_ResetReplyReceived = false;
+
 	QTcpSocket tcpSocket;
 	tcpSocket.connectToHost(m_LoginServer, m_LoginPort);
-	tcpSocket.waitForConnected();
+	tcpSocket.waitForConnected(5000);
 	if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 	{
-		// Send player id and confirmation number.
-		QByteArray ba;
-		QDataStream out(&ba, QIODevice::WriteOnly);
+		QByteArray innerBa;
+		QDataStream out(&innerBa, QIODevice::WriteOnly);
 		out.setVersion(QDataStream::Qt_4_1);
 		out << (quint8)DtLoginServer::P_AccountResetPass;
+		out << (quint8)1;	// OpLookup
 		out << acctName;
+		QByteArray ba = AuUtil::WrapInternalPacket((quint8)DtLoginServer::P_InternalPacket,
+				QByteArrayLiteral("login"), innerBa);
+		if(ba.isEmpty())
+		{
+			qWarning("AuLoginCheck::LookupAccountForReset - AU_INTERNAL_SECRET is not set.");
+			tcpSocket.disconnectFromHost();
+			return false;
+		}
 		AuUtil::WritePacketSize(tcpSocket, ba.size());
 		tcpSocket.write(ba);
-		tcpSocket.waitForBytesWritten();
+		tcpSocket.waitForBytesWritten(5000);
 
-		// Close the tcp connection.
+		m_PacketSize = 0;
+		m_PacketSizeBytesLeft = 0;
+		tcpSocket.waitForReadyRead(5000);
+		while(tcpSocket.state() == QAbstractSocket::ConnectedState ||
+				tcpSocket.bytesAvailable())
+		{
+			RxData(tcpSocket);
+			if(m_ResetReplyReceived)
+				break;
+			if(tcpSocket.state() == QAbstractSocket::ConnectedState)
+				tcpSocket.waitForDisconnected(10);
+		}
+
 		if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 		{
 			tcpSocket.disconnectFromHost();
 			if(tcpSocket.state() == QAbstractSocket::ConnectedState)
-				tcpSocket.waitForDisconnected();
+				tcpSocket.waitForDisconnected(5000);
 		}
 	}
+	if(m_Result == 0)
+	{
+		resolvedName = m_ResetResolvedName;
+		email = m_ResetResolvedEmail;
+		return true;
+	}
+	return false;
+}
+
+bool AuLoginCheck::ApplyPasswordReset(const QString& acctName, const QByteArray& newPassword, QString& resolvedName)
+{
+	m_Result = 1;
+	m_ResetResolvedName.clear();
+	m_ResetResolvedEmail.clear();
+	m_ResetReplyReceived = false;
+
+	QTcpSocket tcpSocket;
+	tcpSocket.connectToHost(m_LoginServer, m_LoginPort);
+	tcpSocket.waitForConnected(5000);
+	if(tcpSocket.state() == QAbstractSocket::ConnectedState)
+	{
+		QByteArray innerBa;
+		QDataStream out(&innerBa, QIODevice::WriteOnly);
+		out.setVersion(QDataStream::Qt_4_1);
+		out << (quint8)DtLoginServer::P_AccountResetPass;
+		out << (quint8)2;	// OpApply
+		out << acctName;
+		out << newPassword;
+		QByteArray ba = AuUtil::WrapInternalPacket((quint8)DtLoginServer::P_InternalPacket,
+				QByteArrayLiteral("login"), innerBa);
+		if(ba.isEmpty())
+		{
+			qWarning("AuLoginCheck::ApplyPasswordReset - AU_INTERNAL_SECRET is not set.");
+			tcpSocket.disconnectFromHost();
+			return false;
+		}
+		AuUtil::WritePacketSize(tcpSocket, ba.size());
+		tcpSocket.write(ba);
+		tcpSocket.waitForBytesWritten(5000);
+
+		m_PacketSize = 0;
+		m_PacketSizeBytesLeft = 0;
+		tcpSocket.waitForReadyRead(5000);
+		while(tcpSocket.state() == QAbstractSocket::ConnectedState ||
+				tcpSocket.bytesAvailable())
+		{
+			RxData(tcpSocket);
+			if(m_ResetReplyReceived)
+				break;
+			if(tcpSocket.state() == QAbstractSocket::ConnectedState)
+				tcpSocket.waitForDisconnected(10);
+		}
+
+		if(tcpSocket.state() == QAbstractSocket::ConnectedState)
+		{
+			tcpSocket.disconnectFromHost();
+			if(tcpSocket.state() == QAbstractSocket::ConnectedState)
+				tcpSocket.waitForDisconnected(5000);
+		}
+	}
+	if(m_Result == 0)
+	{
+		resolvedName = m_ResetResolvedName;
+		return true;
+	}
+	return false;
 }

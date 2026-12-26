@@ -50,14 +50,14 @@ website-up: server-config
 	HAZERON_LINUX_IMAGE="$(LINUX_IMAGE)" HAZERON_BUILD_CONFIG="$$config" \
 		bash docker/linux/build.sh web-tools && \
 	bash deploy/server/web/stage.sh "$$config"
-	$(LOCAL_COMPOSE) up --build --detach --wait --no-deps --force-recreate web empire-standings avatar-reports
+	$(LOCAL_COMPOSE) up --build --detach --wait --no-deps --force-recreate web empire-standings avatar-reports galactic-chat
 
 website-down: server-ensure-config
-	$(LOCAL_COMPOSE) stop web empire-standings avatar-reports
-	$(LOCAL_COMPOSE) rm --force web empire-standings avatar-reports
+	$(LOCAL_COMPOSE) stop web empire-standings avatar-reports galactic-chat
+	$(LOCAL_COMPOSE) rm --force web empire-standings avatar-reports galactic-chat
 
 server-reports-up: server-config
-	$(LOCAL_COMPOSE) up --detach --wait --no-deps --force-recreate empire-standings avatar-reports
+	$(LOCAL_COMPOSE) up --detach --wait --no-deps --force-recreate empire-standings avatar-reports galactic-chat
 
 server-standings: server-ensure-config
 	$(LOCAL_COMPOSE) run --rm --no-deps empire-standings --once
@@ -111,14 +111,14 @@ website-prod-up: server-prod-config
 	HAZERON_LINUX_IMAGE="$(LINUX_IMAGE)" HAZERON_BUILD_CONFIG="$$config" \
 		bash docker/linux/build.sh web-tools && \
 	bash deploy/server/web/stage.sh "$$config"
-	$(PRODUCTION_COMPOSE) up --build --detach --wait --no-deps --force-recreate web empire-standings avatar-reports
+	$(PRODUCTION_COMPOSE) up --build --detach --wait --no-deps --force-recreate web empire-standings avatar-reports galactic-chat
 
 website-prod-down: server-prod-ensure-config
-	$(PRODUCTION_COMPOSE) stop web empire-standings avatar-reports
-	$(PRODUCTION_COMPOSE) rm --force web empire-standings avatar-reports
+	$(PRODUCTION_COMPOSE) stop web empire-standings avatar-reports galactic-chat
+	$(PRODUCTION_COMPOSE) rm --force web empire-standings avatar-reports galactic-chat
 
 server-prod-reports-up: server-prod-config
-	$(PRODUCTION_COMPOSE) up --detach --wait --no-deps --force-recreate empire-standings avatar-reports
+	$(PRODUCTION_COMPOSE) up --detach --wait --no-deps --force-recreate empire-standings avatar-reports galactic-chat
 
 server-prod-standings: server-prod-ensure-config
 	$(PRODUCTION_COMPOSE) run --rm --no-deps empire-standings --once

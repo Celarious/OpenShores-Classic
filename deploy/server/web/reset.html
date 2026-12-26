@@ -5,13 +5,28 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="stylesheet" href="/styles.css">
     <link rel="icon" type="image/png" href="/images/favicon.png">
-    <title>Reset password - OpenShores</title>
+    <script src="/account-form.js" defer></script>
+    <title>Reset password - ClassicShores</title>
 </head>
 <body>
     <main>
         <div id="formdiv">
-            <h1>Reset password</h1>
-            <p>Password resets are unavailable until email delivery is configured. Contact Celarious for more info.</p>
+            <h1 class="title">Reset password</h1>
+            <form id="reset-request-form" method="post" action="/reset-api.php" accept-charset="UTF-8" data-account-form>
+                <input type="hidden" name="action" value="request">
+                <p>Enter your account name and we will email a one-time password reset link to the registered email address.</p>
+                <label>Account name <input name="acctname" autocomplete="username" required></label>
+                <button type="submit">Send reset link</button>
+            </form>
+            <form id="reset-confirm-form" method="post" action="/reset-api.php" accept-charset="UTF-8" data-account-form hidden>
+                <input type="hidden" name="action" value="confirm">
+                <input type="hidden" name="token" value="">
+                <p>Choose a new password for your account.</p>
+                <label>New password <input type="password" name="newpassword1" autocomplete="new-password" minlength="6" maxlength="128" required></label>
+                <label>Confirm new password <input type="password" name="newpassword2" autocomplete="new-password" minlength="6" maxlength="128" required></label>
+                <button type="submit">Reset password</button>
+            </form>
+            <div class="form-result" role="status" aria-live="polite" hidden></div>
             <p><a href="/">Home</a></p>
         </div>
     </main>

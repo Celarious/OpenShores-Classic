@@ -45,7 +45,9 @@ public:
 	// Returns 0=ok, 1=error, 2=failure, 3=version error, 6=account inactive
 	int LoginTestCredentials(const QString& acctName, const QByteArray& acctPassword);
 
-	void ResetPassword(const QString& acctName);
+	bool LookupAccountForReset(const QString& acctName, QString& resolvedName, QString& email);
+
+	bool ApplyPasswordReset(const QString& acctName, const QByteArray& newPassword, QString& resolvedName);
 
 private:
 	void ReadPacket(const QByteArray& ba);
@@ -61,6 +63,9 @@ private:
 									// 4=deferred to another server, never returned
 									// 5=new acct name already exists
 									// 6=account inactive
+	QString			m_ResetResolvedName;
+	QString			m_ResetResolvedEmail;
+	bool			m_ResetReplyReceived;
 };
 
 #endif // AuLoginCheck_H
