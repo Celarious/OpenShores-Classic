@@ -8,4 +8,4 @@ mkdir -p "$reports/chat"
 exec 9>"$reports/.chat.lock"
 flock -n 9 || { echo 'Galactic chat refresh is already running.' >&2; exit 1; }
 
-exec /usr/bin/php-cgi -q /opt/openshores/bin/generate-chat.php
+exec /usr/bin/php /opt/openshores/bin/generate-chat.php

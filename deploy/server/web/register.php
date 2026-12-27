@@ -19,7 +19,7 @@ header('Content-Type: text/html; charset=UTF-8');
             <?php require __DIR__ . '/navbar.php'; ?>
             <div id="formdiv">
                 <h2>Register account</h2>
-                <form method="post" action="/cgi-bin/AuAcctNew" accept-charset="UTF-8" data-account-form>
+                <form method="post" action="/api/account/register" accept-charset="UTF-8" data-account-form>
                     <label>Account name <input name="acctname" autocomplete="username" required></label>
                     <label>Email <input type="email" name="email" autocomplete="email" required></label>
                     <label>Password <input type="password" name="password1" autocomplete="new-password" required></label>

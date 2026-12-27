@@ -4,7 +4,7 @@
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
-#include "../acctcgi.h"
+#include "../acctcli.h"
 #include "audef.h"
 #include "auutil.h"
 #include "aulogincheck.h"
@@ -39,28 +39,25 @@ int main(int argc, char** argv)
 		isEnabled = qEnvironmentVariableIntValue("AU_ACCOUNT_REGISTRATION");
 	if(!isEnabled)
 	{
-		AuAcctCgi::WriteError(503, "Service Unavailable",
+		AuAcctCli::WriteError(503,
 				QStringLiteral("registration_disabled"),
 				QStringLiteral("New account registration is currently disabled."));
 		return 0;
 	}
 
-	if(!AuAcctCgi::RequirePostMethod())
-		return 0;
-
-	const QMap<QString, QString> form = AuAcctCgi::ReadPostForm();
-	if(!form.isEmpty())
+	const QJsonObject input = AuAcctCli::ReadStdinJson();
+	if(!input.isEmpty())
 	{
-		const QString acctname = form.value(QStringLiteral("acctname")).trimmed();
-		const QString password1 = form.value(QStringLiteral("password1"));
-		const QString password2 = form.value(QStringLiteral("password2"));
-		const QString email = form.value(QStringLiteral("email")).trimmed();
+		const QString acctname = input.value(QStringLiteral("acctname")).toString().trimmed();
+		const QString password1 = input.value(QStringLiteral("password1")).toString();
+		const QString password2 = input.value(QStringLiteral("password2")).toString();
+		const QString email = input.value(QStringLiteral("email")).toString().trimmed();
 
 		CreateUserAccount(acctname, password1, password2, email);
 	}
 	else
 	{
-		AuAcctCgi::WriteError(400, "Bad Request",
+		AuAcctCli::WriteError(400,
 				QStringLiteral("invalid_account_name"),
 				QStringLiteral("Account name must be between 1 and 64 characters."));
 	}
@@ -83,28 +80,28 @@ int CreateUserAccount(const QString& acctname, const QString& password1, const Q
 	// Validate the field contents.
 	if(acctname.isEmpty() || acctname.length() > 64)
 	{
-		AuAcctCgi::WriteError(400, "Bad Request",
+		AuAcctCli::WriteError(400,
 				QStringLiteral("invalid_account_name"),
 				QStringLiteral("Account name must be between 1 and 64 characters."));
 		return 1;
 	}
 	else if(password1.length() < 6 || password1.length() > 128)
 	{
-		AuAcctCgi::WriteError(400, "Bad Request",
+		AuAcctCli::WriteError(400,
 				QStringLiteral("invalid_password"),
 				QStringLiteral("Password must be between 6 and 128 characters."));
 		return 2;
 	}
 	else if(password1 != password2)
 	{
-		AuAcctCgi::WriteError(400, "Bad Request",
+		AuAcctCli::WriteError(400,
 				QStringLiteral("password_mismatch"),
 				QStringLiteral("Passwords do not match."));
 		return 3;
 	}
 	else if(email.isEmpty())
 	{
-		AuAcctCgi::WriteError(400, "Bad Request",
+		AuAcctCli::WriteError(400,
 				QStringLiteral("blank_email"),
 				QStringLiteral("Email address is required."));
 		return 4;
@@ -113,7 +110,7 @@ int CreateUserAccount(const QString& acctname, const QString& password1, const Q
 	{
 		QJsonObject extra;
 		extra.insert(QStringLiteral("email"), email);
-		AuAcctCgi::WriteError(400, "Bad Request",
+		AuAcctCli::WriteError(400,
 				QStringLiteral("invalid_email"),
 				QStringLiteral("Please enter a valid email address."),
 				extra);
@@ -127,7 +124,7 @@ int CreateUserAccount(const QString& acctname, const QString& password1, const Q
 	QByteArray loginPassCrypt = qgetenv("AU_WEBMASTER_PASSWORD");
 	if(loginPassCrypt.isEmpty())
 	{
-		AuAcctCgi::WriteError(503, "Service Unavailable",
+		AuAcctCli::WriteError(503,
 				QStringLiteral("service_unavailable"),
 				QStringLiteral("Account registration is temporarily unavailable. Please try again later."));
 		return 6;
@@ -161,18 +158,18 @@ int CreateUserAccount(const QString& acctname, const QString& password1, const Q
 			extra.insert(QStringLiteral("account"), acctname);
 			extra.insert(QStringLiteral("email"), email);
 #if defined(Free2Play)
-			AuAcctCgi::WriteSuccess(QStringLiteral("account_created"),
+			AuAcctCli::WriteSuccess(QStringLiteral("account_created"),
 					QStringLiteral("Your new login account is ready."),
 					extra);
 #else
-			AuAcctCgi::WriteSuccess(QStringLiteral("account_created"),
+			AuAcctCli::WriteSuccess(QStringLiteral("account_created"),
 					QStringLiteral("Your new login account is set up with a one week free trial."),
 					extra);
 #endif
 			return 0;
 		}
 		case 1:
-			AuAcctCgi::WriteError(503, "Service Unavailable",
+			AuAcctCli::WriteError(503,
 					QStringLiteral("service_unavailable"),
 					QStringLiteral("Account registration is temporarily unavailable. Please try again later."));
 			return 6;
@@ -180,14 +177,14 @@ int CreateUserAccount(const QString& acctname, const QString& password1, const Q
 		{
 			QJsonObject extra;
 			extra.insert(QStringLiteral("account"), acctname);
-			AuAcctCgi::WriteError(409, "Conflict",
+			AuAcctCli::WriteError(409,
 					QStringLiteral("account_exists"),
 					QStringLiteral("That account name is already in use. Please choose a different account name."),
 					extra);
 			return 7;
 		}
 		default:
-			AuAcctCgi::WriteError(503, "Service Unavailable",
+			AuAcctCli::WriteError(503,
 					QStringLiteral("service_unavailable"),
 					QStringLiteral("Account registration is temporarily unavailable. Please try again later."));
 			return 8;
@@ -195,7 +192,7 @@ int CreateUserAccount(const QString& acctname, const QString& password1, const Q
 	}
 	else
 	{
-		AuAcctCgi::WriteError(503, "Service Unavailable",
+		AuAcctCli::WriteError(503,
 				QStringLiteral("service_unavailable"),
 				QStringLiteral("Account registration is temporarily unavailable. Please try again later."));
 		return 6;

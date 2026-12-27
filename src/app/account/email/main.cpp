@@ -4,7 +4,7 @@
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
-#include "../acctcgi.h"
+#include "../acctcli.h"
 #include "auutil.h"
 #include "aulogincheck.h"
 #include <iostream>
@@ -31,21 +31,18 @@ int main(int argc, char** argv)
 		}
 	}
 
-	if(!AuAcctCgi::RequirePostMethod())
-		return 0;
-
-	const QMap<QString, QString> form = AuAcctCgi::ReadPostForm();
-	if(!form.isEmpty())
+	const QJsonObject input = AuAcctCli::ReadStdinJson();
+	if(!input.isEmpty())
 	{
-		const QString acctname = form.value(QStringLiteral("acctname")).trimmed();
-		const QString password = form.value(QStringLiteral("password"));
-		const QString newemail = form.value(QStringLiteral("newemail")).trimmed();
+		const QString acctname = input.value(QStringLiteral("acctname")).toString().trimmed();
+		const QString password = input.value(QStringLiteral("password")).toString();
+		const QString newemail = input.value(QStringLiteral("newemail")).toString().trimmed();
 
 		ChangeEmail(acctname, password, newemail);
 	}
 	else
 	{
-		AuAcctCgi::WriteError(401, "Unauthorized",
+		AuAcctCli::WriteError(401,
 				QStringLiteral("invalid_credentials"),
 				QStringLiteral("The account name does not exist or the password is incorrect."));
 	}
@@ -57,14 +54,14 @@ void ChangeEmail(const QString& acctname, const QString& password, const QString
 {
 	if(acctname.isEmpty() || acctname.length() > 64 || password.isEmpty() || password.length() > 128)
 	{
-		AuAcctCgi::WriteError(401, "Unauthorized",
+		AuAcctCli::WriteError(401,
 				QStringLiteral("invalid_credentials"),
 				QStringLiteral("The account name does not exist or the password is incorrect."));
 		return;
 	}
 	if(newemail.isEmpty())
 	{
-		AuAcctCgi::WriteError(400, "Bad Request",
+		AuAcctCli::WriteError(400,
 				QStringLiteral("blank_email"),
 				QStringLiteral("Email address is required."));
 		return;
@@ -73,7 +70,7 @@ void ChangeEmail(const QString& acctname, const QString& password, const QString
 	{
 		QJsonObject extra;
 		extra.insert(QStringLiteral("email"), newemail);
-		AuAcctCgi::WriteError(400, "Bad Request",
+		AuAcctCli::WriteError(400,
 				QStringLiteral("invalid_email"),
 				QStringLiteral("Please enter a valid email address."),
 				extra);
@@ -98,20 +95,20 @@ void ChangeEmail(const QString& acctname, const QString& password, const QString
 			QJsonObject extra;
 			extra.insert(QStringLiteral("account"), acctname);
 			extra.insert(QStringLiteral("email"), newemail);
-			AuAcctCgi::WriteSuccess(QStringLiteral("email_changed"),
+			AuAcctCli::WriteSuccess(QStringLiteral("email_changed"),
 					QStringLiteral("Your account email address has been updated."),
 					extra);
 		}
 		else
 		{
-			AuAcctCgi::WriteError(401, "Unauthorized",
+			AuAcctCli::WriteError(401,
 					QStringLiteral("invalid_credentials"),
 					QStringLiteral("The account name does not exist or the password is incorrect."));
 		}
 	}
 	else
 	{
-		AuAcctCgi::WriteError(401, "Unauthorized",
+		AuAcctCli::WriteError(401,
 				QStringLiteral("invalid_credentials"),
 				QStringLiteral("The account name does not exist or the password is incorrect."));
 	}

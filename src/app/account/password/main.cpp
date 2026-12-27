@@ -4,7 +4,7 @@
 // All rights reserved.
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
 
-#include "../acctcgi.h"
+#include "../acctcli.h"
 #include "auutil.h"
 #include "aulogincheck.h"
 #include <iostream>
@@ -31,22 +31,19 @@ int main(int argc, char** argv)
 		}
 	}
 
-	if(!AuAcctCgi::RequirePostMethod())
-		return 0;
-
-	const QMap<QString, QString> form = AuAcctCgi::ReadPostForm();
-	if(!form.isEmpty())
+	const QJsonObject input = AuAcctCli::ReadStdinJson();
+	if(!input.isEmpty())
 	{
-		const QString acctname = form.value(QStringLiteral("acctname")).trimmed();
-		const QString password = form.value(QStringLiteral("password"));
-		const QString newpassword1 = form.value(QStringLiteral("newpassword1"));
-		const QString newpassword2 = form.value(QStringLiteral("newpassword2"));
+		const QString acctname = input.value(QStringLiteral("acctname")).toString().trimmed();
+		const QString password = input.value(QStringLiteral("password")).toString();
+		const QString newpassword1 = input.value(QStringLiteral("newpassword1")).toString();
+		const QString newpassword2 = input.value(QStringLiteral("newpassword2")).toString();
 
 		ChangePassword(acctname, password, newpassword1, newpassword2);
 	}
 	else
 	{
-		AuAcctCgi::WriteError(401, "Unauthorized",
+		AuAcctCli::WriteError(401,
 				QStringLiteral("invalid_credentials"),
 				QStringLiteral("The account name does not exist or the password is incorrect."));
 	}
@@ -58,21 +55,21 @@ void ChangePassword(const QString& acctname, const QString& password, const QStr
 {
 	if(acctname.isEmpty() || acctname.length() > 64 || password.isEmpty() || password.length() > 128)
 	{
-		AuAcctCgi::WriteError(401, "Unauthorized",
+		AuAcctCli::WriteError(401,
 				QStringLiteral("invalid_credentials"),
 				QStringLiteral("The account name does not exist or the password is incorrect."));
 		return;
 	}
 	if(newpassword1.length() < 6 || newpassword1.length() > 128)
 	{
-		AuAcctCgi::WriteError(400, "Bad Request",
+		AuAcctCli::WriteError(400,
 				QStringLiteral("invalid_password"),
 				QStringLiteral("New password must be between 6 and 128 characters."));
 		return;
 	}
 	else if(newpassword1 != newpassword2)
 	{
-		AuAcctCgi::WriteError(400, "Bad Request",
+		AuAcctCli::WriteError(400,
 				QStringLiteral("password_mismatch"),
 				QStringLiteral("New passwords do not match."));
 		return;
@@ -102,20 +99,20 @@ void ChangePassword(const QString& acctname, const QString& password, const QStr
 		{
 			QJsonObject extra;
 			extra.insert(QStringLiteral("account"), acctname);
-			AuAcctCgi::WriteSuccess(QStringLiteral("password_changed"),
+			AuAcctCli::WriteSuccess(QStringLiteral("password_changed"),
 					QStringLiteral("Your account password has been updated."),
 					extra);
 		}
 		else
 		{
-			AuAcctCgi::WriteError(401, "Unauthorized",
+			AuAcctCli::WriteError(401,
 					QStringLiteral("invalid_credentials"),
 					QStringLiteral("The account name does not exist or the password is incorrect."));
 		}
 	}
 	else
 	{
-		AuAcctCgi::WriteError(401, "Unauthorized",
+		AuAcctCli::WriteError(401,
 				QStringLiteral("invalid_credentials"),
 				QStringLiteral("The account name does not exist or the password is incorrect."));
 	}

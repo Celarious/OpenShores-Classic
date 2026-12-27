@@ -20,9 +20,9 @@ libraries="$repo_root/build/linux-$config/lib"
 context="$repo_root/build/server/web-context-$config"
 
 web_files=(
-    Dockerfile openshores.conf
-    index.php status-common.php smtp-mailer.php reset-api.php server-status.php server-status.js account-form.js playerson.php galactic.php styles.css register.php reset.php emailchange.php passchange.php status.php
-    health.cgi entrypoint.sh generate-standings.sh generate-avatars.sh generate-chat.sh generate-chat.php report-scheduler.sh api-status.php
+    Dockerfile openshores.conf php-fpm-openshores.conf
+    index.php status-common.php smtp-mailer.php reset-api.php account-api.php server-status.php server-status.js account-form.js playerson.php galactic.php styles.css register.php reset.php emailchange.php passchange.php status.php health.php
+    entrypoint.sh generate-standings.sh generate-avatars.sh generate-chat.sh generate-chat.php report-scheduler.sh api-status.php
     news-common.php api-news.php news.php admin-news.php navbar.php
 )
 for image in "$web_dir"/images/*; do
@@ -64,7 +64,7 @@ rm -f -- "$context/Dockerfile.dockerignore"
 for filename in "${web_files[@]}"; do
     install -D -m 0644 "$web_dir/$filename" "$context/$filename"
 done
-install -m 0755 "$web_dir/health.cgi" "$web_dir/entrypoint.sh" \
+install -m 0755 "$web_dir/entrypoint.sh" \
     "$web_dir/generate-standings.sh" "$web_dir/generate-avatars.sh" \
     "$web_dir/generate-chat.sh" "$web_dir/report-scheduler.sh" "$context/"
 for program in "${programs[@]}"; do

@@ -112,16 +112,18 @@ then JavaScript fetches `/server-status.php`. This endpoint executes `AuServerSt
 with `-l`, `-m`, and `-g` and returns HTML fragments for the status panel.
 The scene status uses the management channel, which recognizes the database states.
 The tool connects to the masters by service name on the private Docker network.
-Apache runs PHP through `mod_actions` and `mod_cgid`, keeping the `event` MPM;
-`AuServerStatus` remains a command-line program. `/register` serves the static
-`register.html` form, which submits to `/cgi-bin/AuAcctNew`. The CGI handler
-creates an account through the deployment's `login-worker` and returns its
-existing success or error page. Apache passes `AU_LOGIN_SERVER`,
+Apache runs PHP through `mod_proxy_fcgi` and `php-fpm`, keeping the `event` MPM;
+`AuServerStatus` and the `AuAcct*` tools are internal command-line helpers under
+`/opt/openshores/bin/`. `/register` serves the registration form, which submits
+to `/api/account/register` (`account-api.php`). The PHP endpoint invokes
+`AuAcctNew` via `proc_open`, creating an account through the deployment's
+`login-worker` and returning a JSON result. `php-fpm` inherits `AU_LOGIN_SERVER`,
 `AU_ACCOUNT_REGISTRATION=1`, and `AU_WEBMASTER_PASSWORD` (from
-`SERVER_LOGIN_PASSWORD`) to this handler. The password must match the Webmaster
-account in the login database, as initialized by the PostgreSQL setup script.
-Outside Docker, the tool also accepts `AU_LOGIN_PORT` (default 16757);
-registration uses `AuAcctNew.ini` unless `AU_ACCOUNT_REGISTRATION` is supplied.
+`SERVER_LOGIN_PASSWORD`) from the container environment. The password must match
+the Webmaster account in the login database, as initialized by the PostgreSQL
+setup script. Outside Docker, the tool also accepts `AU_LOGIN_PORT` (default
+16757); registration uses `AuAcctNew.ini` unless `AU_ACCOUNT_REGISTRATION` is
+supplied.
 
 `/reset` currently displays an unavailable notice. `AuAcctSendPassword` is the
 forgotten-password tool; `AuAcctPassword` changes a password using the current
@@ -129,12 +131,11 @@ password. The reset tool is deliberately not exposed yet: the login server
 changes the password before invoking `mail`, and email delivery is not configured
 in the server image.
 
-`/emailchange` and `/passchange` serve static forms that POST to `AuAcctEmail`
-and `AuAcctPassword`, respectively. Both verify the account's current password
-against the deployment's `login-worker`; they do not need Webmaster credentials
-or email delivery. The handlers return their existing result pages. The legacy
-change protocol does not acknowledge database updates, so verify changes by
-logging in with the new password or inspecting the account record.
+`/emailchange` and `/passchange` serve forms that POST to `/api/account/email`
+and `/api/account/password` (`account-api.php`), which invoke `AuAcctEmail` and
+`AuAcctPassword` via `proc_open`. Both verify the account's current password
+against the deployment's `login-worker` and return JSON results; they do not
+need Webmaster credentials or email delivery.
 
 To compile the web tools, rebuild the Apache image and start it without
 rebuilding or restarting the game servers:
@@ -216,12 +217,12 @@ For simultaneous local and production stacks on the same host, assign distinct
 web ports or bind addresses. Apache currently serves HTTP; a host reverse proxy
 can provide HTTPS.
 
-Docker checks health by requesting `/cgi-bin/health.cgi` from inside the
-container and checking its response. This verifies CGI execution as well as
-HTTP availability. The health endpoint accepts only container-local requests;
+Docker checks health by requesting `/health.php` from inside the
+container and checking its response. This verifies both Apache and `php-fpm`
+availability. The health endpoint accepts only container-local requests;
 the homepage remains accessible through the published web port.
 
-Apache configuration, static site files, and CGI executables live in the image.
+Apache configuration, PHP files, and helper executables live in the image.
 Generated reports have their own named volume,
 `${COMPOSE_PROJECT_NAME}-web-reports`, mounted at
 `/var/lib/openshores/reports` and served under `/reports/`. Apache mounts it

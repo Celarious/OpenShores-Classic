@@ -19,7 +19,7 @@ header('Content-Type: text/html; charset=UTF-8');
             <?php require __DIR__ . '/navbar.php'; ?>
             <div id="formdiv">
                 <h2>Change email address</h2>
-                <form method="post" action="/cgi-bin/AuAcctEmail" accept-charset="UTF-8" data-account-form>
+                <form method="post" action="/api/account/email" accept-charset="UTF-8" data-account-form>
                     <label>Account name <input name="acctname" autocomplete="username" required></label>
                     <label>Current password <input type="password" name="password" autocomplete="current-password" required></label>
                     <label>New email address <input type="email" name="newemail" autocomplete="email" required></label>
