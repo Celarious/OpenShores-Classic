@@ -4,7 +4,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        apache2 ca-certificates curl php-cgi libqt5gui5 libqt5network5 \
+        apache2 ca-certificates curl php-cgi php-sqlite3 libqt5gui5 libqt5network5 \
         libgl1 libglu1-mesa libopenal1 libqt5opengl5 libqt5sql5-psql libsdl2-2.0-0 util-linux \
     && rm -rf /var/lib/apt/lists/* \
     && a2enmod cgid actions env cache cache_disk remoteip \
@@ -14,13 +14,14 @@ RUN apt-get update \
     && install -d /opt/openshores/www /opt/openshores/cgi-bin /opt/openshores/bin /opt/openshores/lib \
     && install -d -o www-data -g www-data -m 0750 /var/cache/apache2/mod_cache_disk \
     && ln -s /usr/bin/php-cgi /opt/openshores/cgi-bin/php \
-    && install -d -o 1000 -g 1000 /var/lib/openshores/reports
+    && install -d -o 1000 -g 1000 /var/lib/openshores/reports \
+    && install -d -o www-data -g www-data -m 0750 /var/lib/openshores/news
 
 COPY openshores.conf /etc/apache2/sites-available/openshores.conf
-COPY index.php status-common.php smtp-mailer.php reset-api.php server-status.php server-status.js account-form.js playerson.php galactic.php styles.css api-status.php /opt/openshores/www/
+COPY index.php status-common.php smtp-mailer.php reset-api.php server-status.php server-status.js account-form.js playerson.php galactic.php styles.css api-status.php news-common.php api-news.php news.php admin-news.php navbar.php /opt/openshores/www/
 COPY images/ /opt/openshores/www/images/
 COPY fonts/ /opt/openshores/www/fonts/
-COPY register.html reset.html emailchange.html passchange.html status.html /opt/openshores/www/
+COPY register.php reset.php emailchange.php passchange.php status.php /opt/openshores/www/
 COPY health.cgi /opt/openshores/cgi-bin/health.cgi
 COPY entrypoint.sh /usr/local/bin/openshores-web
 COPY bin/AuServerStatus /opt/openshores/bin/AuServerStatus
@@ -50,7 +51,17 @@ RUN chmod 0755 /usr/local/bin/openshores-web /opt/openshores/bin/AuServerStatus 
     && php-cgi -l /opt/openshores/www/playerson.php \
     && php-cgi -l /opt/openshores/www/galactic.php \
     && php-cgi -l /opt/openshores/www/api-status.php \
+    && php-cgi -l /opt/openshores/www/news-common.php \
+    && php-cgi -l /opt/openshores/www/api-news.php \
+    && php-cgi -l /opt/openshores/www/news.php \
+    && php-cgi -l /opt/openshores/www/admin-news.php \
     && php-cgi -l /opt/openshores/bin/generate-chat.php \
+    && php-cgi -l /opt/openshores/www/navbar.php \
+    && php-cgi -l /opt/openshores/www/register.php \
+    && php-cgi -l /opt/openshores/www/reset.php \
+    && php-cgi -l /opt/openshores/www/emailchange.php \
+    && php-cgi -l /opt/openshores/www/passchange.php \
+    && php-cgi -l /opt/openshores/www/status.php \
     && apache2ctl -t
 
 EXPOSE 80

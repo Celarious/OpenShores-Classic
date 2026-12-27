@@ -75,6 +75,7 @@ services:
         protocol: tcp
     volumes:
       - web-reports:/var/lib/openshores/reports:ro
+      - web-news:/var/lib/openshores/news
     depends_on:
       empire-standings:
         condition: service_started
@@ -337,5 +338,7 @@ networks:
 volumes:
   web-reports:
     name: ${COMPOSE_PROJECT_NAME}-web-reports
+  web-news:
+    name: ${COMPOSE_PROJECT_NAME}-web-news
   postgres-data:
     name: ${POSTGRES_VOLUME}

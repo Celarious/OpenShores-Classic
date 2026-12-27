@@ -21,24 +21,11 @@ $maxChatMessages = ($maxChatRaw !== '' && ctype_digit($maxChatRaw) && (int)$maxC
         <div id="outercontainer">
             <h1 class="title">Classic Shores</h1>
             <hr class="title-divider">
-            <nav class="site-nav">
-                <div class="nav-dropdown">
-                    <button type="button" class="nav-dropdown-toggle">Account</button>
-                    <div class="nav-dropdown-menu">
-                        <a href="/register">Register</a>
-                        <a href="/reset">Reset password</a>
-                        <a href="/emailchange">Change email</a>
-                        <a href="/passchange">Change password</a>
-                    </div>
-                </div>
-                <a href="/standings">Empire standings</a>
-                <a href="/avatars">Avatars</a>
-                <a href="/status">Server status</a>
-            </nav>
+            <?php require __DIR__ . '/navbar.php'; ?>
             <div class="home-panels">
                 <div class="home-main">
                 <h2>Welcome!</h2>
-                <p>Welcome to Classic Shores. This is a community-run server intended to bring back the pre-2016 feel of the game, with many features decompiled out of the 2016 and 2011 Shores of Hazeron game clients. This includes:<br>
+                <p class="index-text">Welcome to Classic Shores. This is a community-run server intended to bring back the pre-2016 feel of Hazeron, with many features decompiled out of the 2016 and 2011 Hazeron game clients. This includes:<br>
                 - Single galaxy (Shores of Hazeron)<br>
                 - Old designer<br>
                 - Old inventory<br>

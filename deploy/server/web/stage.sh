@@ -21,8 +21,9 @@ context="$repo_root/build/server/web-context-$config"
 
 web_files=(
     Dockerfile openshores.conf
-    index.php status-common.php smtp-mailer.php reset-api.php server-status.php server-status.js account-form.js playerson.php galactic.php styles.css register.html reset.html emailchange.html passchange.html status.html
+    index.php status-common.php smtp-mailer.php reset-api.php server-status.php server-status.js account-form.js playerson.php galactic.php styles.css register.php reset.php emailchange.php passchange.php status.php
     health.cgi entrypoint.sh generate-standings.sh generate-avatars.sh generate-chat.sh generate-chat.php report-scheduler.sh api-status.php
+    news-common.php api-news.php news.php admin-news.php navbar.php
 )
 for image in "$web_dir"/images/*; do
     [[ -f "$image" ]] || continue
