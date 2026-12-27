@@ -45,13 +45,13 @@ $lines = [];
 $exitCode = 1;
 exec('/usr/bin/timeout --kill-after=1s 12s /opt/openshores/bin/AuServerStatus -c', $lines, $exitCode);
 if ($exitCode !== 0) {
-    fwrite(STDERR, "AuServerStatus -c failed with exit code {$exitCode}\n");
+    file_put_contents('php://stderr', "AuServerStatus -c failed with exit code {$exitCode}\n");
     exit(1);
 }
 
 $liveDecoded = json_decode(implode("\n", $lines), true);
 if (!is_array($liveDecoded)) {
-    fwrite(STDERR, "AuServerStatus -c returned invalid JSON\n");
+    file_put_contents('php://stderr', "AuServerStatus -c returned invalid JSON\n");
     exit(1);
 }
 
@@ -75,18 +75,18 @@ if (count($messages) > $maxMessages) {
 
 $encoded = json_encode($messages, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 if (!is_string($encoded)) {
-    fwrite(STDERR, "Failed to encode galactic chat JSON\n");
+    file_put_contents('php://stderr', "Failed to encode galactic chat JSON\n");
     exit(1);
 }
 
 $tmpPath = $historyPath . '.' . getmypid() . '.tmp';
 if (@file_put_contents($tmpPath, $encoded . "\n", LOCK_EX) === false) {
-    fwrite(STDERR, "Failed to write temporary chat history file\n");
+    file_put_contents('php://stderr', "Failed to write temporary chat history file\n");
     exit(1);
 }
 @chmod($tmpPath, 0644);
 if (!@rename($tmpPath, $historyPath)) {
     @unlink($tmpPath);
-    fwrite(STDERR, "Failed to publish chat history file\n");
+    file_put_contents('php://stderr', "Failed to publish chat history file\n");
     exit(1);
 }
