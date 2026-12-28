@@ -36,11 +36,14 @@ bool AuScRouteLoc::HasArrived(const AuPoint& loc, double cgHt, const AuPoint& up
 	}
 
 	// The original legacy follower consumed a walking waypoint after entering
-	// its half-grid cell. Keep that check when releasing a ladder as well.
+	// its half-grid cell. Keep that check when releasing a ladder as well, but
+	// require centering on wall-door cells so NPCs clear the doorway jambs
+	// before turning into the next waypoint.
 	if(m_LegacyCell && !m_Ladder)
 	{
+		const double horizontalTolerance = m_DoorId ? 0.5 : AuLegacyShip::CoordinateSpacing / 2;
 		if(std::max(std::abs(x - loc.x), std::abs(y - loc.y))
-			>= AuLegacyShip::CoordinateSpacing / 2) return false;
+			>= horizontalTolerance) return false;
 		const double feetAboveFloor = (loc - upVec * cgHt).z - m_LegacyFloor;
 		// Release only after the feet clear the destination deck. The normal
 		// ladder radius can otherwise let go while still below the hatch sill.

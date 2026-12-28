@@ -165,7 +165,13 @@ struct LegacyDoorInfo
 	bool IsHatch() const { return type == 8 || type == 51 || type == 52 || (type >= 77 && type <= 97); }
 	bool IsCrewDoor() const { return type == 49 || type == 51 || type == 54 || (type >= 84 && type <= 90); }
 	bool IsHullDoor() const { return type == 3 || type == 50 || type == 52 || (type >= 91 && type <= 97); }
+	bool IsLargeInteriorDoor() const { return type == 53 || type == 54; }
 };
+
+double LegacyDoorReachDistance2(const LegacyDoorInfo& info)
+{
+	return info.IsLargeInteriorDoor() ? 100. : 36.;
+}
 
 double LegacyDoorDistance2(const AuScDoorState& door, const AuPoint& point)
 {
@@ -2634,6 +2640,9 @@ bool DaSc::ClosestUnoccupiedCrewStation(const AuPoint& toLoc, quint16& stationId
 			if(pi == scd->Parts().cend())
 				continue;
 
+			if((*pi)->IsCitizenPost())
+				continue;	// Skip non-console markers (e.g. legacy surgery unit posts).
+
 			if(consoles.contains(pi.key()))
 				continue;	// Skip manned consoles.
 
@@ -5000,9 +5009,17 @@ bool DaSc::CanOpenDoor(const DaSentient& who, unsigned int doorIndex) const
 	m_DesignLock.lockForRead();
 	const auto door = m_DoorStates.constFind(quint16(doorIndex));
 	if(door == m_DoorStates.cend()) { m_DesignLock.unlock(); return false; }
+	double maxDist2 = 36.;
+	if(const AuScDesign* design = LockDesign())
+	{
+		const auto part = design->Parts().constFind(door.key());
+		if(part != design->Parts().cend())
+			maxDist2 = LegacyDoorReachDistance2(LegacyDoorInfo(**part));
+		UnlockDesign();
+	}
 	const AuPoint location = transform.Translation();
 	const int deckDelta = int(std::floor((location.z - door->OpLoc1().z + .05) / 8));
-	const bool withinReach = (deckDelta == 0 || deckDelta == -1) && LegacyDoorDistance2(*door, location) <= 36;
+	const bool withinReach = (deckDelta == 0 || deckDelta == -1) && LegacyDoorDistance2(*door, location) <= maxDist2;
 	m_DesignLock.unlock();
 	if(!withinReach) return false;
 	return DaVessel::CanOpenDoor(who, doorIndex);
@@ -5918,7 +5935,8 @@ void DaSc::EnumControlPanels(AuQuadArray& aControlPanels, const AuMatrix4x4& tMo
 				if(part == design->Parts().cend()) continue;
 				const LegacyDoorInfo info(**part);
 				const int deckDelta = int(std::floor((sloc.z - door->OpLoc1().z + .05) / 8));
-				if(info.type < 0 || (deckDelta != 0 && deckDelta != -1) || LegacyDoorDistance2(*door, sloc) > 36) continue;
+				if(info.type < 0 || (deckDelta != 0 && deckDelta != -1)
+					|| LegacyDoorDistance2(*door, sloc) > LegacyDoorReachDistance2(info)) continue;
 				AuQuad panel;
 				if(info.IsHatch())
 				{

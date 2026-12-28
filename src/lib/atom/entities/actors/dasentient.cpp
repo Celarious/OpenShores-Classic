@@ -4202,8 +4202,23 @@ void DaSentient::MoveInsideCapsule(DaCapsule* ship, bool isCrew)
 		bool isLadder = m_AIScRoute->FirstIsLadder();
 		quint16 liftId = m_AIScRoute->FirstLiftId();
 		QString liftStop = m_AIScRoute->FirstLiftStop();
+		const bool legacyWallStuck = sc && sc->IsLegacyDebug() && !IsLadderPose() && !isLadder && !liftId
+			&& MoveResult() == CT_HitParent && m_AIStrategyTime.elapsed() > 2000;
 
 		m_SentientLock.unlock();
+
+		if(legacyWallStuck && (!doorId || ship->IsDoorOpen(doorId)))
+		{
+			// If a wall jamb or peer bump pushed a legacy NPC onto the wrong side
+			// of a wall after a waypoint was consumed, replan from its current cell.
+			m_SentientLock.lockForWrite();
+			if(m_AIScRoute)
+				m_AIScRoute->clear();
+			m_AIStrategyTime.restart();
+			m_SentientLock.unlock();
+			ThinkSoon();
+			return;
+		}
 
 		// Select the appropriate pose and head tilt.
 		AuPose pose;
@@ -4281,10 +4296,13 @@ void DaSentient::MoveInsideCapsule(DaCapsule* ship, bool isCrew)
 		}
 		else
 		{
+			const bool legacyShip = sc && sc->IsLegacyDebug();
 			// I am not climbing a ladder, or at least I no longer want to be climbing a ladder.
 			// Limit my movement to end at the next route waypoint.
+			// Legacy walking waypoints use fixed mid-deck height, so match 2016's
+			// MoveInsideShip (18038df60) by using 2D horizontal distance.
 			m_SentientLock.lockForWrite();
-			m_MoveDistLimit = moveVec.Length();					// distance to the next waypoint in my route
+			m_MoveDistLimit = legacyShip ? float(moveVec.Length_2D()) : float(moveVec.Length());	// distance to the next waypoint in my route
 			float mdl = m_MoveDistLimit;
 			m_SentientLock.unlock();
 
@@ -4305,26 +4323,27 @@ void DaSentient::MoveInsideCapsule(DaCapsule* ship, bool isCrew)
 			if(!IsInSpacecraft())
 				return;											// I moved outside the spaceship?
 
+			const float doorOpenDist = (legacyShip && !isLadder && doorId && sc->IsDoorOnWall(doorId))
+				? 7.f : float(FeetPerMeter());
+			if(doorId && mdl < doorOpenDist && !ship->IsDoorOpen(doorId))
+			{
+				// Crew hatches can be locked. Hull hatches are never locked from the inside. Other hatches can't be locked.
+				if(isCrew || !ship->CrewDoorLocked(doorId))
+					ship->OpenDoor(doorId);
+				else
+				{
+					// Hatch won't open so give up.
+					pose = AuPose::Stand;						// Get off the ladder.
+					headTilt = 0;
+					m_SentientLock.lockForWrite();
+					m_AIScRoute->clear();					// Door won't open so force recheck of path next time around.
+					m_SentientLock.unlock();
+				}
+			}
+
 			if(mdl < FeetPerMeter())
 			{
 				// Almost at my destination.
-				// Open the door that is there, if any.
-				if(doorId && !ship->IsDoorOpen(doorId))
-				{
-					// Crew hatches can be locked. Hull hatches are never locked from the inside. Other hatches can't be locked.
-					if(isCrew || !ship->CrewDoorLocked(doorId))
-						ship->OpenDoor(doorId);
-					else
-					{
-						// Hatch won't open so give up.
-						pose = AuPose::Stand;						// Get off the ladder.
-						headTilt = 0;
-						m_SentientLock.lockForWrite();
-						m_AIScRoute->clear();					// Door won't open so force recheck of path next time around.
-						m_SentientLock.unlock();
-					}
-				}
-
 				// Move the lift to the next stop.
 				if(sc && liftId && CapsuleRoomId() == liftId && !liftStop.isEmpty())
 				{
@@ -4363,7 +4382,7 @@ void DaSentient::MoveInsideCapsule(DaCapsule* ship, bool isCrew)
 			// Grab the ladder that is there, if any.
 			if(isLadder && !IsLadderPose() && GrabLadderOnMyShipAt(routeLoc))
 				pose = CurrentGeneralPose();	// Close enough to grab the ladder.
-			else if(sc && sc->IsLegacyDebug() && !isLadder && !IsLadderPose()
+			else if(legacyShip && !isLadder && !IsLadderPose()
 				&& (IsInGravityWell() || !IsInGravity())
 				&& std::max(std::abs(moveVec.x), std::abs(moveVec.y)) < AuLegacyShip::CoordinateSpacing / 2
 				&& std::abs(moveVec.z) > .1)
@@ -4373,7 +4392,7 @@ void DaSentient::MoveInsideCapsule(DaCapsule* ship, bool isCrew)
 				headTilt = moveVec.z > 0 ? PI / 2 : -PI / 2;
 				pose = AuPose::StandWalk;
 				m_SentientLock.lockForWrite();
-				m_MoveDistLimit = std::min(m_MoveDistLimit, float(FeetPerMeter()));
+				m_MoveDistLimit = std::min(float(moveVec.Length()), float(FeetPerMeter()));
 				m_SentientLock.unlock();
 				// Vertical travel has no heading. Preserve the current facing
 				// instead of turning toward an arbitrary atan2(0,0) result.

@@ -36,6 +36,7 @@
 #include "audesignerparts.h"
 #include "audesignerview.h"
 #include "audesignertexturewrap.h"
+#include "audialog.h"
 #include "audocktitle.h"
 #include "auempirecitizens.h"
 #include "augameselect.h"
@@ -66,7 +67,6 @@
 #include "AuMsgDialog.h"
 #include "auordnancetransfer.h"
 #include "auplayersonline.h"
-#include "ausolodesignerdlg.h"
 #include "auscexchange.h"
 #include "auscpreviewinit.h"
 #include "ausetcontrols.h"
@@ -96,6 +96,7 @@
 #include <QDockWidget>
 #include <QGridLayout>
 #include <QInputDialog>
+#include <QLabel>
 #include <QLayout>
 #include <QMenu>
 #include <QMenuBar>
@@ -107,6 +108,7 @@
 #include <QScopedValueRollback>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
 #include <QUrl>
 
 //-+---+---+---+---+---+---+---+---+---|---+---+---+---+---+---+-==+---+---+---|---+---+---+---+---+---+---+---+---+---+---+---+---|
@@ -6049,68 +6051,87 @@ void AuDesignerFrame::LaunchDesigner()
 	if(m_View || m_LegacyDesigner || !m_Intro || auApp->RunState() != AuApp::NotLoggedIn)
 		return;
 
-	QMessageBox choice(QMessageBox::Question, tr("Choose Designer"),
-		tr("Choose a designer:"),
-		QMessageBox::NoButton, this);
-	QPushButton* modern = choice.addButton(tr("Modern Designer"), QMessageBox::AcceptRole);
-	QPushButton* spacecraft = choice.addButton(tr("Old Spacecraft Designer"), QMessageBox::ActionRole);
-	QPushButton* building = choice.addButton(tr("Old Building Designer"), QMessageBox::ActionRole);
-	choice.addButton(QMessageBox::Cancel);
-	choice.setDefaultButton(modern);
-	choice.exec();
+	AuDialog choice(this);
+	choice.setAuDlgTitle(tr("Choose Designer"));
+	choice.setAuDlgIcon(QIcon(":data/c_DesignDisk.png"));
+
+	QLabel* prompt = new QLabel(tr("Choose a designer:"), &choice);
+	prompt->setAlignment(Qt::AlignHCenter);
+
+	const QString buttonStyle = QStringLiteral(
+		"QToolButton { border: 1px solid #4080c0; }"
+		"QToolButton:hover { border-image: none; border: 1px solid #f3c800; }");
+	auto makeDesignerButton = [&choice, &buttonStyle](const QString& text, const QString& iconPath) -> QToolButton* {
+		QToolButton* btn = new QToolButton(&choice);
+		btn->setAccessibleName(text);
+		btn->setStyleSheet(buttonStyle);
+
+		QLabel* iconLabel = new QLabel(btn);
+		iconLabel->setPixmap(QPixmap(iconPath));
+		iconLabel->setAlignment(Qt::AlignCenter);
+		iconLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
+		iconLabel->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
+
+		QLabel* textLabel = new QLabel(text, btn);
+		textLabel->setAlignment(Qt::AlignCenter);
+		textLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
+		textLabel->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
+
+		QVBoxLayout* inner = new QVBoxLayout(btn);
+		inner->setContentsMargins(12, 12, 12, 12);
+		inner->setSpacing(10);
+		inner->addStretch();
+		inner->addWidget(iconLabel, 0, Qt::AlignHCenter);
+		inner->addWidget(textLabel, 0, Qt::AlignHCenter);
+		inner->addStretch();
+		return btn;
+	};
+
+	QToolButton* spacecraft = makeDesignerButton(tr("Spacecraft designer"), QStringLiteral(":data/bSpacecraftFactory.png"));
+	QToolButton* building = makeDesignerButton(tr("Building designer"), QStringLiteral(":data/bHouse.png"));
+
+	const int buttonSize = qMax(160, qMax(spacecraft->sizeHint().width(), building->sizeHint().width()) + 16);
+	spacecraft->setFixedSize(buttonSize, buttonSize);
+	building->setFixedSize(buttonSize, buttonSize);
+
+	int selected = 0; // 1 = spacecraft, 2 = building
+	connect(spacecraft, &QToolButton::clicked, &choice, [&choice, &selected]() {
+		selected = 1;
+		choice.accept();
+	});
+	connect(building, &QToolButton::clicked, &choice, [&choice, &selected]() {
+		selected = 2;
+		choice.accept();
+	});
+
+	QPushButton* cancel = new QPushButton(tr("Cancel"), &choice);
+	connect(cancel, &QPushButton::clicked, &choice, &QDialog::reject);
+
+	QHBoxLayout* buttonRow = new QHBoxLayout;
+	buttonRow->setSpacing(12);
+	buttonRow->addWidget(spacecraft);
+	buttonRow->addWidget(building);
+
+	QHBoxLayout* footerRow = new QHBoxLayout;
+	footerRow->addStretch();
+	footerRow->addWidget(cancel);
+
+	QVBoxLayout* layout = new QVBoxLayout;
+	layout->setContentsMargins(12, 10, 12, 10);
+	layout->setSpacing(12);
+	layout->addWidget(prompt);
+	layout->addLayout(buttonRow);
+	layout->addLayout(footerRow);
+	choice.setAuDlgLayout(layout);
+
+	if(ExecDialog(choice) != QDialog::Accepted || selected == 0)
+		return;
 
 	// The selection dialog runs an event loop; login may have progressed meanwhile.
 	if(m_View || m_LegacyDesigner || !m_Intro || auApp->RunState() != AuApp::NotLoggedIn)
 		return;
-	if(choice.clickedButton() == spacecraft || choice.clickedButton() == building)
-	{
-		LaunchLegacyDesigner(choice.clickedButton() == building);
-		return;
-	}
-	if(choice.clickedButton() != modern)
-		return;
 
-	// We can't show the designer until the basic game data has been loaded. It is stored in a local cache file whenever
-	// the player logs into the server farm.
-	DgData& gd = g_Au.LockDataForWrite();
-	int result = gd.LoadBasicGameData();
-	g_Au.UnlockData();
-	switch(result)
-	{
-	case 0:
-		break;	// Good result.
-	case 1:
-		{
-			QString msg = tr("The file <b>%1/Programs/GD</b> is missing. "
-					"Run the <i>Shores of Hazeron Launcher</i> to restore the file. "
-					"Then try again.").arg(g_Au.ApplicationName());
-			QMessageBox::warning(this, g_Au.ApplicationName(), msg);
-		}
-		return;
-	case 2:
-		{
-			QString msg = tr("The file <b>%1/Programs/GD</b> exists but it could not be opened. "
-					"Run the <i>Shores of Hazeron Launcher</i> to repair the file. "
-					"This is probably a file permission problem so you may need to manually delete the file. "
-					"Then try again.").arg(g_Au.ApplicationName());
-			QMessageBox::warning(this, g_Au.ApplicationName(), msg);
-		}
-		return;
-	case 3:
-		{
-			QString msg = tr("The file <b>%1/Programs/GD</b> is broken or obsolete. "
-					"Run the <i>Shores of Hazeron Launcher</i> to repair the file. "
-					"Then try again.").arg(g_Au.ApplicationName());
-			QMessageBox::warning(this, g_Au.ApplicationName(), msg);
-		}
-		return;
-	}
-
-	AuSoloDesignerDlg dlg(this);
-	if(dlg.exec() != QDialog::Accepted)
-		return;
-	auApp->SetDefaultHuman(dlg.Name(), dlg.Handedness(), dlg.Gender(), dlg.DNA());
-	auApp->SetRunState(AuApp::Designer);
+	LaunchLegacyDesigner(selected == 2);
 }
 
 void AuDesignerFrame::OpenLegacyDesign(const QString& fileName)

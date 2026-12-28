@@ -619,16 +619,22 @@ struct WallSpan
 	quint32 detailId;
 };
 
-using DetailGrid = QHash<quint32, QVector<Detail>>;
+struct WallDetail
+{
+	Detail detail;
+	int order;
+};
+
+using DetailGrid = QHash<quint32, QVector<WallDetail>>;
 
 QVector<WallSpan> WallSpans(const Edge& edge, bool exterior, const DetailGrid& details)
 {
 	const QPointF a = PlanPoint(edge.a), b = PlanPoint(edge.b), direction = Unit(b - a);
 	const double length = Length(b - a);
-	struct Opening { double start; double end; int type; quint32 id; };
+	struct Opening { double start; double end; double center; int type; quint32 id; int order; };
 	QVector<Opening> openings;
 	QVector<double> cuts = {0, length};
-	QVector<Detail> candidates;
+	QVector<WallDetail> candidates;
 	QPoint cursor = edge.a;
 	const QPoint step((edge.b.x() > cursor.x()) - (edge.b.x() < cursor.x()),
 		(edge.b.y() > cursor.y()) - (edge.b.y() < cursor.y()));
@@ -638,8 +644,9 @@ QVector<WallSpan> WallSpans(const Edge& edge, bool exterior, const DetailGrid& d
 		if(at != details.constEnd()) candidates += at.value();
 		cursor += step;
 	}
-	for(const Detail& detail : candidates)
+	for(const WallDetail& candidate : candidates)
 	{
+		const Detail& detail = candidate.detail;
 		const int type = detail.detailType;
 		if(exterior ? type != 3 && type != 9 && type != 50 && !IsSideTurret(type)
 			: type != 5 && type != 49 && type != 50 && type != 53 && type != 54 && type != 55 && type != 56) continue;
@@ -652,13 +659,41 @@ QVector<WallSpan> WallSpans(const Edge& edge, bool exterior, const DetailGrid& d
 		else if(!exterior && type >= 53) { start = 0; end = length; }
 		start = std::max(0.0, start); end = std::min(length, end);
 		if(end - start <= Epsilon) continue;
-		openings.append({start, end, type, detail.detailId}); cuts.append(start); cuts.append(end);
+		openings.append({start, end, at, type, detail.detailId, candidate.order});
+	}
+	// Resolve overlapping openings (e.g., duplicate large doors on one wall) in
+	// design.details order independently of edge direction, matching ExtractOpenings.
+	std::sort(openings.begin(), openings.end(),
+		[](const Opening& first, const Opening& second) { return first.order < second.order; });
+	// Split overlapping adjacent regular doors symmetrically at their midpoint
+	// so both sides of a shared partition produce matching non-overlapping
+	// door panels and collision barriers.
+	const auto isRegularDoor = [](int type) { return type == 5 || type == 49 || type == 50; };
+	for(int i = 0; i < openings.size(); ++i)
+	{
+		if(!isRegularDoor(openings.at(i).type)) continue;
+		for(int j = i + 1; j < openings.size(); ++j)
+		{
+			if(!isRegularDoor(openings.at(j).type)) continue;
+			Opening& first = openings[i].center <= openings[j].center ? openings[i] : openings[j];
+			Opening& second = openings[i].center <= openings[j].center ? openings[j] : openings[i];
+			if(first.end <= second.start) continue;
+			const double midpoint = (first.center + second.center) / 2.0;
+			first.end = std::min(first.end, midpoint);
+			second.start = std::max(second.start, midpoint);
+		}
+	}
+	for(int i = openings.size() - 1; i >= 0; --i)
+	{
+		if(openings.at(i).end - openings.at(i).start <= Epsilon) openings.removeAt(i);
+		else { cuts.append(openings.at(i).start); cuts.append(openings.at(i).end); }
 	}
 	std::sort(cuts.begin(), cuts.end());
 	cuts.erase(std::unique(cuts.begin(), cuts.end()), cuts.end());
 	QVector<WallSpan> spans;
 	for(int i = 1; i < cuts.size(); ++i)
 	{
+		if(cuts.at(i) - cuts.at(i - 1) <= Epsilon) continue;
 		const double middle = (cuts.at(i - 1) + cuts.at(i)) / 2;
 		WallSpan span = {a + direction * cuts.at(i - 1), a + direction * cuts.at(i), edge.tag, 0, 0, 0};
 		for(const Opening& opening : openings)
@@ -804,8 +839,9 @@ void DeckSurfaces(Builder& out, const Raster& raster, int deck, int armor, const
 	}
 	DetailGrid wallDetails;
 	QSet<quint32> wallPositions;
-	for(const Detail& detail : details)
+	for(int index = 0; index < details.size(); ++index)
 	{
+		const Detail& detail = details.at(index);
 		const int type = detail.detailType;
 		if(detail.deck != deck || (type != 3 && type != 5 && type != 9 && type != 49 && type != 50
 			&& type != 53 && type != 54 && type != 55 && type != 56 && !IsSideTurret(type))) continue;
@@ -815,7 +851,7 @@ void DeckSurfaces(Builder& out, const Raster& raster, int deck, int armor, const
 		const QPointF p = DecodePoint(detail.packedXY);
 		const QPoint grid(int(std::round(p.x() / RasterSpacing)) + RasterOrigin,
 			int(std::round(p.y() / RasterSpacing)) + RasterOrigin);
-		wallDetails[PointKey(grid)].append(detail);
+		wallDetails[PointKey(grid)].append({detail, index});
 	}
 	QHash<quint32, QVector<Hatch>> hatchCells;
 	const QVector<Hatch> noHatches;

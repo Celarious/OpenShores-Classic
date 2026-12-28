@@ -249,6 +249,18 @@ bool Graph::Build(const Design& design, QString& error,
 			if(m_Building && deck > m_MaximumDeck && !(opening.flags & 8)) continue;
 			const QPoint first = Grid(opening.first), second = Grid(opening.second);
 			const QPoint center = Grid(opening.center);
+			quint8 wallAxis = 0;
+			if(opening.cellType == 3 || opening.cellType == 4)
+			{
+				const double adx = opening.second.x() - opening.first.x();
+				const double ady = opening.second.y() - opening.first.y();
+				if(std::abs(adx) > 1e-5 || std::abs(ady) > 1e-5)
+				{
+					if(std::abs(ady) <= 1e-5) wallAxis = 1;
+					else if(std::abs(adx) <= 1e-5) wallAxis = 2;
+					else wallAxis = adx * ady > 0 ? 3 : 4;
+				}
+			}
 			if(opening.cellType == 6 || opening.cellType == 7)
 			{
 				const auto lower = m_Cells.constFind(Key(center.x(), center.y(), deck - 1));
@@ -260,6 +272,7 @@ bool Graph::Build(const Design& design, QString& error,
 				const quint32 key = Key(x, y, deck);
 				Cell& cell = m_Cells[key];
 				cell.type = quint8(opening.cellType); cell.flags = opening.flags;
+				cell.wallAxis = wallAxis;
 				cell.doorDetailId = opening.flags & 32 ? opening.detailId : 0;
 				cell.room1 = opening.room1; cell.room2 = opening.room2;
 				cell.doorIndex = opening.doorIndex;
@@ -987,6 +1000,18 @@ bool Graph::Route(AuScRoute& route, const AuPoint& fromAuthor, const AuPoint& to
 			return a.cost != b.cost ? a.cost > b.cost : a.order > b.order;
 		}
 	};
+	auto perpendicularDoorStep = [](quint8 axis, const Direction& d)
+	{
+		if(d.deck) return true;
+		switch(axis)
+		{
+		case 1: return d.x == 0 && d.y != 0;
+		case 2: return d.x != 0 && d.y == 0;
+		case 3: return d.x * d.y < 0;
+		case 4: return d.x * d.y > 0;
+		default: return true;
+		}
+	};
 	const int infinity = std::numeric_limits<int>::max();
 	QVector<int> costs, predecessors;
 	int destination = -1;
@@ -1041,7 +1066,13 @@ bool Graph::Route(AuScRoute& route, const AuPoint& fromAuthor, const AuPoint& to
 					if(slot && (!m_PortalFootprint.contains(neighbor.key()) || neighbor->room2 != room)) continue;
 					if(hasGravity && !StepOk(cell.flags, neighbor->flags, d.deck)) continue;
 					if(avoidStairs && (neighbor->flags & 0xff00) && !(cell.flags & 0xff00)) continue;
-					add(neighbor->index * 2 + slot, next.cost + directionCost(d) + moveCost(neighbor->type), next.state);
+					// Prefer entering and exiting wall doors perpendicularly so NPCs
+					// line up with the opening instead of cutting across wall jambs
+					// or corner doors. Remain soft so obstructed layouts stay reachable.
+					int doorAnglePenalty = 0;
+					if(cell.wallAxis && !perpendicularDoorStep(cell.wallAxis, d)) doorAnglePenalty += 25;
+					if(neighbor->wallAxis && !perpendicularDoorStep(neighbor->wallAxis, d)) doorAnglePenalty += 25;
+					add(neighbor->index * 2 + slot, next.cost + directionCost(d) + moveCost(neighbor->type) + doorAnglePenalty, next.state);
 				}
 		}
 		return false;

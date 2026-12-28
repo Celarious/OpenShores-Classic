@@ -86,6 +86,7 @@ private:
 		quint16 room2 = 0;
 		quint8 type = 0;
 		quint8 stairs = 0;
+		quint8 wallAxis = 0;
 		quint32 doorDetailId = 0;
 		qint16 doorIndex = -1;
 		qint32 holeIndex = -1, railingIndex = -1;
