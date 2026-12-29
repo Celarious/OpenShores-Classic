@@ -171,7 +171,7 @@ static const ButtonText Buttons[] =
 	{88, 0, "Vehicle Factory",
 		"", 328105},
 	{127, 0, "Observatory",
-		"Provides information about the stars and planets.", 328118},
+		"Provides information about the stars and planets. Also surveys the system if an airport terminal is present.", 328118},
 	{1, 0, "Town Square",
 		"Establishes a city.<br>%1 Creates the primary flag of the city.<br>%1 Establishes a garrison troop contingent for the city of 5 troops. A city cannot garrison more than 1/7 of its population.<br>%1 Conscripts troops from the population to fill the garrison.<br>%1 Supplies unassigned troops to empire spacecraft and vehicles when they board troops.", 328192},
 	{123, 0, "Capitol",

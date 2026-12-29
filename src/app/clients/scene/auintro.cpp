@@ -135,7 +135,7 @@ namespace
 				g_Au.Settings().writeEntry("Settings/ShowFPS", on);
 			});
 
-		addSetting(AuIntro::tr("Use classic loading animation"),
+		addSetting(AuIntro::tr("Use old limbo (classic loading animation)"),
 			AuIntro::tr("<html>Use the classic star animation during loading and warp travel.<br>"
 				"Uncheck to use the modern tunnel animation. Wormhole travel keeps its own animation.<br>"
 				"Changes take effect immediately.</html>"),
@@ -143,7 +143,7 @@ namespace
 			[](bool on) { g_Au.SetUseClassicLoadingAnimation(on); });
 
 		addSetting(AuIntro::tr("Old sidebar"),
-			AuIntro::tr("<html>Use the traditional vertical sidebar with small icons.<br>"
+			AuIntro::tr("<html>Use the 2011 vertical sidebar with small icons.<br>"
 				"The fading on-screen buttons are hidden and disabled while this is checked.<br>"
 				"Changes take effect immediately.</html>"),
 			g_AuClient.OldSidebar(),
@@ -151,7 +151,7 @@ namespace
 
 		addSetting(AuIntro::tr("New Trees (Experimental)"),
 			AuIntro::tr("<html><p><b>New Trees (Experimental)</b><br>"
-				"Restart the client to apply changes.</p></html>"),
+				"Restart is required to apply changes!</p></html>"),
 			g_Au.Settings().readBoolEntry(AuGlobal::NewFloraKey(), false),
 			[](bool on) { g_Au.SetNewFlora(on); });
 

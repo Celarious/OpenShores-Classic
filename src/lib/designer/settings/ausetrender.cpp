@@ -168,7 +168,7 @@ AuSetRender::AuSetRender(bool glContextOk, QWidget *parent) : QWidget(parent)
 			"Changes take effect immediately.</html>"));
 	connect(crosshairSmoothing, SIGNAL(stateChanged(int)), SLOT(SetCrosshairSmoothing(int)));
 
-	QCheckBox* classicLoadingAnimation = new QCheckBox(tr("Use classic loading animation"));
+	QCheckBox* classicLoadingAnimation = new QCheckBox(tr("Use old limbo (classic loading animation)"));
 	classicLoadingAnimation->setChecked(g_Au.UseClassicLoadingAnimation());
 	classicLoadingAnimation->setToolTip(tr("<html>Use the classic star animation during loading and warp travel.<br>"
 			"Uncheck to use the modern tunnel animation. Wormhole travel keeps its own animation.<br>"
