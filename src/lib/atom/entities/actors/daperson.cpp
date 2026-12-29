@@ -1880,7 +1880,12 @@ void DaPerson::RenderScene(const AuMatrix4x4& projection, const AuMatrix4x4& far
 			g = .1f;
 			b = .1f;
 		}
-		ari.RenderNumber(framesActual, -0.5f*bscalex, 0.965f, .025f, 2,0, r,g,b,1);
+		const QRect rcClient = ari.glw->rect();
+		int xpix = rcClient.width() / 2 * (1.0 + (-0.5f * bscalex) * windowAspect);
+		int ypix = rcClient.height() / 2 * (1.0 - 0.99f);
+		QColor tcol;
+		tcol.setRgbF(r, g, b, 1.0f);
+		ari.RenderText(xpix, ypix, QString("FPS: %1").arg(framesActual), tcol, Qt::AlignRight | Qt::AlignTop | Qt::TextSingleLine);
 	}
 
 	if(ari.m_ShowHUD && (g_Au.m_DebugSwitches & 0x00000002))
