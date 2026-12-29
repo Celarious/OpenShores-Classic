@@ -200,6 +200,10 @@ bool TransporterPadsActive(const DaAtom& source, const AuMatrix4x4& padFrame, co
 // to restore the original placement spacing. Shared by server and client preview.
 const double RoadBuildingPlacementClearanceFeet = 5.0;
 
+// Buffer beyond another road's paved surface within which a normal road's
+// street light is omitted at intersections (feet). Covers the 1.25 ft shade rim.
+const double RoadStreetLightClearanceFeet = 2.0;
+
 // Keep CPU preparation from occupying every core used by movement/networking.
 // Graphics retain their existing pool; collision jobs never wait for graphics.
 QThreadPool& CityCollisionPool()
@@ -1884,6 +1888,19 @@ struct DaLegacyCity::Runtime
 				roadFixtureHeight=[this,world,placement,dev](const QVector3D& p) {
 					using AuLegacyBd::Geometry::RoadFixtureGround;
 					AuGlobeLL ll; if(!world->LLOfLoc(ll,placement.Project(Point(p)))) return RoadFixtureGround(p.z(),p.z());
+					if(!dev.roadSlab)
+					{
+						const AuGlobeLLF fixtureLL = ll.ToLLF();
+						for(int index : NearbySites(*world, ll))
+						{
+							const Site& other = sites.at(index);
+							if(other.state.id == dev.id || other.state.industryId != 2
+								|| other.state.demolished || other.state.IsDestroyed()
+								|| other.state.IsLandscaper()) continue;
+							if(RoadContains(*world, other.state, other.roadStart, other.roadEnd, fixtureLL, RoadStreetLightClearanceFeet))
+								return RoadFixtureGround(p.z(), p.z(), true);
+						}
+					}
 					WORLDTEX_TYPE pavement=WORLDTEX_Count; AuTime newest;
 					double altitude=world->VirginTerrainAltitudeMSL(ll,pavement,newest);
 					int leveled=0,grass=0; bool rocks=false,shrubs=false,trees=false;

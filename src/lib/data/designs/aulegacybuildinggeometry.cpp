@@ -1666,6 +1666,7 @@ Mesh BuildProcedural(const AuLegacyCity::Development& dev, const RoadFixtureHeig
 					// road grade. Move each complete fixture and its light together.
 					const RoadFixtureGround ground=roadFixtureHeight
 						? roadFixtureHeight(QVector3D(base.x(),base.y(),grade)) : RoadFixtureGround(grade,grade);
+					if(ground.skip) continue;
 					const float altitude=float(ground.altitude);
 					const float foundationDepth=float(std::max(0.0,ground.altitude-ground.foundationAltitude));
 					const int firstBatch=out.mesh.batches.size();

@@ -115,7 +115,9 @@ AUDATA_DLL bool HasGlassAt(const Design& design, int deck, const QPointF& locati
 struct RoadFixtureGround
 {
 	double altitude, foundationAltitude; // Feet relative to the road site's MSL.
-	RoadFixtureGround(double height, double foundation) : altitude(height), foundationAltitude(foundation) {}
+	bool skip;
+	RoadFixtureGround(double height, double foundation, bool skipFixture = false)
+		: altitude(height), foundationAltitude(foundation), skip(skipFixture) {}
 };
 // Sample fixture height and the bottom of a buried fixture support.
 // Terrain triangles can cut below the point sample near a leveled site's edge.
