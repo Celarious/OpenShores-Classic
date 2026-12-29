@@ -464,15 +464,59 @@ void DtChatChannel::ReadLegacyCityPacket(const QByteArray& payload)
 		}
 	}
 	else if(!IsGameplay(request.action) && !LegacyScAuthorized(true)) reply.message = tr("Enable architect or programmer powers to use Legacy city test tools.");
-	else if(m_LastLegacyCityRequest.isValid() && m_LastLegacyCityRequest.elapsed() < 200)
-	{
-		// A harmless transport retry must not switch off automatic site work.
-		reply.accepted = request.action == Contribute;
-	}
 	else
 	{
-		m_LastLegacyCityRequest.restart();
-		if(IsGameplay(request.action)) ProcessLegacyConstructionRequest(request, reply);
+		// Keep background read polls and user mutations on separate rate limiters
+		// so periodic UI refreshes cannot drop a manual click. Mutations use a
+		// small token bucket (burst 5, 1 token per 200ms) preserving the 5/s cap.
+		const bool isPoll = request.action == ConstructionList || request.action == EconomyList
+			|| request.action == BankState || request.action == StudioState;
+		const bool isHeavy = request.action == Build || request.action == Extend
+			|| request.action == Demolish || request.action == ClearLand
+			|| request.action == BuySpacecraft || IsStudioEntry(request.action);
+		bool rateLimited = false;
+		if(isPoll)
+		{
+			if(m_LastLegacyCityPoll.isValid() && m_LastLegacyCityPoll.elapsed() < 200)
+				rateLimited = true;
+			else
+				m_LastLegacyCityPoll.restart();
+		}
+		else
+		{
+			const int maxTokens = 5;
+			const qint64 refillMs = 200;
+			if(m_LastLegacyCityAction.isValid())
+			{
+				const qint64 elapsed = m_LastLegacyCityAction.elapsed();
+				if(elapsed >= refillMs)
+				{
+					const qint64 gained = elapsed / refillMs;
+					m_LegacyCityActionTokens = int(qMin<qint64>(maxTokens, m_LegacyCityActionTokens + gained));
+					m_LastLegacyCityAction.restart();
+				}
+			}
+			else
+			{
+				m_LegacyCityActionTokens = maxTokens;
+				m_LastLegacyCityAction.restart();
+			}
+			const int cost = isHeavy ? 3 : 1;
+			if(m_LegacyCityActionTokens < cost)
+				rateLimited = true;
+			else
+			{
+				if(m_LegacyCityActionTokens == maxTokens)
+					m_LastLegacyCityAction.restart();
+				m_LegacyCityActionTokens -= cost;
+			}
+		}
+		if(rateLimited)
+		{
+			// A harmless transport retry must not switch off automatic site work.
+			reply.accepted = request.action == Contribute;
+		}
+		else if(IsGameplay(request.action)) ProcessLegacyConstructionRequest(request, reply);
 		else ProcessLegacyCityRequest(request, reply);
 	}
 	const QByteArray response = EncodeReply(reply);

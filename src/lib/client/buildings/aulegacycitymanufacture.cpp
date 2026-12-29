@@ -121,6 +121,15 @@ class AuLegacyManufacturePanel : public QWidget
 					request.minimumTechnology = recipe->minimumTechnology;
 		}
 		request.citizenEnabled = m_Employ->isChecked();
+		if(action == AuLegacyCityProtocol::SetIndustryProcess)
+		{
+			// Optimistically reflect queued selector changes so an immediate
+			// follow-up click (e.g. Recipe -> Employ Citizen) doesn't send stale fields.
+			m_Process.processId = request.manufacturingRecipe;
+			m_Process.minimumTechnology = request.minimumTechnology;
+			m_Process.spacecraftDesign = request.designId;
+			m_Process.enabled = request.citizenEnabled;
+		}
 		m_Send(request);
 	}
 
@@ -221,7 +230,12 @@ public:
 			request.cityId = m_CityId; request.developmentId = m_DevelopmentId;
 			request.processSlot = m_Process.slot; request.manufacturingRecipe = 373;
 			request.designId = dialog.DesignId(); request.minimumTechnology = 0;
-			request.citizenEnabled = m_Employ->isChecked(); m_Send(request);
+			request.citizenEnabled = m_Employ->isChecked();
+			m_Process.processId = request.manufacturingRecipe;
+			m_Process.spacecraftDesign = request.designId;
+			m_Process.minimumTechnology = request.minimumTechnology;
+			m_Process.enabled = request.citizenEnabled;
+			m_Send(request);
 		});
 		connect(m_BuySpacecraft, &QPushButton::clicked, this, [this]() {
 			AuDefaultSpacecraft dialog(this, AuDefaultSpacecraft::LegacyPurchase);
@@ -240,7 +254,19 @@ public:
 		bool hasRecipeChoices, const QVector<quint16>& recipeChoices,
 		const QVector<AuLegacyCityProtocol::Entry>& published, bool preserveSelections = false)
 	{
+		const quint16 preservedRecipe = m_Process.processId;
+		const quint8 preservedMinTech = m_Process.minimumTechnology;
+		const quint32 preservedDesign = m_Process.spacecraftDesign;
+		const bool preservedEnabled = m_Process.enabled;
+		const bool keepQueuedSelection = preserveSelections && m_CityId == cityId && m_DevelopmentId == developmentId;
 		m_Process = process; m_CityId = cityId; m_DevelopmentId = developmentId;
+		if(keepQueuedSelection)
+		{
+			m_Process.processId = preservedRecipe;
+			m_Process.minimumTechnology = preservedMinTech;
+			m_Process.spacecraftDesign = preservedDesign;
+			m_Process.enabled = preservedEnabled;
+		}
 		// A factory's first slot can run either a blueprint or a GD recipe.
 		// Each tab controls only its own kind of work; opening it never changes
 		// the authoritative selection or the materials already applied to it.
@@ -453,7 +479,7 @@ AuLegacyCityManufacture::AuLegacyCityManufacture(QWidget* parent) : QWidget(pare
 	m_SpacecraftPage->installEventFilter(this);
 	m_Timer = new QTimer(this); m_Timer->setInterval(1000);
 	m_Timeout = new QTimer(this); m_Timeout->setSingleShot(true); m_Timeout->setInterval(60000);
-	m_DeferredTimer = new QTimer(this); m_DeferredTimer->setSingleShot(true); m_DeferredTimer->setInterval(250);
+	m_DeferredTimer = new QTimer(this); m_DeferredTimer->setSingleShot(true); m_DeferredTimer->setInterval(50);
 	connect(m_Timer, &QTimer::timeout, this, [this]() {
 		for(auto* panel : m_Panels) if(panel->isVisible()) panel->UpdateCountdown();
 		if(m_SpacecraftPanel->isVisible()) m_SpacecraftPanel->UpdateCountdown();
