@@ -1872,11 +1872,13 @@ void AuApp::ProcessControlInput(const AuId& toAtom, DiControlInputArray& aActive
 
 		aActiveControls.Tx(out);
 
-		// Signal the app to send the control packet for us. We can't call it directly due to the socket;
-		// it doesn't like being touched by other threads.  DHH This is now called by the foreground thread.
+		// Signal the app to send the control packet on its owning thread; QUdpSocket
+		// must only be accessed from the thread that owns it.
 		g_AuClient.ControlPacket(ba);
-		//emit ControlPacketReady();	//DHH AuModel used to emit this to call my SendControlPackets function. Does it need queing?
-		SendControlPackets();
+		if(QThread::currentThread() == thread())
+			SendControlPackets();
+		else
+			QMetaObject::invokeMethod(this, "SendControlPackets", Qt::QueuedConnection);
 	}
 }
 
@@ -2041,8 +2043,8 @@ void AuApp::ConnectUdp()
 	m_SceneUdpSocket.abort();
 	m_SceneUdpSocket.connectToHost(g_Au.SceneServer(), g_Au.ScenePort());
 	m_SceneUdpSocket.waitForConnected(10000);
-	connect(&m_SceneUdpSocket, SIGNAL(readyRead()), SLOT(ReadPendingDatagrams()));
-	connect(&m_SceneUdpSocket, SIGNAL(disconnected()), SLOT(ConnectUdp()));
+	connect(&m_SceneUdpSocket, SIGNAL(readyRead()), SLOT(ReadPendingDatagrams()), Qt::UniqueConnection);
+	connect(&m_SceneUdpSocket, SIGNAL(disconnected()), SLOT(ConnectUdp()), Qt::UniqueConnection);
 	if(m_SceneUdpSocket.state() == QAbstractSocket::UnconnectedState)
 	{
 		// The connection attempt failed. The server or the network is probably not up.

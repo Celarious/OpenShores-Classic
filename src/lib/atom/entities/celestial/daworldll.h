@@ -1816,6 +1816,8 @@ public:
 	// Clears the buildings and ambient light maps.
 	void ClearMaps();
 
+	virtual void DeleteDeviceObjects(AuAtomRenderInfo& ari);
+
 	void DestroyCities();
 
 	virtual void EmpireDeleted(quint32 empireId);

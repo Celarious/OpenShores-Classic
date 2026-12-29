@@ -20,13 +20,20 @@
 #include <QFileInfo>
 #include <QMessageBox>
 #include <QSettings>
+#include <QTimer>
 #include "auglobal.h"
 #include "auglsl.h"
 #include <signal.h>
 
+static volatile sig_atomic_t s_PendingSignal = 0;
+
 void SignalHandler(int value)
 {
-	auApp->HandleSignal(value);
+#if !defined(Q_OS_WIN)
+	if(value == SIGPIPE)
+		return;
+#endif
+	s_PendingSignal = value;
 }
 
 int main(int argc, char** argv)
@@ -168,6 +175,17 @@ int main(int argc, char** argv)
 		if(legacySpacecraft)
 			cw.OpenLegacyDesign(legacyShipFile);
 		cw.showNormal();
+
+		QTimer signalTimer;
+		QObject::connect(&signalTimer, &QTimer::timeout, [&a]() {
+			const sig_atomic_t sig = s_PendingSignal;
+			if(sig)
+			{
+				s_PendingSignal = 0;
+				a.HandleSignal(int(sig));
+			}
+		});
+		signalTimer.start(200);
 
 		// Start chuggin'.
 		returnValue = a.exec();

@@ -14505,6 +14505,17 @@ void DaWorldLL::operator<<(QDataStream& in)
 	m_VillageLock.unlock();
 }
 
+void DaWorldLL::DeleteDeviceObjects(AuAtomRenderInfo& ari)
+{
+	for(QHash<int, AuGLVAO>::iterator vi = m_SpriteVAO.begin(); vi != m_SpriteVAO.end(); ++vi)
+	{
+		if(vi.value().VAO())
+			vi.value().DeleteGL();
+	}
+	m_SpriteVAO.clear();
+	DaWorld::DeleteDeviceObjects(ari);
+}
+
 void DaWorldLL::DestroyCities()
 {
 	if(g_Au.IsLegacyGeneration())
