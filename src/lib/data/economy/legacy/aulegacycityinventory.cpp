@@ -143,10 +143,12 @@ quint32 TestFitCityCommodity(const AuLegacyCityCatalogue& catalogue, const AuIte
 bool AddCityCommodity(const AuLegacyCityCatalogue& catalogue, AuItemHash& inventory,
 	const AuItem& item, const StorageCapacities& capacity, bool hasBreathableAtmosphere, quint8 ecologicalRole)
 {
-	if(TestFitCityCommodity(catalogue, inventory, item, capacity, hasBreathableAtmosphere, ecologicalRole) != item.Count()
-		|| !item.Count()) return false;
 	const auto* commodity = catalogue.CommodityForRuntimeId(item.CommodityId());
-	inventory.AddItemLimit(item, commodity->id.value == 3 ? capacity.electricity : capacity.cargo);
+	if(!commodity || !item.Count()) return false;
+	const quint32 fit = TestFitCityCommodity(catalogue, inventory, item, capacity, hasBreathableAtmosphere, ecologicalRole);
+	const bool isElectricity = commodity->id.value == 3;
+	if(!fit || (!isElectricity && fit != item.Count())) return false;
+	inventory.AddItemLimit(item, isElectricity ? capacity.electricity : capacity.cargo);
 	return true;
 }
 }

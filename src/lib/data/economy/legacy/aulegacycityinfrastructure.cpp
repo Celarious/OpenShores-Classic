@@ -47,8 +47,8 @@ StorageCapacities DevelopmentStorage(const AuLegacyCityCatalogue& catalogue,
 	capacity.electricity *= development.completedLevels;
 	capacity.cargo += quint32(buildingTechnology) * capacity.cargo * 5 / 100;
 	capacity.electricity += quint32(buildingTechnology) * capacity.electricity * 5 / 100;
-	capacity.cargo += quint32(ManufacturingSlots(development.industryId, development.completedLevels)) * 10;
-	if(!development.components.isEmpty()) capacity.cargo += 10;
+	capacity.electricity += quint32(ManufacturingSlots(development.industryId, development.completedLevels)) * 10;
+	if(!development.components.isEmpty()) capacity.electricity += 10;
 	return capacity;
 }
 

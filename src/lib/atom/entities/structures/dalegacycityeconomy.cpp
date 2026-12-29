@@ -1042,18 +1042,22 @@ void DaLegacyCity::TockEconomy(qint64 previous, qint64 now)
 	if(reverseWork) { std::reverse(buildings.begin(), buildings.end()); std::reverse(roads.begin(), roads.end()); }
 	QVector<int> sites = reverseWork ? roads : buildings;
 	sites += reverseWork ? buildings : roads;
+	const bool consumePower = previous <= 0 || AuTime(previous).IsNewPeriod(AuTime(now), 2000, Id().GetID());
 	for(const auto index : sites)
 	{
 		auto& dev = state.developments[index];
 		if(dev.demolished) continue;
 		const auto& environment = environments[dev.id];
-		const auto demand = dev.industryId == 2 ? RoadPowerDemand(dev, environment.dark) : BuildingPowerDemand(dev, environment.dark);
-		accounting.powerRequested += demand;
-		if(!ringworld)
+		if(consumePower)
 		{
-			const auto consumed = quint32(inventory.ConsumeCommodity(electricity, demand));
-			if(consumed < demand) powerImports.Import(state, inventory, connections, demand - consumed,
-				CityStorage(*catalogue, state.developments, zone).electricity);
+			const auto demand = dev.industryId == 2 ? RoadPowerDemand(dev, environment.dark) : BuildingPowerDemand(dev, environment.dark);
+			accounting.powerRequested += demand;
+			if(!ringworld)
+			{
+				const auto consumed = quint32(inventory.ConsumeCommodity(electricity, demand));
+				if(consumed < demand) powerImports.Import(state, inventory, connections, demand - consumed,
+					CityStorage(*catalogue, state.developments, zone).electricity);
+			}
 		}
 		const bool canOperate = !dev.IsDestroyed() && (hadPower || needsEnclosure || !environment.dark);
 		// TickDevelopment 0x2d2ef0 finishes the site's existing production
