@@ -1180,12 +1180,13 @@ void DaLegacyCity::TockEconomy(qint64 previous, qint64 now)
 		for(auto& process : production.processes)
 		{
 			if(process.developmentId != dev.id) continue;
-			if(canOperate && available && process.enabled && !process.completeAt
+			const auto* recipe = catalogue->ManufacturingProcess(ManufacturingProcessId(process.processId));
+			const bool powerGeneration = !dev.IsDestroyed() && recipe && recipe->commodity.value == 3;
+			if((canOperate || powerGeneration) && available && process.enabled && !process.completeAt
 				&& process.minimumTechnology <= dev.technology
 				&& (!process.lastWorked || (now - process.lastWorked) / 1000 > 10))
 			{
 				process.lastWorked = now;
-				const auto* recipe = catalogue->ManufacturingProcess(ManufacturingProcessId(process.processId));
 				if(recipe && (ProductionIsCriticalToSurvival(*catalogue, recipe->commodity.value, false) || Motivated(motivation)))
 				{
 					FetchCityProcess(*catalogue, process, production, inventory, accounting, taxes, environment, ringworld);
