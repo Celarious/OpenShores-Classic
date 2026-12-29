@@ -10968,6 +10968,8 @@ void DaWorldRingSection::EnumControlPanels(AuQuadArray &aControlPanels, const Au
 	// Rocks
 	for(QMap<AuResKey, AuGlobeRock>::const_iterator ri = m_Rocks.cbegin(); ri != m_Rocks.cend(); ri++)
 	{
+		if((*ri).m_HideMesh)
+			continue;
 		// Skip resources that are too far away to be reached.
 		AuPoint loc = tModel.Project((*ri).Location());
 		if(loc.Length2() > 20*20)

@@ -261,8 +261,9 @@ public:
 	bool SitePavementEdgeDistance(const DaWorldLL& world, const AuGlobeLL& ll, float& dist) const;
 	// Cached site footprints with a ten-meter buffer; does not restrict movement.
 	bool BlocksWildAnimalSpawn(const DaWorldLL& world, const AuGlobeLL& ll) const;
-	// Visual rock distributions only: retain the procedural resource nodes used
-	// by placement, mining and labor, but clear padded building footprints.
+	// Visual rock distributions only: hide 3D meshes, shadows and forage
+	// hitboxes inside padded building footprints while keeping the entries
+	// available for the top-down mineral overlay.
 	void RemoveInteriorRocks(const DaWorldLL& world, QMap<AuResKey, AuGlobeRock>& rocks) const;
 	void QueryLegacyEnvironment(const DaAtom& actor, const AuPoint& locationWorld,
 		AuQueryEnvironment& result) const;

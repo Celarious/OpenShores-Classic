@@ -308,6 +308,7 @@ void DaWorldLL::RenderRockShadowInstances(AuGLEffects& re, const AuMatrix4x4& mo
 	const double range2 = g_Au.RockViewRangeFt2();
 	for(QMap<AuResKey, AuGlobeRock>::const_iterator gi = m_Rocks.cbegin(); gi != m_Rocks.cend(); ++gi)
 	{
+		if(gi->m_HideMesh) continue;
 		const double reach = 25;
 		const AuPoint pv = model.Project(gi->Location());
 		if(pv.Length2() > range2 || !sp.Asked(pv.x, pv.y, pv.z, reach) || !sp.Reaches(pv.x, pv.y, pv.z, reach))
@@ -331,6 +332,7 @@ void DaWorldLL::RenderRockInstances(AuGLEffects& re, AuGLModelMaker& mm, AuGLSLR
 	for(QMap<AuResKey, AuGlobeRock>::iterator gi = m_Rocks.begin(); gi != m_Rocks.end(); ++gi)
 	{
 		AuGlobeRock& rock = gi.value();
+		if(rock.m_HideMesh) continue;
 		const AuPoint viewPt = model.Project(rock.Location());
 		const float rockAlpha = rock.ViewAlpha(33, viewPt, groundPos, range2, 20, cull);
 		if(rockAlpha <= 0.f || (cull && !frustum.IntersectsSphere(viewPt, 25))) continue;

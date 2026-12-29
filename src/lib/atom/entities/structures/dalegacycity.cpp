@@ -3564,10 +3564,11 @@ void DaLegacyCity::RemoveInteriorRocks(const DaWorldLL& world, QMap<AuResKey, Au
 		world.BuildingConstructionTransform(world.LocOfLL(dev.location, dev.altitudeMSL),
 			dev.facingRadians, nullptr, AuPoint(), placement);
 		const auto inverse = placement.Inverse();
-		for(auto rock = rocks.begin(); rock != rocks.end();)
+		for(auto rock = rocks.begin(); rock != rocks.end(); ++rock)
 		{
+			if(rock->m_HideMesh) continue;
 			const AuPoint point = inverse.Project(rock->Location());
-			if(footprint.contains(QPointF(point.x, point.y))) rock = rocks.erase(rock); else ++rock;
+			if(footprint.contains(QPointF(point.x, point.y))) rock->m_HideMesh = true;
 		}
 	}
 }

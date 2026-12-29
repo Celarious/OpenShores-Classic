@@ -1534,6 +1534,7 @@ public:
 	float								m_GlowG;				// Glow green. (0,0,0) is no glow.
 	float								m_GlowB;				// Glow blue. (0,0,0) is no glow.
 	quint16								m_VAOIndex;				// Index to a VAO, not the actual VAO.
+	bool								m_HideMesh;				// Hide 3D mesh/shadows/foraging while keeping top-down overlay icon.
 private:
 	AuPoint								m_Loc;
 	AuMatrix4x4							m_T;					// World transformation matrix.
@@ -1550,6 +1551,7 @@ public:
 		m_GlowG = 0;
 		m_GlowB = 0;
 		m_VAOIndex = 0;
+		m_HideMesh = false;
 	}
 
 	inline AuGlobeRock(const AuGlobeRock& c)
@@ -1565,6 +1567,7 @@ public:
 		m_Loc = c.m_Loc;
 		m_T = c.m_T;
 		m_VAOIndex = c.m_VAOIndex;
+		m_HideMesh = c.m_HideMesh;
 	}
 
 public:	// Operators
@@ -1581,6 +1584,7 @@ public:	// Operators
 		m_Loc = c.m_Loc;
 		m_T = c.m_T;
 		m_VAOIndex = c.m_VAOIndex;
+		m_HideMesh = c.m_HideMesh;
 		return *this;
 	}
 
