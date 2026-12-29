@@ -45,6 +45,8 @@ using namespace AuLegacyCity;
 
 namespace
 {
+constexpr qint64 PowerConsumptionPeriodMs = 4000;
+
 bool AtHospitalMedic(const DaCreature& doctor, const AuStation& station, quint16 stationId)
 {
 	if(!doctor.IsNormal() || doctor.IsBodyDyingOrDead() || !doctor.IsMedicStationPose()
@@ -1042,7 +1044,7 @@ void DaLegacyCity::TockEconomy(qint64 previous, qint64 now)
 	if(reverseWork) { std::reverse(buildings.begin(), buildings.end()); std::reverse(roads.begin(), roads.end()); }
 	QVector<int> sites = reverseWork ? roads : buildings;
 	sites += reverseWork ? buildings : roads;
-	const bool consumePower = previous <= 0 || AuTime(previous).IsNewPeriod(AuTime(now), 2000, Id().GetID());
+	const bool consumePower = previous <= 0 || AuTime(previous).IsNewPeriod(AuTime(now), PowerConsumptionPeriodMs, Id().GetID());
 	for(const auto index : sites)
 	{
 		auto& dev = state.developments[index];
