@@ -78,41 +78,46 @@ function escapeHtml(string $text): string
 </head>
 <body>
     <main>
-        <div id="playersdiv" class="players-panel">
-            <?php if ($avatars === null): ?>
-                <p class="players-summary">The online list is unavailable. Please try again shortly.</p>
-            <?php elseif (count($avatars) === 0): ?>
-                <p class="players-summary">No avatars are currently online.</p>
-            <?php else: ?>
-                <p class="players-summary"><?= count($avatars) ?> <?= count($avatars) === 1 ? 'avatar is' : 'avatars are' ?> currently online.</p>
-                <ul class="players-list">
-                    <?php foreach ($avatars as $avatar): ?>
-                        <?php
-                        $profileUrl = avatarProfileUrl($avatar);
-                        $flagUrl = avatarFlagUrl($avatar);
-                        ?>
-                        <li class="players-item">
-                            <span class="players-identity">
-                                <?php if ($flagUrl !== null): ?>
-                                    <img class="players-flag" src="<?= escapeHtml($flagUrl) ?>" alt="">
-                                <?php else: ?>
-                                    <span class="players-flag players-flag--empty" aria-hidden="true"></span>
+        <div id="outercontainer">
+            <h1 class="title">Classic Shores</h1>
+            <hr class="title-divider">
+            <?php require __DIR__ . '/navbar.php'; ?>
+            <div id="playersdiv" class="players-panel">
+                <?php if ($avatars === null): ?>
+                    <p class="players-summary">The online list is unavailable. Please try again shortly.</p>
+                <?php elseif (count($avatars) === 0): ?>
+                    <p class="players-summary">No avatars are currently online.</p>
+                <?php else: ?>
+                    <p class="players-summary"><?= count($avatars) ?> <?= count($avatars) === 1 ? 'avatar is' : 'avatars are' ?> currently online.</p>
+                    <ul class="players-list">
+                        <?php foreach ($avatars as $avatar): ?>
+                            <?php
+                            $profileUrl = avatarProfileUrl($avatar);
+                            $flagUrl = avatarFlagUrl($avatar);
+                            ?>
+                            <li class="players-item">
+                                <span class="players-identity">
+                                    <?php if ($flagUrl !== null): ?>
+                                        <img class="players-flag" src="<?= escapeHtml($flagUrl) ?>" alt="">
+                                    <?php else: ?>
+                                        <span class="players-flag players-flag--empty" aria-hidden="true"></span>
+                                    <?php endif; ?>
+                                    <?php if ($profileUrl !== null): ?>
+                                        <a class="players-name" href="<?= escapeHtml($profileUrl) ?>"><?= escapeHtml($avatar->name) ?></a>
+                                    <?php else: ?>
+                                        <span class="players-name"><?= escapeHtml($avatar->name) ?></span>
+                                    <?php endif; ?>
+                                </span>
+                                <?php if ($avatar->afk): ?>
+                                    <span class="players-badge players-badge--afk">AFK</span>
                                 <?php endif; ?>
-                                <?php if ($profileUrl !== null): ?>
-                                    <a class="players-name" href="<?= escapeHtml($profileUrl) ?>"><?= escapeHtml($avatar->name) ?></a>
-                                <?php else: ?>
-                                    <span class="players-name"><?= escapeHtml($avatar->name) ?></span>
-                                <?php endif; ?>
-                            </span>
-                            <?php if ($avatar->afk): ?>
-                                <span class="players-badge players-badge--afk">AFK</span>
-                            <?php endif; ?>
-                        </li>
-                    <?php endforeach; ?>
-                </ul>
-            <?php endif; ?>
-            <p class="players-hint">Click name to visit avatar page &middot; Refresh to check again</p>
-            <p class="players-nav"><a href="/">Home</a> &middot; <a href="/avatars">All avatars</a></p>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                <?php endif; ?>
+                <p class="players-hint">Click name to visit avatar page &middot; Refresh to check again</p>
+                <p class="players-nav"><a href="/">Home</a> &middot; <a href="/avatars">All avatars</a></p>
+            </div>
         </div>
     </main>
 </body>

@@ -51,7 +51,7 @@ $maxChatMessages = ($maxChatRaw !== '' && ctype_digit($maxChatRaw) && (int)$maxC
                                 <a class="status-pill" href="/status" data-service="scene"><span class="status-dot"></span>Scene</a>
                             </div>
                             <div class="status-box-actions">
-                                <a id="status-bar-players" class="status-bar-link" href="/playerson.php">Avatars online</a>
+                                <a id="status-bar-players" class="status-bar-link" href="/playerson">Avatars online</a>
                             </div>
                         </div>
                     </div>
