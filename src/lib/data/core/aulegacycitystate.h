@@ -72,6 +72,10 @@ struct Development
 		return industryId == 2 && (constructionProcessId == 5 || constructionProcessId == 74
 			|| constructionProcessId == 80 || constructionProcessId == 81);
 	}
+	bool IsCompletedRoadSlab() const
+	{
+		return industryId == 2 && roadSlab && !IsLandscaper() && completedLevels && !demolished;
+	}
 };
 
 struct Flag

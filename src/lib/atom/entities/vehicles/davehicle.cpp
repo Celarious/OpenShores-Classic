@@ -2289,8 +2289,7 @@ bool DaVehicle::LegacyDecaySheltered() const
 	const AuLegacyCity::State state = city->Snapshot();
 	for(const AuLegacyCity::Development& development : state.developments)
 		if(development.id == developmentId)
-			return !development.demolished && development.completedLevels
-				&& development.industryId == 2 && development.roadSlab;
+			return development.IsCompletedRoadSlab();
 	return false;
 }
 

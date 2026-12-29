@@ -138,8 +138,7 @@ qint32 SpacecraftProductionBatch::Apply(ProductionProcess& process, const Produc
 		{
 			if(candidate.slab && std::none_of(state.developments.cbegin(), state.developments.cend(),
 				[&candidate](const Development& development) {
-					return development.id == candidate.slab && development.industryId == 2 && development.roadSlab
-						&& development.completedLevels && !development.demolished;
+					return development.id == candidate.slab && development.IsCompletedRoadSlab();
 				})) continue;
 			bool blocked = false;
 			for(const int previous : m_Data->applied)
@@ -350,8 +349,7 @@ bool PrepareSpacecraftProduction(DaLegacyCity& city, DaWorldLL& world, const Sta
 						AuGlobeLLF ll; if(!world.LLOfLoc(ll, proposed)) continue;
 						const auto slab = std::find_if(state.developments.cbegin(), state.developments.cend(),
 							[&world, &ll](const Development& value) {
-								return value.industryId == 2 && value.roadSlab && value.completedLevels && !value.demolished
-									&& ProductionRoadContains(world, value, ll);
+								return value.IsCompletedRoadSlab() && ProductionRoadContains(world, value, ll);
 							});
 						if(slab == state.developments.cend()) continue;
 						attempt.failure = -12;

@@ -176,8 +176,7 @@ bool VehicleProductionBatch::Apply(quint32 development, quint16 slot, const Prod
 		{
 			if(candidate.obstructed) continue;
 			if(candidate.slab && std::none_of(state.developments.cbegin(), state.developments.cend(),
-				[&candidate](const Development& road) { return road.id == candidate.slab && !road.demolished
-					&& road.industryId == 2 && road.roadSlab && road.completedLevels; })) continue;
+				[&candidate](const Development& road) { return road.id == candidate.slab && road.IsCompletedRoadSlab(); })) continue;
 			bool blocked = false;
 			for(const int previous : m_Data->appliedOrder)
 			{
@@ -241,7 +240,7 @@ bool PrepareVehicleProduction(DaLegacyCity& city, DaWorldLL& world, const State&
 		if(const auto* other = dynamic_cast<const DaLegacyCity*>(atom))
 			if(other != &city) buildings += other->Snapshot().developments;
 	for(const auto& development : state.developments)
-		if(development.industryId == 2 && !development.demolished && development.completedLevels) roads.append(development);
+		if(development.IsCompletedRoadSlab()) roads.append(development);
 	std::stable_sort(roads.begin(), roads.end(), [](const Development& a, const Development& b) { return a.location < b.location; });
 	for(const auto& process : production.processes)
 	{
@@ -318,7 +317,7 @@ bool PrepareVehicleProduction(DaLegacyCity& city, DaWorldLL& world, const State&
 			else
 			{
 				const auto road = std::find_if(roads.cbegin(), roads.cend(),
-					[&world, &ll](const Development& value) { return value.roadSlab && ProductionRoadContains(world, value, ll); });
+					[&world, &ll](const Development& value) { return ProductionRoadContains(world, value, ll); });
 				if(road == roads.cend()) continue;
 				parkingSlab = &*road;
 				candidate.slab = road->id;
@@ -401,7 +400,7 @@ bool DaLegacyCity::CanSupplyVehicleOrdnance(const DaVehicle& vehicle) const
 	QReadLocker lock(&m_CityLock);
 	for(const AuLegacyCity::Development& development : m_City.developments)
 		if(development.id == developmentId && development.completedLevels && !development.demolished)
-			return (development.industryId == 2 && development.roadSlab) ||
+			return development.IsCompletedRoadSlab() ||
 				DbIndustry::CanSupplyOrdnance(INDUSTRYID(catalogue->RuntimeIndustryId(
 					AuLegacyCity::IndustryId(development.industryId))));
 	return false;
@@ -518,8 +517,7 @@ void DaLegacyCity::ServiceVehicle(DaVehicle& vehicle, DaPerson& person)
 	}
 	else if(std::none_of(m_City.developments.cbegin(), m_City.developments.cend(),
 		[developmentId](const Development& development) { return development.id == developmentId
-			&& development.industryId == 2 && development.roadSlab && development.completedLevels
-			&& !development.demolished; })) return;
+			&& development.IsCompletedRoadSlab(); })) return;
 	AuItemHash inventory;
 	QString error;
 	if((needsFuel && !fuelRestricted) || (needsRepair && !repairRestricted))
