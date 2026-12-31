@@ -9,6 +9,7 @@ import json
 import os
 import re
 from pathlib import Path
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parents[2]
 DEPLOY_DIR = ROOT / "deploy" / "server"
@@ -231,6 +232,22 @@ def main() -> None:
             raise SystemExit("production secrets are unset: " + ", ".join(missing))
         if public_host.endswith("example.com"):
             raise SystemExit("replace the example PUBLIC_HOST before production deployment")
+        site_url = settings["SITE_URL"].strip()
+        parsed_site = urlparse(site_url)
+        site_host = (parsed_site.hostname or "").lower()
+        if (
+            not site_url
+            or site_url == "CHANGE_ME"
+            or parsed_site.scheme not in ("http", "https")
+            or not site_host
+            or parsed_site.username
+            or parsed_site.password
+            or parsed_site.query
+            or parsed_site.fragment
+        ):
+            raise SystemExit("production SITE_URL must be set to a valid http(s) URL")
+        if site_host == "example.com" or site_host.endswith(".example.com"):
+            raise SystemExit("replace the example SITE_URL before production deployment")
 
     debug_enabled = environment == "local" and config == "debug"
     settings.update(

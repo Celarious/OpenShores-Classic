@@ -26,6 +26,30 @@ function respondJson(int $status, bool $ok, string $code, string $message, array
     exit;
 }
 
+function configuredSiteUrl(): ?string
+{
+    $siteUrl = trim((string)getenv('SITE_URL'));
+    if ($siteUrl === '') {
+        return null;
+    }
+    $parts = parse_url($siteUrl);
+    if (!is_array($parts)) {
+        return null;
+    }
+    $scheme = strtolower((string)($parts['scheme'] ?? ''));
+    $host = (string)($parts['host'] ?? '');
+    if (($scheme !== 'http' && $scheme !== 'https')
+        || $host === ''
+        || isset($parts['user'])
+        || isset($parts['pass'])
+        || isset($parts['query'])
+        || isset($parts['fragment'])
+    ) {
+        return null;
+    }
+    return rtrim($siteUrl, '/');
+}
+
 function ensurePrivateDir(string $dir): bool
 {
     if (is_dir($dir)) {
@@ -159,6 +183,12 @@ if ($action === 'request') {
         respondJson(429, false, 'rate_limited', 'Too many reset requests. Please try again later.');
     }
 
+    $siteUrl = configuredSiteUrl();
+    if ($siteUrl === null) {
+        error_log('openshores reset-api: SITE_URL is not configured with a valid http(s) URL');
+        respondJson(503, false, 'service_unavailable', 'Password reset is temporarily unavailable. Please try again later.');
+    }
+
     $genericOkMessage = 'If an account with that name has an email address on file, a password reset link has been sent.';
     $lookup = runResetHelper('--lookup', ['account' => $acctname]);
     if ($lookup === null) {
@@ -187,13 +217,7 @@ if ($action === 'request') {
 
                 if (is_string($record) && @file_put_contents($tokenPath, $record, LOCK_EX) !== false) {
                     @chmod($tokenPath, 0600);
-                    $siteUrl = trim((string)getenv('SITE_URL'));
-                    if ($siteUrl === '') {
-                        $scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
-                        $host = (string)($_SERVER['HTTP_HOST'] ?? 'localhost');
-                        $siteUrl = $scheme . '://' . $host;
-                    }
-                    $resetUrl = rtrim($siteUrl, '/') . '/reset?token=' . $token;
+                    $resetUrl = $siteUrl . '/reset?token=' . $token;
                     $body = "Hello {$canonicalAccount},\n\n"
                         . "A password reset was requested for your ClassicShores account.\n"
                         . "Open the link below within 30 minutes to choose a new password:\n\n"
