@@ -15,6 +15,8 @@
 #include "aufilever.h"
 #include "augl.h"
 #include "auglobal.h"
+#include "aulegacycitycatalogue.h"
+#include "aulegacycitystate.h"
 #include "auutil.h"
 //#include "aupatron.h"
 #include "auscdesign.h"
@@ -1426,39 +1428,67 @@ void AuEmpireReport::EmpireReport(QSqlDatabase& dbUniverse, bool reportPlayers, 
 		qDebug() << "Constructing city data." << QDateTime::currentDateTime();
 	QHash<AuId,bool> planetIds;				// key is planet id. value is not used
 	QMultiMap<quint32, AuCityData> cities;	// key is empire id
+	quint32 bdCount = 0;
 	{
-		// Prepare a query to select all of the capitol records in the database so we can construct the AuCityData array.
-		// We do not count military bases as cities in this report.
-		QString sq;
-		sq = QString("SELECT id,idp,cityName,allegiance,cityPop FROM a_Bd WHERE industry=%1 OR industry=%2;")
-			.arg(IID_Capitol)
-			.arg(IID_BaseHeadquarters);
-		QSqlQuery qryCities(QString(), dbUniverse);
-		qryCities.prepare(sq);
-		qryCities.exec();
-		while(qryCities.next())
+		QString catalogueError;
+		if(!AuLegacyCityCatalogue::LoadBuiltIn(catalogueError))
+			qWarning() << "Failed to load legacy city catalogue:" << catalogueError;
+
+		QSqlQuery qryLegacyCities(QString(), dbUniverse);
+		qryLegacyCities.prepare(QStringLiteral(
+			"SELECT id,idp,name,controllingEmpire,allegianceEmpire,population,stateData FROM a_LegacyCity WHERE idp > 0;"));
+		if(qryLegacyCities.exec())
 		{
-			int qv=0;
-			AuId idCity = AuId(qryCities.value(qv++).toUInt());
-			AuId idPlanet = AuId(qryCities.value(qv++).toUInt());
-			QString sCity = qryCities.value(qv++).toString();
-			quint32 empireId = qryCities.value(qv++).toInt();
-			int cityPop = qryCities.value(qv++).toInt();
+			while(qryLegacyCities.next())
+			{
+				int qv = 0;
+				AuId idCity = AuId(qryLegacyCities.value(qv++).toUInt());
+				AuId idPlanet = AuId(qryLegacyCities.value(qv++).toUInt());
+				QString sCity = qryLegacyCities.value(qv++).toString();
+				quint32 empireId = qryLegacyCities.value(qv++).toUInt();
+				quint32 allegEmpire = qryLegacyCities.value(qv++).toUInt();
+				int cityPop = qryLegacyCities.value(qv++).toInt();
+				QByteArray stateData = qryLegacyCities.value(qv++).toByteArray();
 
-			const DgData& gd = g_Au.LockDataForRead();
-			bool isGalaxyCapital = gd.IsEmpireGalaxyCapital(empireId, idCity);
-			bool isSectorCapital = gd.IsEmpireSectorCapital(empireId, idCity);
-			g_Au.UnlockData();
+				bool isContested = false;
+				AuLegacyCity::State state;
+				QString decodeError;
+				if(!stateData.isEmpty() && AuLegacyCity::DecodeState(stateData, state, decodeError))
+				{
+					for(int i = 0; i < state.developments.size(); ++i)
+					{
+						const AuLegacyCity::Development& dev = state.developments[i];
+						if(!dev.demolished && dev.industryId != IID_Road)
+							bdCount++;
+					}
+					for(int i = 0; i < state.flags.size(); ++i)
+					{
+						if(state.flags[i].empire != empireId)
+						{
+							isContested = true;
+							break;
+						}
+					}
+				}
+				else if(!stateData.isEmpty())
+				{
+					qWarning() << "Failed to decode legacy city state" << idCity.StringId() << decodeError;
+				}
 
-			QString sPlanet, sSystem, sSector;
-			AuId idSystem, idSector, idGalaxy;
-			AuPoint systemLoc;
-			GALAXY galaxy = GALAXY_Count;
-			cities.insert(empireId, AuCityData(CITY_Capitol, idCity, sCity, idPlanet, sPlanet, idSystem, sSystem, systemLoc,
-						idSector, sSector, idGalaxy, galaxy, isSectorCapital, isGalaxyCapital, empireId, false, cityPop));
+				const DgData& gd = g_Au.LockDataForRead();
+				bool isGalaxyCapital = gd.IsEmpireGalaxyCapital(empireId, idCity);
+				bool isSectorCapital = gd.IsEmpireSectorCapital(empireId, idCity);
+				g_Au.UnlockData();
 
-			// List planets that need to be queried.
-			planetIds.insert(idPlanet, true);
+				QString sPlanet, sSystem, sSector;
+				AuId idSystem, idSector, idGalaxy;
+				AuPoint systemLoc;
+				GALAXY galaxy = GALAXY_Count;
+				cities.insert(empireId, AuCityData(CITY_Capitol, idCity, sCity, idPlanet, sPlanet, idSystem, sSystem, systemLoc,
+							idSector, sSector, idGalaxy, galaxy, isSectorCapital, isGalaxyCapital, allegEmpire, isContested, cityPop));
+
+				planetIds.insert(idPlanet, true);
+			}
 		}
 	}
 
@@ -1467,6 +1497,7 @@ void AuEmpireReport::EmpireReport(QSqlDatabase& dbUniverse, bool reportPlayers, 
 	QHash<AuId, AuSystemData> systems;	// key is solar system id
 	QHash<AuId, AuSectorData> sectors;	// key is sector id
 	QHash<AuId, AuGalaxyData> galaxies;	// key is galaxy id
+	if(!planetIds.isEmpty())
 	{
 		QString sq = QString("SELECT id,name,ids FROM a_World WHERE");
 		for(QHash<AuId, bool>::const_iterator pi = planetIds.cbegin(); pi != planetIds.cend(); pi++)
@@ -1604,7 +1635,6 @@ void AuEmpireReport::EmpireReport(QSqlDatabase& dbUniverse, bool reportPlayers, 
 
 	// Misc. totals
 	quint32 avatarCount = 0;
-	quint32 bdCount = 0;
 	quint32 crewCount = 0;
 	quint32 galaxyCount = 0;
 	quint32 indCount = 0;
@@ -1673,10 +1703,6 @@ void AuEmpireReport::EmpireReport(QSqlDatabase& dbUniverse, bool reportPlayers, 
 		QSqlQuery qwrk(QString("SELECT count(id) FROM a_Npc WHERE idp > 0 AND role=%1;").arg(ROLE_Worker), dbUniverse);
 		if(qwrk.first())
 			workerCount = qwrk.value(0).toUInt();
-
-		QSqlQuery qbd("SELECT count(id) FROM a_Bd WHERE idp > 0;", dbUniverse);
-		if(qbd.first())
-			bdCount = qbd.value(0).toUInt();
 	}
 
 	// Select data from all the empire records in the database.
