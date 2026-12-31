@@ -972,7 +972,7 @@ int AuZoneResource::FetchProbability(COMMODITYID lCID) const
 			return ((OZONE_Frigid - m_Zone) + 1) * 2;
 		break;
 	case CID_BorexinoPrecipitate:
-		if(m_Radius100km >= 200 && m_Radius100km <= 400)			// Bodies from size 20 to 40 are considered Gas Giants.
+		if(m_Radius100km >= 200 && m_Radius100km <= 400 && m_StarType < 7)	// Bodies from size 20 to 40 are considered Gas Giants; O..M stars only.
 			return (7 - m_StarType) * (m_Radius100km / 100 - 1);
 		break;
 

@@ -13546,7 +13546,8 @@ AuGlobeLLF DaWorldRingSection::GuaranteedRockLocationResLocked(const AuDice& Cdi
 		rockLL = RoundedGlobeLoc(RandomLL(dice), eqDivs);
 		dice.Random();
 	}
-	while(m_Resources[resourceZone].GuaranteedRockAt(rockLL) != CID_Invalid);
+	while(ResourceZone((double)rockLL.Longitude()) != resourceZone ||
+			m_Resources[resourceZone].GuaranteedRockAt(rockLL) != CID_Invalid);
 	return rockLL;
 }
 
