@@ -9,6 +9,7 @@
 #include "aucrypt.h"
 #include "audef.h"
 #include "dtloginserver.h"
+#include <QElapsedTimer>
 #include <QTcpSocket>
 
 AuLoginCheck::AuLoginCheck(QObject* parent) : QObject(parent)
@@ -42,6 +43,7 @@ int AuLoginCheck::LoginTestCredentials(const QString& acctName, const QByteArray
 
 	//qDebug() << "AuLoginCheck::LoginTest" << acctName << "pass" << acctPassword;
 	m_Result = 1;		// Start with error code until we succeed.
+	int deferrals = 0;
 	do
 	{
 		// Connect to the login server.
@@ -73,18 +75,7 @@ int AuLoginCheck::LoginTestCredentials(const QString& acctName, const QByteArray
 			tcpSocket.waitForBytesWritten();
 
 			// The server will send back a reply, good or bad, then it will disconnect.
-			m_PacketSize = 0;
-			m_PacketSizeBytesLeft = 0;
-			tcpSocket.waitForReadyRead();
-			while(tcpSocket.state() == QAbstractSocket::ConnectedState ||
-					tcpSocket.bytesAvailable())
-			{
-				//qDebug() << "AuLoginCheck::LoginTest rxdata" << tcpSocket.bytesAvailable();
-				// Pull in any data that is waiting for us.
-				RxData(tcpSocket);
-				if(tcpSocket.state() == QAbstractSocket::ConnectedState)
-					tcpSocket.waitForDisconnected(10);
-			}
+			WaitForReply(tcpSocket, 30000);
 
 			// Close the tcp connection if it's still open.
 			if(tcpSocket.state() == QAbstractSocket::ConnectedState)
@@ -96,8 +87,32 @@ int AuLoginCheck::LoginTestCredentials(const QString& acctName, const QByteArray
 			}
 		}
 	}
-	while(m_Result == 4);	// Try again when deferred to another login server.
+	while(m_Result == 4 && ++deferrals < 5);	// Try again when deferred to another login server.
+	if(m_Result == 4)
+		m_Result = 1;
 	return m_Result;
+}
+
+void AuLoginCheck::WaitForReply(QTcpSocket& tcpSocket, int timeoutMs, bool stopOnOk, bool stopOnReset)
+{
+	m_PacketSize = 0;
+	m_PacketSizeBytesLeft = 0;
+	QElapsedTimer timer;
+	timer.start();
+	if(tcpSocket.state() == QAbstractSocket::ConnectedState && !tcpSocket.bytesAvailable())
+		tcpSocket.waitForReadyRead(timeoutMs);
+	while(true)
+	{
+		RxData(tcpSocket);
+		if((stopOnOk && m_Result == 0) || (stopOnReset && m_ResetReplyReceived))
+			break;
+		if(tcpSocket.state() != QAbstractSocket::ConnectedState)
+			break;	// No further bytes can arrive; avoid spinning on truncated frames.
+		const qint64 remaining = qint64(timeoutMs) - timer.elapsed();
+		if(remaining <= 0)
+			break;
+		tcpSocket.waitForReadyRead(int(qMin<qint64>(remaining, 100)));
+	}
 }
 
 void AuLoginCheck::RxData(QTcpSocket& tcpSocket)
@@ -109,6 +124,8 @@ void AuLoginCheck::RxData(QTcpSocket& tcpSocket)
 			AuUtil::ReadPacketSize(tcpSocket, m_PacketSize, m_PacketSizeBytesLeft);
 			if(m_PacketSizeBytesLeft)
 				break;					// We don't have all of the packet size bytes yet.
+			if(!m_PacketSize)
+				break;					// Reject corrupt zero-length frame.
 		}
 
 		// Wait until all of the bytes arrive.
@@ -264,18 +281,7 @@ bool AuLoginCheck::ChangeEmail(const QString& acctName, const QByteArray& passwo
 		tcpSocket.write(ba);
 		tcpSocket.waitForBytesWritten(5000);
 
-		m_PacketSize = 0;
-		m_PacketSizeBytesLeft = 0;
-		tcpSocket.waitForReadyRead(5000);
-		while(tcpSocket.state() == QAbstractSocket::ConnectedState ||
-				tcpSocket.bytesAvailable())
-		{
-			RxData(tcpSocket);
-			if(m_Result == 0)
-				break;
-			if(tcpSocket.state() == QAbstractSocket::ConnectedState)
-				tcpSocket.waitForDisconnected(10);
-		}
+		WaitForReply(tcpSocket, 5000, true, false);
 
 		// Close the tcp connection.
 		if(tcpSocket.state() == QAbstractSocket::ConnectedState)
@@ -337,17 +343,7 @@ int AuLoginCheck::CreateAccount(const QString& acctName, const QByteArray& passw
 		tcpSocket.waitForBytesWritten();
 
 		// The server will send back a reply, good or bad, then it will disconnect.
-		m_PacketSize = 0;
-		m_PacketSizeBytesLeft = 0;
-		tcpSocket.waitForReadyRead();
-		while(tcpSocket.state() == QAbstractSocket::ConnectedState ||
-				tcpSocket.bytesAvailable())
-		{
-			// Pull in any data that is waiting for us.
-			RxData(tcpSocket);
-			if(tcpSocket.state() == QAbstractSocket::ConnectedState)
-				tcpSocket.waitForDisconnected(10);
-		}
+		WaitForReply(tcpSocket, 30000);
 
 		// Close the tcp connection if it's still open.
 		if(tcpSocket.state() == QAbstractSocket::ConnectedState)
@@ -380,18 +376,7 @@ bool AuLoginCheck::ChangePassword(const QString& acctName, const QByteArray& pas
 		tcpSocket.write(ba);
 		tcpSocket.waitForBytesWritten(5000);
 
-		m_PacketSize = 0;
-		m_PacketSizeBytesLeft = 0;
-		tcpSocket.waitForReadyRead(5000);
-		while(tcpSocket.state() == QAbstractSocket::ConnectedState ||
-				tcpSocket.bytesAvailable())
-		{
-			RxData(tcpSocket);
-			if(m_Result == 0)
-				break;
-			if(tcpSocket.state() == QAbstractSocket::ConnectedState)
-				tcpSocket.waitForDisconnected(10);
-		}
+		WaitForReply(tcpSocket, 5000, true, false);
 
 		// Close the tcp connection.
 		if(tcpSocket.state() == QAbstractSocket::ConnectedState)
@@ -434,18 +419,7 @@ bool AuLoginCheck::LookupAccountForReset(const QString& acctName, QString& resol
 		tcpSocket.write(ba);
 		tcpSocket.waitForBytesWritten(5000);
 
-		m_PacketSize = 0;
-		m_PacketSizeBytesLeft = 0;
-		tcpSocket.waitForReadyRead(5000);
-		while(tcpSocket.state() == QAbstractSocket::ConnectedState ||
-				tcpSocket.bytesAvailable())
-		{
-			RxData(tcpSocket);
-			if(m_ResetReplyReceived)
-				break;
-			if(tcpSocket.state() == QAbstractSocket::ConnectedState)
-				tcpSocket.waitForDisconnected(10);
-		}
+		WaitForReply(tcpSocket, 5000, false, true);
 
 		if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 		{
@@ -494,18 +468,7 @@ bool AuLoginCheck::ApplyPasswordReset(const QString& acctName, const QByteArray&
 		tcpSocket.write(ba);
 		tcpSocket.waitForBytesWritten(5000);
 
-		m_PacketSize = 0;
-		m_PacketSizeBytesLeft = 0;
-		tcpSocket.waitForReadyRead(5000);
-		while(tcpSocket.state() == QAbstractSocket::ConnectedState ||
-				tcpSocket.bytesAvailable())
-		{
-			RxData(tcpSocket);
-			if(m_ResetReplyReceived)
-				break;
-			if(tcpSocket.state() == QAbstractSocket::ConnectedState)
-				tcpSocket.waitForDisconnected(10);
-		}
+		WaitForReply(tcpSocket, 5000, false, true);
 
 		if(tcpSocket.state() == QAbstractSocket::ConnectedState)
 		{

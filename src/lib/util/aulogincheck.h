@@ -52,6 +52,7 @@ public:
 private:
 	void ReadPacket(const QByteArray& ba);
 	void RxData(QTcpSocket& tcpSocket);
+	void WaitForReply(QTcpSocket& tcpSocket, int timeoutMs, bool stopOnOk = false, bool stopOnReset = false);
 
 private:
 	quint32			m_AccountId;	// Returned if m_Result is 0

@@ -1153,7 +1153,7 @@ void DaLegacyCity::TockEconomy(qint64 previous, qint64 now)
 								supplyFacts.value(dev.id), constructionMaterials);
 							ConsumeProductionComponents(process);
 						}
-						else if(IsObsoleteCityItem(*catalogue, inventory, *item, breathable, ecoRole, capacity.cargo))
+						else if(IsObsoleteCityItem(*catalogue, inventory, *item, !needsEnclosure, ecoRole, capacity.cargo))
 						{ ConsumeProductionComponents(process); process.lastQuantity = -4; }
 						else process.lastQuantity = -3;
 					}

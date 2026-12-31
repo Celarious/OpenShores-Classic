@@ -12007,6 +12007,8 @@ void AuSceneServerApp::SpacecraftStasisRecoverDown(AuId shipId, AuId personId, q
 		// Ships in stasis cannot be restored immediately.
 		AuTime stasisTime = ship->StasisReadyTime();
 		GALAXY stasisGalaxy = ship->Galaxy();
+		const DaSector* sector = ship->FindParentSector();
+		const AuId sectorId = sector ? sector->Id() : AuId();
 		if(AuTime::Now() >= stasisTime || agentRecover)
 		{
 			// Use the agent teleport method to send the ship to the crewman, as if they summoned it.
@@ -12014,7 +12016,7 @@ void AuSceneServerApp::SpacecraftStasisRecoverDown(AuId shipId, AuId personId, q
 
 			// Notify the sender that the ship was recovered.
 			AuCommMessage mymsg(AuCommMessage::ShipSummoned, AuCommStdChannel::CrewChannelName(), shipId, ship->Name(),
-					ship->FindParentSector()->Id(), stasisGalaxy, AuCommStdChannel::Universe,
+					sectorId, stasisGalaxy, AuCommStdChannel::Universe,
 					AuCommStdChannel::CrewMates);
 			mymsg.SetScopeData(shipId.GetID());	// For CrewMates scope.
 			g_Au.SendAtomChat(mymsg);
@@ -12023,7 +12025,7 @@ void AuSceneServerApp::SpacecraftStasisRecoverDown(AuId shipId, AuId personId, q
 		{
 			// Notify the sender that the ship is not ready to be recovered..
 			AuCommShipStasisWait mymsg(stasisTime, AuCommStdChannel::CrewChannelName(), shipId, ship->Name(),
-					ship->FindParentSector()->Id(), stasisGalaxy, AuCommStdChannel::Universe,
+					sectorId, stasisGalaxy, AuCommStdChannel::Universe,
 					AuCommStdChannel::CrewMates);
 			mymsg.SetScopeData(shipId.GetID());	// For CrewMates scope.
 			g_Au.SendAtomChat(mymsg);

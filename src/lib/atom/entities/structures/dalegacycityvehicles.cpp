@@ -529,22 +529,20 @@ void DaLegacyCity::ServiceVehicle(DaVehicle& vehicle, DaPerson& person)
 			ProductionState production;
 			if(!DecodeProductionState(*catalogue, m_City.manufacturing, production, error)) return;
 			// User-requested departure from 2016's free slab repairs: each
-			// increment costs one mechanical part and one metal. City tools
-			// may be in stock or retained in the shared production tool pool.
-			repair = inventory.RawCount(mechanical) && inventory.RawCount(metal)
+			// increment costs one mechanical part and one metal (100 of each
+			// plus 100 lumber for naval ships). City tools may be in stock or
+			// retained in the shared production tool pool.
+			const quint32 required = naval ? 100 : 1;
+			repair = inventory.RawCount(mechanical) >= required
+				&& inventory.RawCount(metal) >= required
+				&& (!naval || inventory.RawCount(lumber) >= required)
 				&& HasProductionTool(*catalogue, 136, production, inventory)
 				&& HasProductionTool(*catalogue, 4, production, inventory);
 			if(repair)
 			{
-				if (naval)
-				{
-					inventory.ConsumeCommodity(mechanical, 100);
-					inventory.ConsumeCommodity(metal, 100);
-					inventory.ConsumeCommodity(lumber, 100);
-				} else {
-					inventory.ConsumeCommodity(mechanical, 1);
-					inventory.ConsumeCommodity(metal, 1);
-				}
+				inventory.ConsumeCommodity(mechanical, required);
+				inventory.ConsumeCommodity(metal, required);
+				if(naval) inventory.ConsumeCommodity(lumber, required);
 			}
 		}
 	}
@@ -582,8 +580,10 @@ void DaLegacyCity::ServiceVehicle(DaVehicle& vehicle, DaPerson& person)
 	}
 	else if(needsRepair && !repairRestricted)
 	{
-		AuCommThought message(tr("Failed to repair! Repairs require one mechanical part and one metal, plus a torque wrench and hammer in the city's supplies."),
-			person.Id(), person.Name());
+		const QString text = naval
+			? tr("Failed to repair! Naval ship repairs require 100 mechanical parts, 100 metal, and 100 lumber, plus a torque wrench and hammer in the city's supplies.")
+			: tr("Failed to repair! Repairs require one mechanical part and one metal, plus a torque wrench and hammer in the city's supplies.");
+		AuCommThought message(text, person.Id(), person.Name());
 		g_Au.SendAtomChat(message);
 	}
 }

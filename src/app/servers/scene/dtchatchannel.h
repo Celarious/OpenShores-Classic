@@ -489,6 +489,18 @@ private:
 	// Must lock root to acquire this.
 	AuId UnitSector() const;
 
+	inline QString UnitName() const
+	{
+		QMutexLocker lock(&m_muUnitName);
+		return m_UnitName;
+	}
+
+	inline void SetUnitName(const QString& name)
+	{
+		QMutexLocker lock(&m_muUnitName);
+		m_UnitName = name;
+	}
+
 private:
 	// User
 	bool								m_Authenticated;		// true after PC_Connect passes login validation.
@@ -501,6 +513,7 @@ private:
 	mutable QReadWriteLock				m_rwSquelchIds;			// Guards m_SquelchIds.
 	unordered_map<AuId, bool, AuIdHash>	m_SquelchIds;			// List of contact Ids that are being squelched
 	QString								m_UnitName;
+	mutable QMutex						m_muUnitName;			// Guards m_UnitName.
 
 	bool								m_BdDesignsRequested;	// Requested from db.
 	quint8								m_DesignStudioMode;		// DaDesignBase::DESIGNMODE.

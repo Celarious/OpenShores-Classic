@@ -642,6 +642,11 @@ bool DaLegacyCity::HangarSpacecraft(DaPerson& person, const AuId& shipId, bool l
 		if(!stored) { message = tr("No spacecraft belonging to me was found in this hangar."); return false; }
 		AuPoint location; person.GetLocationRelativeToParent(location, world);
 		location = world->FindOrbitSpawnLoc(location, AuId(), stored->RoughRadius(), world->AtmosphereRadius() + ParkAltAboveAtm(), true);
+		if(location.IsZero() || location.IsNaN())
+		{
+			message = tr("No clear position in orbit to launch %1.").arg(stored->NameWithEmpire());
+			return false;
+		}
 		AuMatrix4x4 placement; placement.Translate(location);
 		placement *= AuPoint(0, 0, 1).GetAlignmentTransform(-world->GravityDir(location));
 		stored->RemoveBerthOccupant(stored->CaptainId());

@@ -643,7 +643,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		{
 			AuElapsedTimer timeIt;
 			timeIt.start();
-			AuCommThought msg1(tr("Forcing TickTock of the Etherium"), m_I->AvatarId(), m_UnitName);
+			AuCommThought msg1(tr("Forcing TickTock of the Etherium"), m_I->AvatarId(), UnitName());
 			g_Au.SendAtomChat(msg1);
 
 			AuEther& ether = g_Au.LockEtheriumDelete();
@@ -651,7 +651,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			g_Au.UnlockEtheriumDelete();
 
 			AuCommThought msg2(tr("Etherium TickTock finished in %L1 sec.").arg(timeIt.elapsed()/d_MSecPerSec),
-					m_I->AvatarId(), m_UnitName);
+					m_I->AvatarId(), UnitName());
 			g_Au.SendAtomChat(msg2);
 		}
 		else
@@ -909,7 +909,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 					m_Emojis.LoadStandardEmojis();
 					m_Emojis.LoadVisages(block);
 
-					if(m_UnitName.isEmpty())
+					if(UnitName().isEmpty())
 					{
 						logmsg = tr("CHAT: DISCONNECT! Player %1, NO PERSON NAME.").arg(idPlayer);
 						g_Au.LogConnect(auSceneServerApp->LoginName(), logmsg);
@@ -930,12 +930,12 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				if(disconnectTime.IsNull())
 					logmsg = tr("CHAT: Connect player %1 unit %2 %3 type %4.")
 						.arg(idPlayer)
-						.arg(UnitId().GetID()).arg(m_UnitName)
+						.arg(UnitId().GetID()).arg(UnitName())
 						.arg(AcctTypeName(acctType));
 				else
 					logmsg = tr("CHAT: Connect player %1 unit %2 %3 type %4 disconnectTime %5.")
 						.arg(idPlayer)
-						.arg(UnitId().GetID()).arg(m_UnitName)
+						.arg(UnitId().GetID()).arg(UnitName())
 						.arg(AcctTypeName(acctType))
 						.arg(disconnectTime.UTC().toString());
 				g_Au.LogConnect(auSceneServerApp->LoginName(), logmsg);
@@ -1228,7 +1228,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			{
 				g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! Player %1 unit %2 %3: Attempted PZ_EnvironmentChange chgWhat %4 "
 							"floraZone %5. NOT ADMIN!")
-						.arg(m_idPlayer).arg(UnitId().GetID()).arg(m_UnitName)
+						.arg(m_idPlayer).arg(UnitId().GetID()).arg(UnitName())
 						.arg(chgWhat).arg(floraZone));
 				Disconnect();
 			}
@@ -1257,7 +1257,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				g_Au.LogConnect(auSceneServerApp->LoginName(),
 						QString("CHAT: DISCONNECT! Player %1 unit %2 %3: Attempted PZ_GoToAtom to atom %4 ride %5. "
 							"NOT ADMIN!")
-						.arg(m_idPlayer).arg(UnitId().GetID()).arg(m_UnitName)
+						.arg(m_idPlayer).arg(UnitId().GetID()).arg(UnitName())
 						.arg(destAtomId.GetID()).arg(rideAlso?'Y':'N'));
 				Disconnect();
 			}
@@ -1284,7 +1284,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 						QString("CHAT: DISCONNECT! Player %1 unit %2 %3: Attempted PZ_GoToGalaxyLoc to %4 ride %5. NOT ADMIN!")
 						.arg(m_idPlayer)
 						.arg(m_I->AvatarId().GetID())
-						.arg(m_UnitName)
+						.arg(UnitName())
 						.arg(GalaxyName((GALAXY)galaxyEnum))
 						.arg(rideAlso?'Y':'N'));
 				Disconnect();
@@ -1320,7 +1320,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			{
 				g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! Player %1 unit %2 %3: Attempted PZ_SummonPerson to atom %4 ride %5. "
 							"NOT ADMIN!")
-						.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName)
+						.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName())
 						.arg(atomId.GetID()).arg(rideAlso?'Y':'N'));
 				Disconnect();
 			}
@@ -1364,7 +1364,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		{
 			g_Au.LogConnect(auSceneServerApp->LoginName(),
 					QString("CHAT: DISCONNECT! Player %1 unit %2 %3: Attempted PZ_EmpireChg. NOT ADMIN!")
-					.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+					.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName()));
 			Disconnect();
 		}
 		break;
@@ -1378,7 +1378,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			{
 				g_Au.LogConnect(auSceneServerApp->LoginName(),
 						QString("CHAT: DISCONNECT! Player %1 unit %2 %3: Attempted PZ_EmpireChgFlag empire %4. NOT ADMIN!")
-						.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName)
+						.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName())
 						.arg(empireId));
 				m_BadPackets++;
 				Disconnect();
@@ -1390,7 +1390,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			{
 				g_Au.LogConnect(auSceneServerApp->LoginName(),
 						QString("CHAT: Rejected invalid/oversized PZ_EmpireChgFlag from %1 unit %2 %3.")
-						.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+						.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName()));
 				m_BadPackets++;
 				break;
 			}
@@ -1404,13 +1404,13 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 
 			// Send the result on the empire channel.
 			QString resultMsg = tr("%1 flag changed.").arg(empireName);
-			AuCommChat empAnnounce(resultMsg, AuCommStdChannel::EmpireChannelName(), m_I->AvatarId(), m_UnitName, UnitSector(),
+			AuCommChat empAnnounce(resultMsg, AuCommStdChannel::EmpireChannelName(), m_I->AvatarId(), UnitName(), UnitSector(),
 					UnitGalaxy(), AuCommStdChannel::Universe, AuCommStdChannel::Empire);
 			empAnnounce.SetScopeData(empireId);
 			g_Au.SendAtomChat(empAnnounce);
 
 			// Notify agent since they may not be in that empire and won't get that message.
-			AuCommThought msg(resultMsg, m_I->AvatarId(), m_UnitName);
+			AuCommThought msg(resultMsg, m_I->AvatarId(), UnitName());
 			g_Au.SendAtomChat(msg);
 		}
 		break;
@@ -1443,13 +1443,13 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 
 					// Send the result on the empire channel.
 					QString resultMsg = tr("%1 name changed to %2.").arg(empireName).arg(name);
-					AuCommChat empAnnounce(resultMsg, AuCommStdChannel::EmpireChannelName(), m_I->AvatarId(), m_UnitName, UnitSector(),
+					AuCommChat empAnnounce(resultMsg, AuCommStdChannel::EmpireChannelName(), m_I->AvatarId(), UnitName(), UnitSector(),
 							UnitGalaxy(), AuCommStdChannel::Universe, AuCommStdChannel::Empire);
 					empAnnounce.SetScopeData(empireId);
 					g_Au.SendAtomChat(empAnnounce);
 
 					// Notify agent since they may not be in that empire and won't get that message.
-					AuCommThought msg(resultMsg, m_I->AvatarId(), m_UnitName);
+					AuCommThought msg(resultMsg, m_I->AvatarId(), UnitName());
 					g_Au.SendAtomChat(msg);
 				}
 				else
@@ -1462,7 +1462,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			{
 				g_Au.LogConnect(auSceneServerApp->LoginName(),
 						QString("CHAT: DISCONNECT! Player %1 unit %2 %3: Attempted PZ_EmpireChgName empire %4 name %5. NOT ADMIN!")
-						.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName)
+						.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName())
 						.arg(empireId).arg(name));
 				Disconnect();
 			}
@@ -1509,20 +1509,20 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 
 				// Send the result on the empire channel.
 				QString resultMsg = tr("%1 role changed to %2.").arg(empireName).arg(roleName);
-				AuCommChat empAnnounce(resultMsg, AuCommStdChannel::EmpireChannelName(), m_I->AvatarId(), m_UnitName, UnitSector(),
+				AuCommChat empAnnounce(resultMsg, AuCommStdChannel::EmpireChannelName(), m_I->AvatarId(), UnitName(), UnitSector(),
 						UnitGalaxy(), AuCommStdChannel::Universe, AuCommStdChannel::Empire);
 				empAnnounce.SetScopeData(empireId);
 				g_Au.SendAtomChat(empAnnounce);
 
 				// Notify agent since they may not be in that empire and won't get that message.
-				AuCommThought msg(resultMsg, m_I->AvatarId(), m_UnitName);
+				AuCommThought msg(resultMsg, m_I->AvatarId(), UnitName());
 				g_Au.SendAtomChat(msg);
 			}
 			else
 			{
 				g_Au.LogConnect(auSceneServerApp->LoginName(),
 						QString("CHAT: DISCONNECT! Player %1 unit %2 %3: Attempted PZ_EmpireChgRole empire %4 role %5. NOT ADMIN!")
-						.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName)
+						.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName())
 						.arg(empireId).arg(gameRole));
 				Disconnect();
 			}
@@ -1546,7 +1546,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		{
 			g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! Player %1 unit %2 %3: "
 						"Attempted PZ_EmpireChgEmperor. NOT ADMIN!")
-					.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+					.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName()));
 			Disconnect();
 		}
 		break;
@@ -1573,7 +1573,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		else
 		{
 			g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! Player %1 unit %2 %3: Attempted PZ_MakeCommodity. NOT ADMIN!")
-					.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+					.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName()));
 			Disconnect();
 		}
 		break;
@@ -1593,7 +1593,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		else
 		{
 			g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! Player %1 unit %2 %3: Attempted Refuel. NOT ADMIN!")
-					.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+					.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName()));
 			Disconnect();
 		}
 		break;
@@ -1820,7 +1820,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			if(block.status() != QDataStream::Ok || !AuCommStdChannel::IsValidChannelName(channelName))
 			{
 				g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! Invalid PC_ChannelOpened name from %1 unit %2 %3")
-						.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+						.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName()));
 				m_BadPackets++;
 				Disconnect();
 				break;
@@ -1846,7 +1846,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			if(!msg)
 			{
 				g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! Chat packet unrecognized! %1 unit %2 %3")
-						.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+						.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName()));
 				m_BadPackets++;
 				Disconnect();
 				break;
@@ -1857,7 +1857,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			if(!IsClientChatTypeAllowed(msg->Type(), m_AccountType) || !AuCommStdChannel::IsValidChannelName(msg->ChannelName()))
 			{
 				g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! Disallowed chat type %1 or channel '%2' from %3 unit %4 %5")
-						.arg(msg->Type()).arg(msg->ChannelName()).arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+						.arg(msg->Type()).arg(msg->ChannelName()).arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName()));
 				m_BadPackets++;
 				Disconnect();
 				delete msg;
@@ -1867,7 +1867,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			if(msg->Text().length() > kMaxClientChatTextLength)
 			{
 				g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! Oversized chat text (%1 chars) from %2 unit %3 %4")
-						.arg(msg->Text().length()).arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+						.arg(msg->Text().length()).arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName()));
 				m_BadPackets++;
 				Disconnect();
 				delete msg;
@@ -1907,7 +1907,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				{
 					// Architect's name sometimes changes when acting as entity or animal. 
 					const bool senderNameOk =
-						msg->FromName() == m_UnitName ||
+						msg->FromName() == UnitName() ||
 						AcctIsArchitect(m_AccountType) ||
 						(isSilverwill && AcctIsAgent(m_AccountType) && msg->FromName() == tr("Silverwill"));
 					if(senderNameOk)
@@ -1923,7 +1923,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 								g_Au.LogConnect(auSceneServerApp->LoginName(),
 										QString("CHAT: DISCONNECT! Player %1 unit %2 %3: Anonymous Chat to channel %4 "
 											"range %5 scopeData %6 type %7 '%8'")
-										.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName)
+										.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName())
 										.arg(msg->ChannelName()).arg(msg->TransmissionRange()).arg(msg->ScopeData())
 										.arg(msg->Type()).arg(msg->Text()));
 								m_BadPackets++;
@@ -1935,12 +1935,12 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 							if(g_Au.m_LogMessages & LOG_Error)
 								g_Au.Log(QString("CHAT: ERROR! Player %1 unit %2 %3: Invalid Chat to channel %4 "
 											"range %5 scopeData %6 type %7 '%8'")
-										.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName)
+										.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName())
 										.arg(msg->ChannelName()).arg(msg->TransmissionRange()).arg(msg->ScopeData())
 										.arg(msg->Type()).arg(msg->Text()));
 							//g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! Player %1 unit %2 %3: Invalid Chat to channel %4 "
 										//"range %5 scopeData %6 type %7 '%8'")
-									//.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName)
+									//.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName())
 									//.arg(msg->ChannelName()).arg(msg->TransmissionRange()).arg(msg->ScopeData())
 									//.arg(msg->Type()).arg(msg->Text()));
 							//m_BadPackets++;
@@ -1951,7 +1951,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 					{
 						g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! From name forged! %1 unit %2 %3 "
 									"msg %4 %5 %6 %7 %8 %9 %10")
-								.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName)
+								.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName())
 								.arg(msg->FromId().GetID()).arg(msg->FromName()).arg(msg->ChannelName()).arg(msg->TransmissionRange())
 								.arg(msg->ScopeData()).arg(msg->Type()).arg(msg->Text()));
 						m_BadPackets++;
@@ -1962,7 +1962,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				{
 					g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! Player %1 Unit %2 %3: Invalid Chat Sender Unit Id %4 to "
 								"channel %5 range %6 scopeData %7 type %8 '%9'")
-							.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName)
+							.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName())
 							.arg(msg->FromId().GetID()).arg(msg->ChannelName()).arg(msg->TransmissionRange()).arg(msg->ScopeData())
 							.arg(msg->Type()).arg(msg->Text()));
 					m_BadPackets++;
@@ -1972,7 +1972,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			else
 			{
 				qWarning() << currentThreadId() << "Chat message ignored. Message frequency exceeded." << m_idPlayer
-					<< m_I->AvatarId() << m_UnitName << msg->FromId() << msg->FromName() << msg->ChannelName() << msg->TransmissionRange()
+					<< m_I->AvatarId() << UnitName() << msg->FromId() << msg->FromName() << msg->ChannelName() << msg->TransmissionRange()
 					<< msg->ScopeData() << msg->Type() << msg->Text();
 			}
 			delete msg;
@@ -1980,7 +1980,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		else
 		{
 			g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! Player %1 Unexpected TCP packet type %2 size %3 unit %4 %5")
-					.arg(m_idPlayer).arg(type).arg(ba.count()).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+					.arg(m_idPlayer).arg(type).arg(ba.count()).arg(m_I->AvatarId().GetID()).arg(UnitName()));
 			m_BadPackets++;
 			Disconnect();
 		}
@@ -2001,7 +2001,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 					AuCommStdChannel::IsStandardChannel(channelName))
 			{
 				g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! Invalid PC_OpenChannelTo from %1 unit %2 %3")
-						.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+						.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName()));
 				m_BadPackets++;
 				Disconnect();
 				break;
@@ -2026,12 +2026,12 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 
 			// Ok to propagate up when coming from this client connection.
 			// Player channel opens to other players are always to 'Everyone' scope.
-			emit OpenChannelTo(m_I->AvatarId(), m_UnitName, sectorId, galaxy, toUnitId, channelName, AuCommStdChannel::Everyone, true);
+			emit OpenChannelTo(m_I->AvatarId(), UnitName(), sectorId, galaxy, toUnitId, channelName, AuCommStdChannel::Everyone, true);
 		}
 		else
 		{
 			g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! Player %1 Unexpected TCP packet type %2 size %3 unit %4 %5")
-					.arg(m_idPlayer).arg(type).arg(ba.count()).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+					.arg(m_idPlayer).arg(type).arg(ba.count()).arg(m_I->AvatarId().GetID()).arg(UnitName()));
 			m_BadPackets++;
 		}
 		break;
@@ -2320,7 +2320,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 
 			if(bcomp.isEmpty())
 				break;
-			QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,m_UnitName);
+			QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,UnitName());
 			AuDesign* design = AuDesign::Unpack(ba);
 			if(design)
 			{
@@ -3483,7 +3483,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				
 				if(bcomp.isEmpty())
 					break;
-				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,m_UnitName);
+				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,UnitName());
 				AuDesign* s = AuDesign::Unpack(ba);
 				if(s)
 				{
@@ -3516,7 +3516,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				
 				if(bcomp.isEmpty())
 					break;
-				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,m_UnitName);
+				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,UnitName());
 				AuDesign* s = AuDesign::Unpack(ba);
 				if(s)
 				{
@@ -3543,7 +3543,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				
 				if(bcomp.isEmpty())
 					break;
-				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,m_UnitName);
+				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,UnitName());
 				AuDesign* s = AuDesign::Unpack(ba);
 				if(s)
 				{
@@ -3589,7 +3589,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 					
 					if(bcomp.isEmpty())
 						break;
-					QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,m_UnitName);
+					QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,UnitName());
 					design = AuDesign::Unpack(ba);
 				}
 				else
@@ -3613,7 +3613,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				
 				if(bcomp.isEmpty())
 					break;
-				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,m_UnitName);
+				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,UnitName());
 				AuDesign* s = AuDesign::Unpack(ba);
 				if(s)
 				{
@@ -3698,7 +3698,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				block >> rating;
 				block >> comment;
 
-				m_I->ScDesignExchangeRate(AuExchangeRatingRec(m_I->AvatarId(), m_UnitName, designId, rating, comment,
+				m_I->ScDesignExchangeRate(AuExchangeRatingRec(m_I->AvatarId(), UnitName(), designId, rating, comment,
 							AuTime::Now()));
 			}
 			else if(doWhat == 6)
@@ -3741,7 +3741,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				
 				if(bcomp.isEmpty())
 					break;
-				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,m_UnitName);
+				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,UnitName());
 				AuDesign* s = AuDesign::Unpack(ba);
 				if(s)
 				{
@@ -3774,7 +3774,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				
 				if(bcomp.isEmpty())
 					break;
-				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,m_UnitName);
+				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,UnitName());
 				AuDesign* s = AuDesign::Unpack(ba);
 				if(s)
 				{
@@ -3801,7 +3801,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				
 				if(bcomp.isEmpty())
 					break;
-				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,m_UnitName);
+				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,UnitName());
 				AuDesign* s = AuDesign::Unpack(ba);
 				if(s)
 				{
@@ -3830,7 +3830,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				
 				if(bcomp.isEmpty())
 					break;
-				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,m_UnitName);
+				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,UnitName());
 				AuDesign* s = AuDesign::Unpack(ba);
 				if(s)
 				{
@@ -3867,7 +3867,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				
 				if(bcomp.isEmpty())
 					break;
-				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,m_UnitName);
+				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,UnitName());
 				AuDesign* s = AuDesign::Unpack(ba);
 				if(s)
 				{
@@ -3900,7 +3900,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				
 				if(bcomp.isEmpty())
 					break;
-				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,m_UnitName);
+				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,UnitName());
 				AuDesign* s = AuDesign::Unpack(ba);
 				if(s)
 				{
@@ -3930,7 +3930,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				
 				if(bcomp.isEmpty())
 					break;
-				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,m_UnitName);
+				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,UnitName());
 				AuDesign* s = AuDesign::Unpack(ba);
 				if(s)
 				{
@@ -3962,7 +3962,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				
 				if(bcomp.isEmpty())
 					break;
-				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,m_UnitName);
+				QByteArray ba = AuUncompress(bcomp, __FILE__, __LINE__,UnitName());
 				AuDesign* s = AuDesign::Unpack(ba);
 				if(s)
 				{
@@ -4050,7 +4050,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				block >> rating;
 				block >> comment;
 
-				m_I->BdDesignExchangeRate(AuExchangeRatingRec(m_I->AvatarId(), m_UnitName, designId, rating, comment,
+				m_I->BdDesignExchangeRate(AuExchangeRatingRec(m_I->AvatarId(), UnitName(), designId, rating, comment,
 							AuTime::Now()));
 			}
 			else if(doWhat == 6)
@@ -4160,7 +4160,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		// Server never gets this.
 		g_Au.LogConnect(auSceneServerApp->LoginName(),
 				QString("CHAT: ERROR! Received a PD_BdErase packet. Hacker? %1 unit %2 %3")
-				.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+				.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName()));
 		Disconnect();
 		break;
 
@@ -4169,7 +4169,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		// Server never gets this.
 		g_Au.LogConnect(auSceneServerApp->LoginName(),
 				QString("CHAT: ERROR! Received a PD_ItErase packet. Hacker? %1 unit %2 %3")
-				.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+				.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName()));
 		Disconnect();
 		break;
 
@@ -4178,7 +4178,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 		// Server never gets this.
 		g_Au.LogConnect(auSceneServerApp->LoginName(),
 				QString("CHAT: ERROR! Received a PD_ScErase packet. Hacker? %1 unit %2 %3")
-				.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+				.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName()));
 		Disconnect();
 		break;
 
@@ -4268,7 +4268,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				block >> capitolOpId;	// Rename building can be done from capitol. Then capitolOpId is the building id to rename.
 
 			if(m_I->Rename(renameWhat, nuName, capitolOpId) && renameWhat == 4)
-				m_UnitName = nuName;
+				SetUnitName(nuName);
 		}
 		break;
 
@@ -4392,7 +4392,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 						resultMsg = tr("One city is sending me its last status report by mail.");
 					else
 						resultMsg = tr("%1 cities are sending me their last status report by mail.").arg(cityIds.count());
-					AuCommThought msg(resultMsg, m_I->AvatarId(), m_UnitName);
+					AuCommThought msg(resultMsg, m_I->AvatarId(), UnitName());
 					g_Au.SendAtomChat(msg);
 				}
 				break;
@@ -4400,7 +4400,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 				SendPlayerOnlineStatus();
 				break;
 			default:
-				qWarning() << "PE_Report Invalid reportWhat" << reportWhat << "unit" << m_I->AvatarId() << m_UnitName;
+				qWarning() << "PE_Report Invalid reportWhat" << reportWhat << "unit" << m_I->AvatarId() << UnitName();
 				break;
 			}
 		}
@@ -5090,7 +5090,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 			else
 			{
 				g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: ERROR! Received a PI_TransferCargo packet with NULL otherShip ID. "
-							"Hacker? %1 unit %2 %3").arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+							"Hacker? %1 unit %2 %3").arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName()));
 			}
 		}
 		break;
@@ -6454,7 +6454,7 @@ void DtChatChannel::ReadPacket(const QByteArray& ba, QTcpSocket& tcpSocket)
 	default:				// No default in debug build for compiler warnings. Compiler warnings wanted in release build.
 #endif
 		g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: ERROR! Player %1 unit %2 %3: Unknown TCP packet type %4 size %5 from %6. Hacker?")
-			.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName).arg(type).arg(ba.count())
+			.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName()).arg(type).arg(ba.count())
 			.arg(tcpSocket.peerAddress().toString()));
 		m_BadPackets++;
 		break;
@@ -7043,7 +7043,7 @@ void DtChatChannel::CheckLoginStatus()
 	{
 		m_Authenticated = false;
 		g_Au.LogConnect(auSceneServerApp->LoginName(), QString("CHAT: DISCONNECT! DtChatChannel::CheckLoginStatus %1 unit %2 %3")
-				.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName));
+				.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName()));
 		Disconnect();	// This player is no longer logged in or the confirmation number is incorrect.
 	}
 }
@@ -7053,7 +7053,7 @@ void DtChatChannel::Disconnect(AuId idAtom)
 	if(UnitId() == idAtom)
 	{
 		QString logmsg = QString("CHAT: Disconnect. Player %1 unit %2 %3")
-			.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(m_UnitName);
+			.arg(m_idPlayer).arg(m_I->AvatarId().GetID()).arg(UnitName());
 		g_Au.LogConnect(auSceneServerApp->LoginName(), logmsg);
 		Disconnect();
 	}
@@ -7351,7 +7351,7 @@ void DtChatChannel::ChatReceivedFromClient(AuCommPacket& msg)
 	if((AcctIsTrial(m_AccountType) || AcctIsExpired(m_AccountType)) && msg.Type() == AuCommPacket::OfferAvatar)
 	{
 		// Trial account is not allowed to transfer their avatar anywhere.
-		AuCommThought msg(tr("I must activate my account before I can give away an avatar."), m_I->AvatarId(), m_UnitName);
+		AuCommThought msg(tr("I must activate my account before I can give away an avatar."), m_I->AvatarId(), UnitName());
 		g_Au.SendAtomChat(msg);
 		return;
 	}
@@ -8089,7 +8089,7 @@ void DtChatChannel::OpenChannelToUnit(AuId fromUnitId, QString fromName, AuId fr
 			if(OpenCommChannel(channelName, (AuCommStdChannel::SCOPE)scope, ""))
 			{
 				// Announce who opened the channel, on that channel.
-				AuCommChannelOpened msg(m_I->AvatarId(), m_UnitName, channelName, fromUnitId, fromName, fromSector, (GALAXY)fromGalaxy,
+				AuCommChannelOpened msg(m_I->AvatarId(), UnitName(), channelName, fromUnitId, fromName, fromSector, (GALAXY)fromGalaxy,
 						AuCommStdChannel::Universe, (AuCommStdChannel::SCOPE)scope);
 				ChatToClient(&msg);
 			}
@@ -8199,13 +8199,13 @@ void DtChatChannel::AgentAssignEmperor(quint32 empireId, const AuId& toWho, cons
 
 	// Send the result on the empire channel.
 	QString resultMsg = tr("%1 designated as emperor of %2.").arg(toName).arg(empireName);
-	AuCommChat empAnnounce(resultMsg, AuCommStdChannel::EmpireChannelName(), m_I->AvatarId(), m_UnitName, UnitSector(), UnitGalaxy(),
+	AuCommChat empAnnounce(resultMsg, AuCommStdChannel::EmpireChannelName(), m_I->AvatarId(), UnitName(), UnitSector(), UnitGalaxy(),
 			AuCommStdChannel::Universe, AuCommStdChannel::Empire);
 	empAnnounce.SetScopeData(empireId);
 	g_Au.SendAtomChat(empAnnounce);
 
 	// Notify agent since they may not be in that empire and won't get that message.
-	AuCommThought msg(resultMsg, m_I->AvatarId(), m_UnitName);
+	AuCommThought msg(resultMsg, m_I->AvatarId(), UnitName());
 	g_Au.SendAtomChat(msg);
 }
 
@@ -8369,9 +8369,9 @@ void DtChatChannel::SceneAtomChanged(AuId oldPersonId, AuId nuPersonId)
 
 void DtChatChannel::SetCurrentPerson(const AuId& personId)
 {
-	// Set the unit id and blank the name.
+	// Set the unit id and resolve the name before updating the unit name under its lock.
 	m_I->SetAvatarId(personId);
-	m_UnitName = "";
+	QString unitName;
 	if(!m_I->AvatarId().IsNull())
 	{
 		AuEther& ether = g_Au.LockEtheriumDelete();
@@ -8379,7 +8379,7 @@ void DtChatChannel::SetCurrentPerson(const AuId& personId)
 		if(person)
 		{
 			// Get the assigned name of the person atom. This is the real name of an agent, not incognito names like 'Entity'.
-			m_UnitName = person->AssignedName();
+			unitName = person->AssignedName();
 
 			// Check to see if the person is in a design studio instance, for the proper state of our local flag.
 			// Can't call InDesignEnvironment because person may not have queried their environment yet.
@@ -8396,6 +8396,7 @@ void DtChatChannel::SetCurrentPerson(const AuId& personId)
 		}
 		g_Au.UnlockEtheriumDelete();
 	}
+	SetUnitName(unitName);
 }
 
 void DtChatChannel::HangarLaunch(bool takeCaptBerth)
@@ -8553,7 +8554,8 @@ void DtChatChannel::FillOrDrainCapacitor(quint8 fillOrDrain, quint8 percent)
 							.arg((int)ship->CapacitorPercent());
 					crewId = engineer->Id();
 					crewName = engineer->Name();
-					sectorId = ship->FindParentSector()->Id();
+					const DaSector* sector = ship->FindParentSector();
+					sectorId = sector ? sector->Id() : AuId();
 					galaxy = ship->Galaxy();
 					shipId = ship->Id();
 				}
@@ -8580,7 +8582,8 @@ void DtChatChannel::FillOrDrainCapacitor(quint8 fillOrDrain, quint8 percent)
 						.arg(percent);
 					crewId = engineer->Id();
 					crewName = engineer->Name();
-					sectorId = ship->FindParentSector()->Id();
+					const DaSector* sector = ship->FindParentSector();
+					sectorId = sector ? sector->Id() : AuId();
 					galaxy = ship->Galaxy();
 					shipId = ship->Id();
 				}
@@ -8598,7 +8601,7 @@ void DtChatChannel::FillOrDrainCapacitor(quint8 fillOrDrain, quint8 percent)
 		// Send the result on the Log channel.
 		if(!crewMsg.isEmpty())
 			resultMsg += tr(" The ship's engineer %1 alerted the crew.").arg(crewName);
-		AuCommThought msg(resultMsg, m_I->AvatarId(), m_UnitName);
+		AuCommThought msg(resultMsg, m_I->AvatarId(), UnitName());
 		g_Au.SendAtomChat(msg);
 	}
 
@@ -8778,7 +8781,7 @@ void DtChatChannel::DesignerArchitectListSc()
 	{
 		m_ScDesignsRequested = true;	// We don't need to notify them more than once per server.
 		AuCommThought msg(QObject::tr("A librarian is retrieving my spacecraft designs. "
-					"If some designs are not present, I should wait a few minutes then try again."), m_I->AvatarId(), m_UnitName);
+					"If some designs are not present, I should wait a few minutes then try again."), m_I->AvatarId(), UnitName());
 		g_Au.SendAtomChat(msg);
 		return;
 	}
@@ -8868,7 +8871,7 @@ void DtChatChannel::ScDesignExchangeList()
 		AuCommThought msg(tr("I am receiving the spacecraft blueprint exchange; the data is %L1 bytes. "
 					"The Spacecraft Exchange window may have requested it. "
 					"I won't receive chat messages until it arrives."
-					).arg(bacomp.size()), m_I->AvatarId(), m_UnitName);
+					).arg(bacomp.size()), m_I->AvatarId(), UnitName());
 		ChatToClient(&msg);	// Send this message to the scene client immediately so it gets there before the exchange data packet.
 	}
 
@@ -8882,7 +8885,7 @@ void DtChatChannel::ScDesignExchangeList()
 
 	if(bacomp.size() > 5000000)
 	{
-		AuCommThought msg(tr("I am done receiving the spacecraft blueprint exchange."), m_I->AvatarId(), m_UnitName);
+		AuCommThought msg(tr("I am done receiving the spacecraft blueprint exchange."), m_I->AvatarId(), UnitName());
 		g_Au.SendAtomChat(msg);
 	}
 }
@@ -8945,7 +8948,7 @@ void DtChatChannel::ShipmentsRefresh(const AuId& opBd, bool sayResult)
 	if(!resultMsg.isEmpty())
 	{
 		// Send the result on the Log channel.
-		AuCommThought msg(resultMsg, m_I->AvatarId(), m_UnitName);
+		AuCommThought msg(resultMsg, m_I->AvatarId(), UnitName());
 		g_Au.SendAtomChat(msg);
 	}
 }
@@ -8971,7 +8974,7 @@ void DtChatChannel::DesignerArchitectListBd()
 	{
 		m_BdDesignsRequested = true;	// We don't need to notify them more than once per server.
 		AuCommThought msg(QObject::tr("A librarian is retrieving my building designs. "
-					"If some designs are not present, I should wait a few minutes then try again."), m_I->AvatarId(), m_UnitName);
+					"If some designs are not present, I should wait a few minutes then try again."), m_I->AvatarId(), UnitName());
 		g_Au.SendAtomChat(msg);
 		return;
 	}
@@ -9065,7 +9068,7 @@ void DtChatChannel::BdDesignExchangeList()
 		AuCommThought msg(tr("I am receiving the building blueprint exchange; the data is %L1 bytes. "
 					"The Construction or Building Exchange window may have requested it. "
 					"I won't receive chat messages until it arrives."
-					).arg(bacomp.size()), m_I->AvatarId(), m_UnitName);
+					).arg(bacomp.size()), m_I->AvatarId(), UnitName());
 		ChatToClient(&msg);	// Send this message to the scene client immediately so it gets there before the exchange data packet.
 	}
 
@@ -9079,7 +9082,7 @@ void DtChatChannel::BdDesignExchangeList()
 
 	if(bacomp.size() > 5000000)
 	{
-		AuCommThought msg(tr("I am done receiving the building blueprint exchange."), m_I->AvatarId(), m_UnitName);
+		AuCommThought msg(tr("I am done receiving the building blueprint exchange."), m_I->AvatarId(), UnitName());
 		g_Au.SendAtomChat(msg);
 	}
 }
@@ -9177,7 +9180,7 @@ void DtChatChannel::ShipmentsRefresh(bool sayResult)
 	if(!resultMsg.isEmpty())
 	{
 		// Send the result on the Log channel.
-		AuCommThought msg(resultMsg, m_I->AvatarId(), m_UnitName);
+		AuCommThought msg(resultMsg, m_I->AvatarId(), UnitName());
 		g_Au.SendAtomChat(msg);
 	}
 }
@@ -9232,7 +9235,7 @@ void DtChatChannel::DesignerArchitectListIt()
 	{
 		m_ItDesignsRequested = true;	// We don't need to notify them more than once per server.
 		AuCommThought msg(QObject::tr("A librarian is retrieving my spacecraft designs. "
-					"If some designs are not present, I should wait a few minutes then try again."), m_I->AvatarId(), m_UnitName);
+					"If some designs are not present, I should wait a few minutes then try again."), m_I->AvatarId(), UnitName());
 		g_Au.SendAtomChat(msg);
 		return;
 	}
@@ -9403,7 +9406,7 @@ void DtChatChannel::BdDesignExchangeList(const QList<quint32>& designIds)
 	{
 		AuCommThought msg(tr("I am receiving the building blueprint exchange; the data is %L1 bytes. "
 					"I won't receive chat messages until it is done."
-					).arg(bacomp.size()), personId, m_UnitName);
+					).arg(bacomp.size()), personId, UnitName());
 		ChatToClient(&msg);	// Send this message to the scene client immediately so it gets there before the exchange data packet.
 	}
 
@@ -9421,22 +9424,22 @@ void DtChatChannel::BdDesignExchangeList(const QList<quint32>& designIds)
 					"The server is loading %L1 additional entries. "
 					"I must refresh the building blueprint exchange to get them.")
 				.arg(cntwaiting)
-				.arg(cnt), personId, m_UnitName);
+				.arg(cnt), personId, UnitName());
 		ChatToClient(&msg);
 	}
 	else if(bacomp.size() > 5000000)
 	{
-		AuCommThought msg(tr("I am done receiving the building blueprint exchange."), personId, m_UnitName);
+		AuCommThought msg(tr("I am done receiving the building blueprint exchange."), personId, UnitName());
 		g_Au.SendAtomChat(msg);
 	}
 	else if(cnt == 1)
 	{
-		AuCommThought msg(tr("I received a building blueprint exchange entry."), personId, m_UnitName);
+		AuCommThought msg(tr("I received a building blueprint exchange entry."), personId, UnitName());
 		ChatToClient(&msg);
 	}
 	else if(cnt)
 	{
-		AuCommThought msg(tr("I received %L1 building blueprint exchange entries.").arg(cnt), personId, m_UnitName);
+		AuCommThought msg(tr("I received %L1 building blueprint exchange entries.").arg(cnt), personId, UnitName());
 		ChatToClient(&msg);
 	}
 }
@@ -9546,7 +9549,7 @@ void DtChatChannel::ScDesignExchangeList(const QList<quint32>& designIds)
 	{
 		AuCommThought msg(tr("I am receiving the spacecraft blueprint exchange; the data is %L1 bytes. "
 					"I won't receive chat messages until it is done."
-					).arg(bacomp.size()), personId, m_UnitName);
+					).arg(bacomp.size()), personId, UnitName());
 		ChatToClient(&msg);	// Send this message to the scene client immediately so it gets there before the exchange data packet.
 	}
 
@@ -9564,22 +9567,22 @@ void DtChatChannel::ScDesignExchangeList(const QList<quint32>& designIds)
 					"The server is loading %L1 additional entries. "
 					"I must refresh the spacecraft blueprint exchange to get them.")
 				.arg(cntwaiting)
-				.arg(cnt), personId, m_UnitName);
+				.arg(cnt), personId, UnitName());
 		ChatToClient(&msg);
 	}
 	else if(bacomp.size() > 5000000)
 	{
-		AuCommThought msg(tr("I am done receiving the spacecraft blueprint exchange."), personId, m_UnitName);
+		AuCommThought msg(tr("I am done receiving the spacecraft blueprint exchange."), personId, UnitName());
 		g_Au.SendAtomChat(msg);
 	}
 	else if(cnt == 1)
 	{
-		AuCommThought msg(tr("I received a spacecraft blueprint exchange entry."), personId, m_UnitName);
+		AuCommThought msg(tr("I received a spacecraft blueprint exchange entry."), personId, UnitName());
 		ChatToClient(&msg);
 	}
 	else if(cnt)
 	{
-		AuCommThought msg(tr("I received %L1 spacecraft blueprint exchange entries.").arg(cnt), personId, m_UnitName);
+		AuCommThought msg(tr("I received %L1 spacecraft blueprint exchange entries.").arg(cnt), personId, UnitName());
 		ChatToClient(&msg);
 	}
 }
