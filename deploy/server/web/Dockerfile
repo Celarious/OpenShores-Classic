@@ -23,7 +23,7 @@ COPY openshores.conf /etc/apache2/sites-available/openshores.conf
 COPY php-fpm-openshores.conf /tmp/php-fpm-openshores.conf
 RUN for d in /etc/php/*/fpm/pool.d; do install -m 0644 /tmp/php-fpm-openshores.conf "$d/zz-openshores.conf"; done \
     && rm -f /tmp/php-fpm-openshores.conf
-COPY index.php status-common.php smtp-mailer.php reset-api.php account-api.php server-status.php server-status.js account-form.js playerson.php galactic.php styles.css api-status.php news-common.php api-news.php news.php admin-news.php navbar.php health.php /opt/openshores/www/
+COPY index.php status-common.php smtp-mailer.php reset-api.php account-api.php server-status.php server-status.js account-form.js playerson.php galactic.php styles.css api-status.php news-common.php api-news.php news.php admin-news.php standings.php avatars.php navbar.php health.php /opt/openshores/www/
 COPY images/ /opt/openshores/www/images/
 COPY fonts/ /opt/openshores/www/fonts/
 COPY register.php reset.php emailchange.php passchange.php status.php /opt/openshores/www/
@@ -58,6 +58,8 @@ RUN chmod 0755 /usr/local/bin/openshores-web /opt/openshores/bin/AuServerStatus 
     && php -l /opt/openshores/www/api-news.php \
     && php -l /opt/openshores/www/news.php \
     && php -l /opt/openshores/www/admin-news.php \
+    && php -l /opt/openshores/www/standings.php \
+    && php -l /opt/openshores/www/avatars.php \
     && php -l /opt/openshores/bin/generate-chat.php \
     && php -l /opt/openshores/www/navbar.php \
     && php -l /opt/openshores/www/register.php \

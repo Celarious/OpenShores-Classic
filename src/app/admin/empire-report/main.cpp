@@ -17,6 +17,7 @@
 #include "auglobal.h"
 #include "aulegacycitycatalogue.h"
 #include "aulegacycitystate.h"
+#include "aulegacygenerationbootstrap.h"
 #include "auutil.h"
 //#include "aupatron.h"
 #include "auscdesign.h"
@@ -48,10 +49,16 @@
 #include "dtmgrchannel.h"
 #include "dzspecies.h"
 #include "hashpack.h"
+#include <cmath>
 #include <iostream>
 #include <utility>
 #include <QCoreApplication>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonValue>
+#include <QPair>
 #include <QSet>
 #include <QSqlDatabase>
 #include <QSqlError>
@@ -270,6 +277,9 @@ public:
 	void ReportIndustriesWiki();
 	void ReportItem(QTextStream& so, const AuEmpireReportItem& item, const QList<AuEmpireReportItem>& reportItems, int treeDepth,
 			int itemRank);
+	QJsonObject BuildStandingsNodeJson(const AuEmpireReportItem& item, const QList<AuEmpireReportItem>& reportItems,
+			int treeDepth, int itemRank) const;
+	QJsonObject BuildPlayerStatsJson(const AuPlayerStats& stats, const DzSpeciesHash& species, const DgData& gd) const;
 	void ReportLimboAtoms(QSqlDatabase& dbUniverse);
 	void ReportLostShips(QSqlDatabase& dbUniverse, AuIdList& limboRescueMe);
 	void ReportManufacturingProcesses(QSqlDatabase& dbUniverse);
@@ -498,11 +508,15 @@ public:
 	AuId		m_CapitolCity;
 	QList<AuCityItem>	m_Cities;		// cities and their populations and occupation status
 	QString		m_Emperor;		// title and name of emperor
+	AuId		m_EmperorId;	// atom id of emperor
+	QString		m_EmperorName;	// raw unescaped title and name of emperor
 	quint32		m_EmpireId;		// empire record id
 	QString		m_FlagFile;		// name of flag file
 	QSize		m_FlagSize;
+	bool		m_HasFlag;		// true if empire flag image was saved
 	QMap<AuId, QString>	m_Galaxies;		// galaxy names
 	QString		m_Heirs;		// person names of vice presidents/heirs, separated by <br>
+	QList<QPair<AuId, QString> >	m_HeirList;	// raw unescaped heir ids and names
 	QList<AuCityItem>	m_LostCities;		// lost but still allegiant cities and their populations and occupation status
 	QString		m_Name;			// empire name
 	quint32		m_Overlord;		// Overlord empire for vassals.
@@ -519,6 +533,7 @@ public:
 	AuEmpireReportItem()
 	{
 		m_EmpireId = 0;
+		m_HasFlag = false;
 		m_Overlord = 0;
 		m_ScoreKnown = false;
 		m_Tribute = 0;
@@ -527,6 +542,7 @@ public:
 	AuEmpireReportItem(const AuEmpireReportItem& c) :
 		m_Cities(c.m_Cities),
 		m_Galaxies(c.m_Galaxies),
+		m_HeirList(c.m_HeirList),
 		m_LostCities(c.m_LostCities),
 		m_Planets(c.m_Planets),
 		m_Players(c.m_Players),
@@ -536,9 +552,12 @@ public:
 		m_Vassals(c.m_Vassals)
 	{
 		m_Emperor = c.m_Emperor;
+		m_EmperorId = c.m_EmperorId;
+		m_EmperorName = c.m_EmperorName;
 		m_EmpireId = c.m_EmpireId;
 		m_FlagFile = c.m_FlagFile;
 		m_FlagSize = c.m_FlagSize;
+		m_HasFlag = c.m_HasFlag;
 		m_Heirs = c.m_Heirs;
 		m_Name = c.m_Name;
 		m_Overlord = c.m_Overlord;
@@ -551,6 +570,7 @@ public:	// Operators
 	{
 		m_Cities = c.m_Cities;
 		m_Galaxies = c.m_Galaxies;
+		m_HeirList = c.m_HeirList;
 		m_LostCities = c.m_LostCities;
 		m_Planets = c.m_Planets;
 		m_Players = c.m_Players;
@@ -559,9 +579,12 @@ public:	// Operators
 		m_Systems = c.m_Systems;
 		m_Vassals = c.m_Vassals;
 		m_Emperor = c.m_Emperor;
+		m_EmperorId = c.m_EmperorId;
+		m_EmperorName = c.m_EmperorName;
 		m_EmpireId = c.m_EmpireId;
 		m_FlagFile = c.m_FlagFile;
 		m_FlagSize = c.m_FlagSize;
+		m_HasFlag = c.m_HasFlag;
 		m_Heirs = c.m_Heirs;
 		m_Name = c.m_Name;
 		m_Overlord = c.m_Overlord;
@@ -1403,6 +1426,84 @@ usage:
 	exit(0);
 }
 
+static bool EnsureLegacyMetadataLoaded()
+{
+	QString error;
+	if(!AuLegacyCityCatalogue::LoadBuiltIn(error))
+	{
+		qWarning() << "Failed to load legacy city catalogue:" << error;
+		return false;
+	}
+	const AuLegacyCityCatalogue* catalogue = AuLegacyCityCatalogue::BuiltIn();
+	if(!catalogue)
+		return false;
+	if(!g_Au.InstallLegacyCommodityDescriptors(catalogue->RuntimeCommodityDescriptors(), error))
+	{
+		qWarning() << "Failed to install legacy commodity descriptors:" << error;
+		return false;
+	}
+	if(!g_Au.IsLegacyGeneration())
+		g_Au.SetGenerationIdentity(AuLegacyGenerationCapability());
+	return true;
+}
+
+static QJsonValue FlagJson(const QString& file, const QSize& size, bool hasFlag)
+{
+	if(!hasFlag || size.width() <= 0 || size.height() <= 0)
+		return QJsonValue(QJsonValue::Null);
+	QJsonObject obj;
+	obj.insert(QStringLiteral("file"), file);
+	obj.insert(QStringLiteral("width"), size.width());
+	obj.insert(QStringLiteral("height"), size.height());
+	return obj;
+}
+
+static QString LineageJsonString(const DaPerson* person)
+{
+	if(person->IsLineageHighborn())
+		return QStringLiteral("highborn");
+	if(person->IsLineageDemiavatar())
+		return QStringLiteral("demiavatar");
+	return QStringLiteral("avatar");
+}
+
+static QString IndustryDisplayName(INDUSTRYID iid, const DgData& gd)
+{
+	if(const AuLegacyCityCatalogue* catalogue = AuLegacyCityCatalogue::BuiltIn())
+	{
+		if(const AuLegacyCity::IndustryRecord* rec = catalogue->Industry(AuLegacyCity::IndustryId(quint8(iid))))
+			if(!rec->name.isEmpty())
+				return rec->name;
+	}
+	return gd.IndustryName(iid);
+}
+
+static void InsertNonZeroInt(QJsonObject& obj, const char* key, qint64 value)
+{
+	if(value != 0)
+		obj.insert(QLatin1String(key), value);
+}
+
+static bool WriteJsonFile(const QString& fileName, const QJsonObject& root)
+{
+	QFile output(fileName);
+	if(!output.open(QIODevice::WriteOnly | QIODevice::Truncate))
+	{
+		qWarning() << "Failed to open JSON report" << fileName << output.errorString();
+		return false;
+	}
+	QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Compact);
+	payload.append('\n');
+	if(output.write(payload) != payload.size() || !output.flush())
+	{
+		qWarning() << "Failed to write JSON report" << fileName << output.errorString();
+		output.close();
+		return false;
+	}
+	output.close();
+	return true;
+}
+
 void AuEmpireReport::EmpireReport(QSqlDatabase& dbUniverse, bool reportPlayers, bool reportExchange)
 {
 	bool traceReport = false;
@@ -1430,9 +1531,7 @@ void AuEmpireReport::EmpireReport(QSqlDatabase& dbUniverse, bool reportPlayers, 
 	QMultiMap<quint32, AuCityData> cities;	// key is empire id
 	quint32 bdCount = 0;
 	{
-		QString catalogueError;
-		if(!AuLegacyCityCatalogue::LoadBuiltIn(catalogueError))
-			qWarning() << "Failed to load legacy city catalogue:" << catalogueError;
+		EnsureLegacyMetadataLoaded();
 
 		QSqlQuery qryLegacyCities(QString(), dbUniverse);
 		qryLegacyCities.prepare(QStringLiteral(
@@ -1718,6 +1817,8 @@ void AuEmpireReport::EmpireReport(QSqlDatabase& dbUniverse, bool reportPlayers, 
 		AuEmpireReportItem item;
 		item.m_EmpireId = (*ehi).second.m_id;
 		item.m_Name = (*ehi).second.Name();
+		item.m_EmperorId = emperorId;
+		item.m_EmperorName = emperorName;
 		item.m_Emperor = reportPlayers
 			? QString("<a class=\"ll\" href=\"p%1.php\">%2</a>").arg(emperorId.StringId(), emperorName.toHtmlEscaped())
 			: emperorName.toHtmlEscaped();
@@ -1726,6 +1827,7 @@ void AuEmpireReport::EmpireReport(QSqlDatabase& dbUniverse, bool reportPlayers, 
 		(*ehi).second.VicePresidents(heirs);
 		for(QMultiMap<QString, AuId>::const_iterator hi = heirs.cbegin(); hi != heirs.cend(); hi++)
 		{
+			item.m_HeirList.append(QPair<AuId, QString>(*hi, hi.key()));
 			QString haddr = reportPlayers
 				? QString("<a class=\"ll\" href=\"p%1.php\">%2</a>").arg((*hi).StringId(), hi.key().toHtmlEscaped())
 				: hi.key().toHtmlEscaped();
@@ -1736,7 +1838,7 @@ void AuEmpireReport::EmpireReport(QSqlDatabase& dbUniverse, bool reportPlayers, 
 		}
 
 		item.m_FlagFile = QString("%1.png").arg(item.m_EmpireId);
-		(*ehi).second.m_flag.save(item.m_FlagFile);		// Store the flag into a file so we can link to it.
+		item.m_HasFlag = !(*ehi).second.m_flag.isNull() && (*ehi).second.m_flag.save(item.m_FlagFile);		// Store the flag into a file so we can link to it.
 		item.m_FlagSize = (*ehi).second.m_flag.size();
 
 		// Empire citizens
@@ -1985,6 +2087,61 @@ void AuEmpireReport::EmpireReport(QSqlDatabase& dbUniverse, bool reportPlayers, 
 	if(traceReport)
 		qDebug() << "Report items sorted." << QDateTime::currentDateTime();
 
+	if(!reportPlayers && !reportExchange)
+	{
+		QDateTime now = QDateTime::currentDateTimeUtc();
+		QJsonArray standingsArray;
+		int rank = 1;
+		int topLevelEmpires = 0;
+		for(QList<AuEmpireReportItem>::const_iterator ri = reportItems.cbegin(); ri != reportItems.cend(); ri++)
+		{
+			if(!(*ri).IsTopLevelEmpire())
+				continue;
+			topLevelEmpires++;
+			standingsArray.append(BuildStandingsNodeJson(*ri, reportItems, 0, rank++));
+		}
+
+		QJsonObject summary;
+		summary.insert(QStringLiteral("rankedEmpires"), topLevelEmpires);
+		summary.insert(QStringLiteral("totalEmpires"), empireCount);
+
+		QJsonObject totals;
+		totals.insert(QStringLiteral("avatars"), qint64(avatarCount));
+		totals.insert(QStringLiteral("officers"), qint64(officerCount));
+		totals.insert(QStringLiteral("crew"), qint64(crewCount));
+		totals.insert(QStringLiteral("troops"), qint64(troopCount));
+		totals.insert(QStringLiteral("passengers"), qint64(passengerCount));
+		totals.insert(QStringLiteral("workers"), qint64(workerCount));
+		totals.insert(QStringLiteral("indigenous"), qint64(indCount));
+		totals.insert(QStringLiteral("spacecraft"), qint64(spacecraftCount));
+		totals.insert(QStringLiteral("vehicles"), qint64(vehicleCount));
+		totals.insert(QStringLiteral("cities"), cities.count());
+		totals.insert(QStringLiteral("buildings"), qint64(bdCount));
+		totals.insert(QStringLiteral("asteroids"), qint64(roidCount));
+		totals.insert(QStringLiteral("solarSystems"), qint64(systemCount));
+		totals.insert(QStringLiteral("sectors"), qint64(sectorCount));
+		totals.insert(QStringLiteral("galaxies"), qint64(galaxyCount));
+		totals.insert(QStringLiteral("universe"), 1);
+
+		QJsonObject root;
+		root.insert(QStringLiteral("schemaVersion"), 1);
+		root.insert(QStringLiteral("generatedAt"), now.toString(Qt::ISODate));
+		root.insert(QStringLiteral("summary"), summary);
+		root.insert(QStringLiteral("totals"), totals);
+		root.insert(QStringLiteral("standings"), standingsArray);
+
+		QFile sofile;
+		sofile.open(stdout, QIODevice::WriteOnly);
+		QByteArray payload = QJsonDocument(root).toJson(QJsonDocument::Compact);
+		payload.append('\n');
+		sofile.write(payload);
+		sofile.flush();
+		sofile.close();
+		if(traceReport)
+			qDebug() << "EmpireReport JSON Finished" << QDateTime::currentDateTime();
+		return;
+	}
+
 	// Create web pages.
 	QFile sofile;
 	sofile.open(stdout, QIODevice::WriteOnly);
@@ -2192,6 +2349,447 @@ void AuEmpireReport::ReportItem(QTextStream& so, const AuEmpireReportItem& item,
 			ReportItem(so, *ri, reportItems, treeDepth+1, 0);	// The item is subordinate to the current item.
 }
 
+QJsonObject AuEmpireReport::BuildStandingsNodeJson(const AuEmpireReportItem& item, const QList<AuEmpireReportItem>& reportItems,
+		int treeDepth, int itemRank) const
+{
+	QJsonObject node;
+	if(itemRank > 0)
+		node.insert(QStringLiteral("rank"), itemRank);
+	else
+		node.insert(QStringLiteral("rank"), QJsonValue(QJsonValue::Null));
+
+	node.insert(QStringLiteral("empireId"), qint64(item.m_EmpireId));
+	node.insert(QStringLiteral("name"), item.m_Name);
+	if(treeDepth == 0)
+		node.insert(QStringLiteral("relation"), QStringLiteral("empire"));
+	else if(item.m_Tribute >= 10)
+		node.insert(QStringLiteral("relation"), QStringLiteral("vassal"));
+	else
+		node.insert(QStringLiteral("relation"), QStringLiteral("ally"));
+	node.insert(QStringLiteral("tribute"), int(item.m_Tribute));
+	node.insert(QStringLiteral("flag"), FlagJson(item.m_FlagFile, item.m_FlagSize, item.m_HasFlag));
+
+	if(!item.m_EmperorId.IsNull() || !item.m_EmperorName.isEmpty())
+	{
+		QJsonObject empObj;
+		empObj.insert(QStringLiteral("id"), item.m_EmperorId.IsNull() ? QJsonValue(QJsonValue::Null) : QJsonValue(item.m_EmperorId.StringId()));
+		empObj.insert(QStringLiteral("name"), item.m_EmperorName);
+		node.insert(QStringLiteral("emperor"), empObj);
+	}
+	else
+	{
+		node.insert(QStringLiteral("emperor"), QJsonValue(QJsonValue::Null));
+	}
+
+	QJsonArray heirsArray;
+	for(int i = 0; i < item.m_HeirList.size(); ++i)
+	{
+		QJsonObject heirObj;
+		const AuId& hid = item.m_HeirList[i].first;
+		heirObj.insert(QStringLiteral("id"), hid.IsNull() ? QJsonValue(QJsonValue::Null) : QJsonValue(hid.StringId()));
+		heirObj.insert(QStringLiteral("name"), item.m_HeirList[i].second);
+		heirsArray.append(heirObj);
+	}
+	node.insert(QStringLiteral("heirs"), heirsArray);
+	node.insert(QStringLiteral("scoreSystems"), item.m_ScoreSystems.count());
+	node.insert(QStringLiteral("ownSystems"), item.m_Systems.count());
+
+	QJsonArray subsArray;
+	for(QList<AuEmpireReportItem>::const_iterator ri = reportItems.cbegin(); ri != reportItems.cend(); ri++)
+		if((*ri).m_Overlord == item.m_EmpireId && (*ri).m_ScoreSystems.size())
+			subsArray.append(BuildStandingsNodeJson(*ri, reportItems, treeDepth + 1, 0));
+	node.insert(QStringLiteral("subordinates"), subsArray);
+	return node;
+}
+
+QJsonObject AuEmpireReport::BuildPlayerStatsJson(const AuPlayerStats& stats, const DzSpeciesHash& species, const DgData& gd) const
+{
+	QMutexLocker locker(&stats.m_StatsLock);
+	QJsonObject out;
+
+	// Planets
+	QJsonArray planetsArr;
+	const size_t planetTypeCount = sizeof(s_PlanetStatType) / sizeof(s_PlanetStatType[0]);
+	for(AuPlayerStatsPlanets::const_iterator it = stats.m_Planets.cbegin(); it != stats.m_Planets.cend(); ++it)
+	{
+		const AuPlayerStatsPlanet& p = (*it).second;
+		QJsonObject pObj;
+		const size_t typeIdx = size_t((*it).first);
+		pObj.insert(QStringLiteral("typeId"), int(typeIdx));
+		pObj.insert(QStringLiteral("typeName"), typeIdx < planetTypeCount ? s_PlanetStatType[typeIdx] : QString("Planet Type %1").arg(int(typeIdx)));
+		if(p.m_Treaded) pObj.insert(QStringLiteral("treaded"), true);
+		InsertNonZeroInt(pObj, "firstFlags", p.m_FirstFlags);
+		if(std::isfinite(p.m_HighestFall) && p.m_HighestFall > 0.0f) pObj.insert(QStringLiteral("highestFall"), double(p.m_HighestFall));
+		if(std::isfinite(p.m_DeepestSwim) && p.m_DeepestSwim > 0.0f) pObj.insert(QStringLiteral("deepestSwim"), double(p.m_DeepestSwim));
+		InsertNonZeroInt(pObj, "beamDownLand", p.m_BeamDownLand);
+		InsertNonZeroInt(pObj, "beamDownSea", p.m_BeamDownSea);
+		InsertNonZeroInt(pObj, "beamUpLand", p.m_BeamUpLand);
+		InsertNonZeroInt(pObj, "beamUpSea", p.m_BeamUpSea);
+
+		QJsonObject entries;
+		InsertNonZeroInt(entries, "eva", p.m_EntryEVA);
+		InsertNonZeroInt(entries, "motorBike", p.m_EntryMotorBike);
+		InsertNonZeroInt(entries, "rocket", p.m_EntryRocket);
+		InsertNonZeroInt(entries, "sailBoat", p.m_EntrySailBoat);
+		InsertNonZeroInt(entries, "spaceFighterF1", p.m_EntrySpaceFighterF1);
+		InsertNonZeroInt(entries, "spaceFighterF2", p.m_EntrySpaceFighterF2);
+		InsertNonZeroInt(entries, "station", p.m_EntryStation);
+		InsertNonZeroInt(entries, "spaceship", p.m_EntrySpaceship);
+		InsertNonZeroInt(entries, "starship", p.m_EntryStarship);
+		InsertNonZeroInt(entries, "submarine", p.m_EntrySubmarine);
+		InsertNonZeroInt(entries, "suv", p.m_EntrySUV);
+		InsertNonZeroInt(entries, "apc", p.m_EntryAPC);
+		InsertNonZeroInt(entries, "farmMachinery", p.m_EntryFarmMachinery);
+		InsertNonZeroInt(entries, "helicopter", p.m_EntryHelicopter);
+		InsertNonZeroInt(entries, "spaceTransport", p.m_EntrySpaceTransport);
+		if(!entries.isEmpty()) pObj.insert(QStringLiteral("entries"), entries);
+
+		QJsonObject exits;
+		InsertNonZeroInt(exits, "eva", p.m_ExitEVA);
+		InsertNonZeroInt(exits, "motorBike", p.m_ExitMotorBike);
+		InsertNonZeroInt(exits, "rocket", p.m_ExitRocket);
+		InsertNonZeroInt(exits, "sailBoat", p.m_ExitSailBoat);
+		InsertNonZeroInt(exits, "spaceFighterF1", p.m_ExitSpaceFighterF1);
+		InsertNonZeroInt(exits, "spaceFighterF2", p.m_ExitSpaceFighterF2);
+		InsertNonZeroInt(exits, "station", p.m_ExitStation);
+		InsertNonZeroInt(exits, "spaceship", p.m_ExitSpaceship);
+		InsertNonZeroInt(exits, "starship", p.m_ExitStarship);
+		InsertNonZeroInt(exits, "submarine", p.m_ExitSubmarine);
+		InsertNonZeroInt(exits, "suv", p.m_ExitSUV);
+		InsertNonZeroInt(exits, "apc", p.m_ExitAPC);
+		InsertNonZeroInt(exits, "farmMachinery", p.m_ExitFarmMachinery);
+		InsertNonZeroInt(exits, "helicopter", p.m_ExitHelicopter);
+		InsertNonZeroInt(exits, "spaceTransport", p.m_ExitSpaceTransport);
+		if(!exits.isEmpty()) pObj.insert(QStringLiteral("exits"), exits);
+
+		if(pObj.size() > 2)
+			planetsArr.append(pObj);
+	}
+	if(!planetsArr.isEmpty()) out.insert(QStringLiteral("planets"), planetsArr);
+
+	// Stars
+	QJsonArray starsArr;
+	for(AuPlayerStatsStars::const_iterator it = stats.m_Stars.cbegin(); it != stats.m_Stars.cend(); ++it)
+	{
+		const AuPlayerStatsStar& s = (*it).second;
+		QJsonObject burns;
+		InsertNonZeroInt(burns, "eva", s.m_SunBurnEVA);
+		InsertNonZeroInt(burns, "motorBike", s.m_SunBurnMotorBike);
+		InsertNonZeroInt(burns, "rocket", s.m_SunBurnRocket);
+		InsertNonZeroInt(burns, "sailBoat", s.m_SunBurnSailBoat);
+		InsertNonZeroInt(burns, "spaceFighterF1", s.m_SunBurnSpaceFighterF1);
+		InsertNonZeroInt(burns, "spaceFighterF2", s.m_SunBurnSpaceFighterF2);
+		InsertNonZeroInt(burns, "station", s.m_SunBurnStation);
+		InsertNonZeroInt(burns, "spaceship", s.m_SunBurnSpaceship);
+		InsertNonZeroInt(burns, "starship", s.m_SunBurnStarship);
+		InsertNonZeroInt(burns, "submarine", s.m_SunBurnSubmarine);
+		InsertNonZeroInt(burns, "suv", s.m_SunBurnSUV);
+		InsertNonZeroInt(burns, "apc", s.m_SunBurnAPC);
+		InsertNonZeroInt(burns, "farmMachinery", s.m_SunBurnFarmMachinery);
+		InsertNonZeroInt(burns, "helicopter", s.m_SunBurnHelicopter);
+		InsertNonZeroInt(burns, "spaceTransport", s.m_SunBurnSpaceTransport);
+		if(!burns.isEmpty())
+		{
+			QJsonObject sObj;
+			sObj.insert(QStringLiteral("typeId"), int((*it).first));
+			sObj.insert(QStringLiteral("typeName"), StarStatName((*it).first));
+			sObj.insert(QStringLiteral("sunBurns"), burns);
+			starsArr.append(sObj);
+		}
+	}
+	if(!starsArr.isEmpty()) out.insert(QStringLiteral("stars"), starsArr);
+
+	// Crafts (ships & vehicles)
+	QJsonArray craftsArr;
+	const size_t craftTypeCount = sizeof(s_CraftStatType) / sizeof(s_CraftStatType[0]);
+	for(AuPlayerStatsCrafts::const_iterator it = stats.m_ShipsAndVehicles.cbegin(); it != stats.m_ShipsAndVehicles.cend(); ++it)
+	{
+		const AuPlayerStatsCraft& c = (*it).second;
+		QJsonObject cObj;
+		const size_t typeIdx = size_t((*it).first);
+		cObj.insert(QStringLiteral("typeId"), int(typeIdx));
+		cObj.insert(QStringLiteral("typeName"), typeIdx < craftTypeCount ? s_CraftStatType[typeIdx] : QString("Craft Type %1").arg(int(typeIdx)));
+		InsertNonZeroInt(cObj, "captures", c.m_Captures);
+		InsertNonZeroInt(cObj, "deadHeads", c.m_DeadHeads);
+		InsertNonZeroInt(cObj, "repairsBought", c.m_RepairsBought);
+		InsertNonZeroInt(cObj, "repairsByHand", c.m_RepairsByHand);
+		InsertNonZeroInt(cObj, "sectorsTraversed", c.m_SectorsTraversed);
+		InsertNonZeroInt(cObj, "upgradesBought", c.m_UpgradesBought);
+		InsertNonZeroInt(cObj, "wormholes", c.m_Wormholes);
+		if(cObj.size() > 2)
+			craftsArr.append(cObj);
+	}
+	if(!craftsArr.isEmpty()) out.insert(QStringLiteral("crafts"), craftsArr);
+
+	// Stations
+	QJsonArray stationsArr;
+	const size_t stationTypeCount = sizeof(s_StationStatType) / sizeof(s_StationStatType[0]);
+	for(AuPlayerStatsStations::const_iterator it = stats.m_Stations.cbegin(); it != stats.m_Stations.cend(); ++it)
+	{
+		const AuPlayerStatsStation& st = (*it).second;
+		QJsonObject stObj;
+		const size_t typeIdx = size_t((*it).first);
+		stObj.insert(QStringLiteral("typeId"), int(typeIdx));
+		stObj.insert(QStringLiteral("typeName"), typeIdx < stationTypeCount ? s_StationStatType[typeIdx] : QString("Station Type %1").arg(int(typeIdx)));
+		InsertNonZeroInt(stObj, "highestQ", st.m_HighestQ);
+		InsertNonZeroInt(stObj, "minutes", st.m_Minutes);
+		if(stObj.size() > 2)
+			stationsArr.append(stObj);
+	}
+	if(!stationsArr.isEmpty()) out.insert(QStringLiteral("stations"), stationsArr);
+
+	// Spacecraft systems
+	QJsonArray systemsArr;
+	for(AuPlayerStatsSystems::const_iterator it = stats.m_Systems.cbegin(); it != stats.m_Systems.cend(); ++it)
+	{
+		const AuPlayerStatsSystem& sys = (*it).second;
+		QJsonObject sysObj;
+		sysObj.insert(QStringLiteral("systemId"), int((*it).first));
+		sysObj.insert(QStringLiteral("systemName"), ScSystemName((*it).first));
+		InsertNonZeroInt(sysObj, "repairs", sys.m_Repairs);
+		InsertNonZeroInt(sysObj, "upgrades", sys.m_Upgrades);
+		if(sysObj.size() > 2)
+			systemsArr.append(sysObj);
+	}
+	if(!systemsArr.isEmpty()) out.insert(QStringLiteral("systems"), systemsArr);
+
+	// Items
+	QJsonArray itemsArr;
+	for(AuPlayerStatsItems::const_iterator it = stats.m_Items.cbegin(); it != stats.m_Items.cend(); ++it)
+	{
+		const AuPlayerStatsItem& item = (*it).second;
+		QJsonObject iObj;
+		iObj.insert(QStringLiteral("commodityId"), int((*it).first));
+		iObj.insert(QStringLiteral("commodityName"), g_Au.CommodityName((*it).first));
+		if(item.m_HadInventory) iObj.insert(QStringLiteral("hadInventory"), true);
+		InsertNonZeroInt(iObj, "highestQ", item.m_HighestQ);
+		InsertNonZeroInt(iObj, "boughtCargo", item.m_BoughtCargo);
+		InsertNonZeroInt(iObj, "boughtInventory", item.m_BoughtInventory);
+		InsertNonZeroInt(iObj, "soldCargo", item.m_SoldCargo);
+		InsertNonZeroInt(iObj, "soldInventory", item.m_SoldInventory);
+		InsertNonZeroInt(iObj, "craftedAtIndustry", item.m_CraftedAtIndustry);
+		InsertNonZeroInt(iObj, "craftedByHand", item.m_CraftedByHand);
+		InsertNonZeroInt(iObj, "foraged", item.m_Foraged);
+		InsertNonZeroInt(iObj, "kills", item.m_Kills);
+		InsertNonZeroInt(iObj, "killedBy", item.m_KilledBy);
+		InsertNonZeroInt(iObj, "usesAsWeapon", item.m_UsesAsWeapon);
+		InsertNonZeroInt(iObj, "usesOnOther", item.m_UsesOnOther);
+		InsertNonZeroInt(iObj, "usesOnSelf", item.m_UsesOnSelf);
+		if(iObj.size() > 2)
+			itemsArr.append(iObj);
+	}
+	if(!itemsArr.isEmpty()) out.insert(QStringLiteral("items"), itemsArr);
+
+	// Combat (kills, deaths, flags captured, buildings destroyed)
+	QJsonObject combat;
+	QJsonArray killsArr;
+	const size_t killTypeCount = sizeof(s_KillStatType) / sizeof(s_KillStatType[0]);
+	for(AuPlayerStatsKills::const_iterator it = stats.m_Kills.cbegin(); it != stats.m_Kills.cend(); ++it)
+	{
+		const AuPlayerStatsKill& k = (*it).second;
+		if(k.m_Kills == 0 && k.m_KilledBy == 0)
+			continue;
+		QJsonObject kObj;
+		const size_t typeIdx = size_t((*it).first);
+		kObj.insert(QStringLiteral("typeId"), int(typeIdx));
+		kObj.insert(QStringLiteral("typeName"), typeIdx < killTypeCount ? s_KillStatType[typeIdx] : QString("Kill Type %1").arg(int(typeIdx)));
+		InsertNonZeroInt(kObj, "kills", k.m_Kills);
+		InsertNonZeroInt(kObj, "killedBy", k.m_KilledBy);
+		killsArr.append(kObj);
+	}
+	if(!killsArr.isEmpty()) combat.insert(QStringLiteral("kills"), killsArr);
+
+	QJsonArray deathsArr;
+	for(AuPlayerStatsDeaths::const_iterator it = stats.m_Deaths.cbegin(); it != stats.m_Deaths.cend(); ++it)
+	{
+		if((*it).second == 0)
+			continue;
+		QJsonObject dObj;
+		dObj.insert(QStringLiteral("effectId"), int((*it).first));
+		dObj.insert(QStringLiteral("effectName"), EffectName((*it).first));
+		dObj.insert(QStringLiteral("count"), int((*it).second));
+		deathsArr.append(dObj);
+	}
+	if(!deathsArr.isEmpty()) combat.insert(QStringLiteral("deaths"), deathsArr);
+
+	QJsonObject flagsCaptured;
+	InsertNonZeroInt(flagsCaptured, "base", stats.m_FlagsCapturedBase);
+	InsertNonZeroInt(flagsCaptured, "city", stats.m_FlagsCapturedCity);
+	InsertNonZeroInt(flagsCaptured, "sectorCapital", stats.m_FlagsCapturedCapitalSector);
+	InsertNonZeroInt(flagsCaptured, "galaxyCapital", stats.m_FlagsCapturedCapitalGalaxy);
+	InsertNonZeroInt(flagsCaptured, "empireCapital", stats.m_FlagsCapturedCapitalEmpire);
+	if(!flagsCaptured.isEmpty()) combat.insert(QStringLiteral("flagsCaptured"), flagsCaptured);
+
+	auto serializeBuildingKills = [&gd](const AuPlayerStatsBuildingKills& bk) -> QJsonArray
+	{
+		QJsonArray arr;
+		for(AuPlayerStatsBuildingKills::const_iterator it = bk.cbegin(); it != bk.cend(); ++it)
+		{
+			if((*it).second == 0)
+				continue;
+			QJsonObject obj;
+			obj.insert(QStringLiteral("industryId"), int((*it).first));
+			obj.insert(QStringLiteral("industryName"), IndustryDisplayName((*it).first, gd));
+			obj.insert(QStringLiteral("count"), int((*it).second));
+			arr.append(obj);
+		}
+		return arr;
+	};
+	QJsonObject bdsDestroyed;
+	QJsonArray tmpArr;
+	tmpArr = serializeBuildingKills(stats.m_BuildingsDestroyedFriend); if(!tmpArr.isEmpty()) bdsDestroyed.insert(QStringLiteral("friend"), tmpArr);
+	tmpArr = serializeBuildingKills(stats.m_BuildingsDestroyedNeutral); if(!tmpArr.isEmpty()) bdsDestroyed.insert(QStringLiteral("neutral"), tmpArr);
+	tmpArr = serializeBuildingKills(stats.m_BuildingsDestroyedEnemy); if(!tmpArr.isEmpty()) bdsDestroyed.insert(QStringLiteral("enemy"), tmpArr);
+	tmpArr = serializeBuildingKills(stats.m_BuildingsDestroyedEmpire); if(!tmpArr.isEmpty()) bdsDestroyed.insert(QStringLiteral("empire"), tmpArr);
+	tmpArr = serializeBuildingKills(stats.m_BuildingsDestroyedAlly); if(!tmpArr.isEmpty()) bdsDestroyed.insert(QStringLiteral("ally"), tmpArr);
+	tmpArr = serializeBuildingKills(stats.m_BuildingsDestroyedVassal); if(!tmpArr.isEmpty()) bdsDestroyed.insert(QStringLiteral("vassal"), tmpArr);
+	if(!bdsDestroyed.isEmpty()) combat.insert(QStringLiteral("buildingsDestroyed"), bdsDestroyed);
+
+	if(!combat.isEmpty()) out.insert(QStringLiteral("combat"), combat);
+
+	// Buildings constructed/manufactured
+	auto serializeBuildings = [&gd](const AuPlayerStatsBuildings& bs) -> QJsonArray
+	{
+		QJsonArray arr;
+		for(AuPlayerStatsBuildings::const_iterator it = bs.cbegin(); it != bs.cend(); ++it)
+		{
+			const AuPlayerStatsBuilding& b = (*it).second;
+			if(b.m_Built == 0 && b.m_ConstructionLabor == 0 && b.m_ManufactureGo == 0)
+				continue;
+			QJsonObject obj;
+			obj.insert(QStringLiteral("industryId"), int((*it).first));
+			obj.insert(QStringLiteral("industryName"), IndustryDisplayName((*it).first, gd));
+			InsertNonZeroInt(obj, "built", b.m_Built);
+			InsertNonZeroInt(obj, "constructionLabor", b.m_ConstructionLabor);
+			InsertNonZeroInt(obj, "manufactureGo", b.m_ManufactureGo);
+			arr.append(obj);
+		}
+		return arr;
+	};
+	QJsonObject buildings;
+	tmpArr = serializeBuildings(stats.m_BuildingsHabitable); if(!tmpArr.isEmpty()) buildings.insert(QStringLiteral("habitable"), tmpArr);
+	tmpArr = serializeBuildings(stats.m_BuildingsHarsh); if(!tmpArr.isEmpty()) buildings.insert(QStringLiteral("harsh"), tmpArr);
+	if(!buildings.isEmpty()) out.insert(QStringLiteral("buildings"), buildings);
+
+	// Designs
+	auto serializeIdCounts = [](const unordered_map<quint32, quint16, AuDesignIdHash>& mapData) -> QJsonObject
+	{
+		QJsonObject obj;
+		for(auto it = mapData.cbegin(); it != mapData.cend(); ++it)
+			if((*it).second != 0)
+				obj.insert(QString::number((*it).first), int((*it).second));
+		return obj;
+	};
+	auto serializeIndustryCounts = [](const AuPlayerStatsIndustryDesigns& mapData) -> QJsonObject
+	{
+		QJsonObject obj;
+		for(AuPlayerStatsIndustryDesigns::const_iterator it = mapData.cbegin(); it != mapData.cend(); ++it)
+			if((*it).second != 0)
+				obj.insert((*it).first, int((*it).second));
+		return obj;
+	};
+	QJsonObject designs;
+	QJsonObject burnedShip;
+	InsertNonZeroInt(burnedShip, "station", stats.m_BurnedStation);
+	InsertNonZeroInt(burnedShip, "spaceship", stats.m_BurnedSpaceship);
+	InsertNonZeroInt(burnedShip, "starship", stats.m_BurnedStarship);
+	if(!burnedShip.isEmpty()) designs.insert(QStringLiteral("shipDesignsBurned"), burnedShip);
+	QJsonObject publishedShip;
+	InsertNonZeroInt(publishedShip, "station", stats.m_PublishedStation);
+	InsertNonZeroInt(publishedShip, "spaceship", stats.m_PublishedSpaceship);
+	InsertNonZeroInt(publishedShip, "starship", stats.m_PublishedStarship);
+	if(!publishedShip.isEmpty()) designs.insert(QStringLiteral("shipDesignsPublished"), publishedShip);
+	QJsonObject tmpObj;
+	tmpObj = serializeIdCounts(stats.m_ShipDesignsBought); if(!tmpObj.isEmpty()) designs.insert(QStringLiteral("shipDesignsBought"), tmpObj);
+	tmpObj = serializeIdCounts(stats.m_ShipDesignsMade); if(!tmpObj.isEmpty()) designs.insert(QStringLiteral("shipDesignsMade"), tmpObj);
+	tmpObj = serializeIdCounts(stats.m_ShipDesignsSold); if(!tmpObj.isEmpty()) designs.insert(QStringLiteral("shipDesignsSold"), tmpObj);
+	tmpObj = serializeIndustryCounts(stats.m_BuildingDesignsBurned); if(!tmpObj.isEmpty()) designs.insert(QStringLiteral("buildingDesignsBurned"), tmpObj);
+	tmpObj = serializeIndustryCounts(stats.m_BuildingDesignsPublished); if(!tmpObj.isEmpty()) designs.insert(QStringLiteral("buildingDesignsPublished"), tmpObj);
+	tmpObj = serializeIdCounts(stats.m_BuildingDesignsBought); if(!tmpObj.isEmpty()) designs.insert(QStringLiteral("buildingDesignsBought"), tmpObj);
+	tmpObj = serializeIdCounts(stats.m_BuildingDesignsMade); if(!tmpObj.isEmpty()) designs.insert(QStringLiteral("buildingDesignsMade"), tmpObj);
+	tmpObj = serializeIdCounts(stats.m_BuildingDesignsSold); if(!tmpObj.isEmpty()) designs.insert(QStringLiteral("buildingDesignsSold"), tmpObj);
+	if(!designs.isEmpty()) out.insert(QStringLiteral("designs"), designs);
+
+	// Creatures
+	auto serializeCreatures = [&species](const AuPlayerStatsCreatures& cr) -> QJsonArray
+	{
+		QJsonArray arr;
+		for(AuPlayerStatsCreatures::const_iterator it = cr.cbegin(); it != cr.cend(); ++it)
+		{
+			const AuPlayerStatsCreature& c = (*it).second;
+			if(c.m_DNA == 0 && c.m_Named == 0 && c.m_Kills == 0 && c.m_KilledBy == 0 && !c.m_Studied)
+				continue;
+			QJsonObject obj;
+			QString speciesName;
+			DzSpeciesHash::const_iterator si = species.find((*it).first);
+			if(si != species.cend())
+				speciesName = (*si).second.Name();
+			obj.insert(QStringLiteral("dnaDescription"), (*it).first.Description());
+			if(!speciesName.isEmpty()) obj.insert(QStringLiteral("speciesName"), speciesName);
+			InsertNonZeroInt(obj, "dnaCollected", c.m_DNA);
+			InsertNonZeroInt(obj, "named", c.m_Named);
+			InsertNonZeroInt(obj, "kills", c.m_Kills);
+			InsertNonZeroInt(obj, "killedBy", c.m_KilledBy);
+			if(c.m_Studied) obj.insert(QStringLiteral("studied"), true);
+			arr.append(obj);
+		}
+		return arr;
+	};
+	QJsonObject creatures;
+	tmpArr = serializeCreatures(stats.m_CreaturesTame); if(!tmpArr.isEmpty()) creatures.insert(QStringLiteral("tame"), tmpArr);
+	tmpArr = serializeCreatures(stats.m_CreaturesWild); if(!tmpArr.isEmpty()) creatures.insert(QStringLiteral("wild"), tmpArr);
+	if(!creatures.isEmpty()) out.insert(QStringLiteral("creatures"), creatures);
+
+	// General counters & summary scores
+	QJsonObject general;
+	InsertNonZeroInt(general, "boardedCrew", stats.m_BoardedCrew);
+	InsertNonZeroInt(general, "boardedCryo", stats.m_BoardedCryo);
+	InsertNonZeroInt(general, "boardedOfficers", stats.m_BoardedOfficers);
+	InsertNonZeroInt(general, "boardedPassengers", stats.m_BoardedPassengers);
+	InsertNonZeroInt(general, "boardedTroops", stats.m_BoardedTroops);
+	InsertNonZeroInt(general, "debarkedCryo", stats.m_DebarkedCryo);
+	InsertNonZeroInt(general, "debarkedPassengers", stats.m_DebarkedPassengers);
+	InsertNonZeroInt(general, "evaMinutes", stats.m_EVAMinutes);
+	InsertNonZeroInt(general, "evaBeamFrom", stats.m_EVABeamFrom);
+	InsertNonZeroInt(general, "evaBeamTo", stats.m_EVABeamTo);
+	InsertNonZeroInt(general, "evaDeadHead", stats.m_EVADeadHead);
+	InsertNonZeroInt(general, "evaSectorsTraversed", stats.m_EVASectorTraversed);
+	InsertNonZeroInt(general, "claimedSameDNA", stats.m_ClaimedSameDNA);
+	InsertNonZeroInt(general, "claimedDifferentDNA", stats.m_ClaimedDifferentDNA);
+	InsertNonZeroInt(general, "claimedUninhabitable", stats.m_ClaimedUninhabitable);
+	InsertNonZeroInt(general, "namedSolarSystems", stats.m_NamedSolarSystems);
+	InsertNonZeroInt(general, "namedSectors", stats.m_NamedSectors);
+	InsertNonZeroInt(general, "namedSpecies", stats.m_NamedSpecies);
+	InsertNonZeroInt(general, "wormholesExplored", stats.m_WormholesExplored);
+	InsertNonZeroInt(general, "wormholesNamed", stats.m_WormholesNamed);
+	InsertNonZeroInt(general, "spawnRecalls", stats.m_SpawnRecalls);
+	InsertNonZeroInt(general, "ordersMission", stats.m_OrdersMission);
+	InsertNonZeroInt(general, "ordersSquad", stats.m_OrdersSquad);
+	InsertNonZeroInt(general, "shipmentsLoaded", stats.m_ShipmentsLoaded);
+	InsertNonZeroInt(general, "shipmentsDelivered", stats.m_ShipmentsDelivered);
+	InsertNonZeroInt(general, "shipmentsOpenedByMe", stats.m_ShipmentsOpenedByMe);
+	InsertNonZeroInt(general, "shipmentsOpenedByOther", stats.m_ShipmentsOpenedByOther);
+	InsertNonZeroInt(general, "shipmentsJettisonedByMe", stats.m_ShipmentsJettisonedByMe);
+	InsertNonZeroInt(general, "shipmentsJettisonedByOther", stats.m_ShipmentsJettisonedByOther);
+	InsertNonZeroInt(general, "shipmentsMineDelivered", stats.m_ShipmentsMineDelivered);
+	InsertNonZeroInt(general, "shipmentsMineOpened", stats.m_ShipmentsMineOpened);
+	InsertNonZeroInt(general, "shipmentsMineJettisoned", stats.m_ShipmentsMineJettisoned);
+
+	// Unlock before calling public const methods that acquire m_StatsLock themselves.
+	locker.unlock();
+	InsertNonZeroInt(general, "architectScore", stats.ArchitectScore());
+	InsertNonZeroInt(general, "exploreScore", stats.ExploreScore());
+	InsertNonZeroInt(general, "spacecraftCaptureScore", stats.SpacecraftCaptureScore());
+	InsertNonZeroInt(general, "itemsForaged", stats.ItemsForaged());
+	InsertNonZeroInt(general, "itemsHandCrafted", stats.ItemsHandCrafted());
+	InsertNonZeroInt(general, "buildingsPlanned", stats.BuildingsPlanned());
+	InsertNonZeroInt(general, "vehiclesCaptured", stats.VehiclesCaptured());
+	InsertNonZeroInt(general, "vehiclesUsedAsWeapon", stats.VehiclesUsedAsWeapon());
+
+	if(!general.isEmpty()) out.insert(QStringLiteral("general"), general);
+	return out;
+}
+
 // 'key' is a single character that must be made safe for use in a file name and http link.
 QString AuEmpireReport::MakeSafeKey(const QString& key)
 {
@@ -2265,6 +2863,7 @@ bool AuEmpireReport::ReportPlayers(QSqlDatabase& dbUniverse, bool staticPages)
 
 	if(traceReport)
 		qDebug() << "ReportPlayers Started" << QDateTime::currentDateTime();
+	EnsureLegacyMetadataLoaded();
 	// Load specie names table.
 	DzSpeciesHash species;
 	QSqlQuery speciesQuery(dbUniverse);
@@ -2360,6 +2959,261 @@ bool AuEmpireReport::ReportPlayers(QSqlDatabase& dbUniverse, bool staticPages)
 	for(auto pi = players.cbegin(); pi != players.cend(); ++pi)
 		publishedPlayers.insert((*pi)->Id());
 	QSet<quint32> savedFlags;
+
+	if(staticPages)
+	{
+		const QString generatedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+		QJsonObject empiresObj;
+		QJsonArray avatarsArr;
+		QHash<quint32, QSize> empireFlagSizes;
+
+		for(QMultiMap<QString, DaPerson*>::const_iterator pi = players.cbegin(); pi != players.cend(); ++pi)
+		{
+			DaPerson* person = *pi;
+			const quint32 empireId = person->EmpireId();
+			if(empireId)
+			{
+				const QString empireKey = QString::number(empireId);
+				if(!empiresObj.contains(empireKey))
+				{
+					const DgData& gd = g_Au.LockDataForRead();
+					QString empireName;
+					gd.EmpireName(empireId, empireName);
+					QImage flag;
+					gd.EmpireFlag(empireId, flag);
+					g_Au.UnlockData();
+
+					bool hasFlag = false;
+					const QString flagFile = QString("%1.png").arg(empireId);
+					if(!flag.isNull())
+					{
+						if(!savedFlags.contains(empireId))
+						{
+							if(!flag.save(flagFile))
+							{
+								qWarning() << "Failed to save avatar empire flag" << empireId;
+								return false;
+							}
+							savedFlags.insert(empireId);
+						}
+						hasFlag = true;
+						empireFlagSizes.insert(empireId, flag.size());
+					}
+
+					QJsonObject eObj;
+					eObj.insert(QStringLiteral("id"), qint64(empireId));
+					eObj.insert(QStringLiteral("name"), empireName);
+					eObj.insert(QStringLiteral("flag"), FlagJson(flagFile, flag.size(), hasFlag));
+					empiresObj.insert(empireKey, eObj);
+				}
+			}
+
+			QJsonObject aObj;
+			aObj.insert(QStringLiteral("id"), person->Id().StringId());
+			aObj.insert(QStringLiteral("name"), person->Name());
+			aObj.insert(QStringLiteral("empireId"), empireId ? QJsonValue(qint64(empireId)) : QJsonValue(QJsonValue::Null));
+			aObj.insert(QStringLiteral("lineage"), LineageJsonString(person));
+			aObj.insert(QStringLiteral("hasSelfie"), !person->SelfieNoLock().isNull());
+			avatarsArr.append(aObj);
+		}
+
+		QJsonObject indexRoot;
+		indexRoot.insert(QStringLiteral("schemaVersion"), 1);
+		indexRoot.insert(QStringLiteral("generatedAt"), generatedAt);
+		indexRoot.insert(QStringLiteral("empires"), empiresObj);
+		indexRoot.insert(QStringLiteral("avatars"), avatarsArr);
+		if(!WriteJsonFile(QStringLiteral("avatars.json"), indexRoot))
+			return false;
+
+		for(QMultiMap<QString, DaPerson*>::const_iterator pi = players.cbegin(); pi != players.cend(); ++pi)
+		{
+			DaPerson* person = *pi;
+			QString selfieFile;
+			if(!person->SelfieNoLock().isNull())
+			{
+				selfieFile = QString("p%1.png").arg(person->Id().StringId());
+				if(!person->SelfieNoLock().save(selfieFile))
+				{
+					qWarning() << "Failed to save avatar portrait" << selfieFile;
+					return false;
+				}
+			}
+
+			QString nameWithTitle = person->Name();
+			QJsonValue empireVal(QJsonValue::Null);
+			QJsonObject statsObj;
+			{
+				const DgData& gd = g_Au.LockDataForRead();
+				const quint32 empireId = person->EmpireId();
+				if(empireId)
+				{
+					QJsonObject eObj;
+					eObj.insert(QStringLiteral("id"), qint64(empireId));
+					DgEmpireHash::const_iterator ei = gd.m_gEmpires.find(empireId);
+					if(ei != gd.m_gEmpires.cend())
+					{
+						nameWithTitle = (*ei).second.CitizenNameWithTitle(person->Id());
+						eObj.insert(QStringLiteral("name"), (*ei).second.Name());
+						eObj.insert(QStringLiteral("forgotten"), false);
+						const QSize flagSize = empireFlagSizes.value(empireId, (*ei).second.m_flag.size());
+						const bool hasFlag = savedFlags.contains(empireId) && flagSize.width() > 0 && flagSize.height() > 0;
+						eObj.insert(QStringLiteral("flag"), FlagJson(QString("%1.png").arg(empireId), flagSize, hasFlag));
+
+						const AuId emperorId = (*ei).second.EmperorId();
+						if(!emperorId.IsNull())
+						{
+							QJsonObject leaderObj;
+							leaderObj.insert(QStringLiteral("id"), emperorId.StringId());
+							const QString leaderTitle = (*ei).second.CitizenTitle(emperorId);
+							const QString leaderName = (*ei).second.CitizenName(emperorId);
+							leaderObj.insert(QStringLiteral("nameWithTitle"), (leaderTitle + " " + leaderName).trimmed());
+							leaderObj.insert(QStringLiteral("hasProfile"), publishedPlayers.contains(emperorId));
+							eObj.insert(QStringLiteral("leader"), leaderObj);
+						}
+						else
+						{
+							eObj.insert(QStringLiteral("leader"), QJsonValue(QJsonValue::Null));
+						}
+					}
+					else
+					{
+						eObj.insert(QStringLiteral("name"), QString("Forgotten Empire %1").arg(empireId));
+						eObj.insert(QStringLiteral("forgotten"), true);
+						eObj.insert(QStringLiteral("flag"), QJsonValue(QJsonValue::Null));
+						eObj.insert(QStringLiteral("leader"), QJsonValue(QJsonValue::Null));
+					}
+					eObj.insert(QStringLiteral("reputation"), qint64(person->Reputation()));
+					empireVal = eObj;
+				}
+				statsObj = BuildPlayerStatsJson(person->Stats(), species, gd);
+				g_Au.UnlockData();
+			}
+
+			QJsonObject berthObj;
+			berthObj.insert(QStringLiteral("shipName"),
+				person->SpawnShipName().isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(person->SpawnShipName()));
+
+			QJsonObject homeObj;
+			homeObj.insert(QStringLiteral("cityName"),
+				person->SpawnCityName().isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(person->SpawnCityName()));
+
+			AuSpecies personSpecies(person->Species());
+			QString speciesName;
+			DzSpeciesHash::const_iterator si = species.find(personSpecies);
+			if(si != species.cend())
+				speciesName = (*si).second.Name();
+
+			QJsonObject bioObj;
+			bioObj.insert(QStringLiteral("dnaDescription"), personSpecies.Description());
+			bioObj.insert(QStringLiteral("speciesName"), speciesName.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(speciesName));
+			bioObj.insert(QStringLiteral("lineage"), LineageJsonString(person));
+			bioObj.insert(QStringLiteral("createdAt"), person->CreatedTime().UTC().toString(Qt::ISODate));
+			bioObj.insert(QStringLiteral("gender"), person->FemaleMale(true));
+			bioObj.insert(QStringLiteral("handedness"), person->IsLeftHanded() ? QStringLiteral("left") : QStringLiteral("right"));
+
+			QMultiMap<AuTime, AuBountyOnItem> bounties;
+			person->Bounties(bounties);
+			QJsonArray activeBounties;
+			for(QMultiMap<AuTime, AuBountyOnItem>::const_iterator bri = bounties.constBegin(); bri != bounties.constEnd(); ++bri)
+			{
+				QJsonObject bObj;
+				bObj.insert(QStringLiteral("amount"), (*bri).Amount());
+				bObj.insert(QStringLiteral("reason"), (*bri).Reason());
+				bObj.insert(QStringLiteral("posterId"), (*bri).PosterId().StringId());
+				bObj.insert(QStringLiteral("posterName"), (*bri).PosterName());
+				bObj.insert(QStringLiteral("posterHasProfile"), publishedPlayers.contains((*bri).PosterId()));
+				bObj.insert(QStringLiteral("postedAt"), bri.key().UTC().toString(Qt::ISODate));
+				activeBounties.append(bObj);
+			}
+			QJsonObject bountiesObj;
+			bountiesObj.insert(QStringLiteral("totalActive"), person->Bounty());
+			bountiesObj.insert(QStringLiteral("headsRedeemed"), int(person->Stats().m_BountyCollections));
+			bountiesObj.insert(QStringLiteral("bountyCollected"), person->Stats().m_BountyCollected);
+			bountiesObj.insert(QStringLiteral("headsRedeemedByOthers"), int(person->Stats().m_BountyGrants));
+			bountiesObj.insert(QStringLiteral("bountyGranted"), person->Stats().m_BountyGranted);
+			bountiesObj.insert(QStringLiteral("active"), activeBounties);
+
+			QJsonObject activityObj;
+			activityObj.insert(QStringLiteral("online"), person->IsOnLine());
+			activityObj.insert(QStringLiteral("onlineMinutes"), qint64(person->Stats().m_OnLineMinutes));
+			activityObj.insert(QStringLiteral("storiesStarted"), int(person->Stats().m_StoriesStarted));
+			activityObj.insert(QStringLiteral("storiesCompleted"), int(person->Stats().m_StoriesCompleted));
+
+			QJsonArray skillsArr;
+			{
+				const AuSkillSet& skills = person->LockSkillsForRead();
+				QMap<QString, QPair<quint32, QString> > sortedSkills;
+				for(QHash<AuSkill::SKILL, AuSkill>::const_iterator ski = skills.Skills().cbegin();
+						ski != skills.Skills().cend(); ++ski)
+				{
+					QString imgname((*ski).IconName());
+					const int lastSlash = imgname.lastIndexOf('/');
+					if(lastSlash >= 0)
+						imgname = imgname.right(imgname.length() - lastSlash - 1);
+					sortedSkills.insert((*ski).Name(), QPair<quint32, QString>((*ski).Experience(), imgname));
+				}
+				person->UnlockSkills();
+				for(QMap<QString, QPair<quint32, QString> >::const_iterator ski = sortedSkills.cbegin();
+						ski != sortedSkills.cend(); ++ski)
+				{
+					QJsonObject skObj;
+					skObj.insert(QStringLiteral("name"), ski.key());
+					skObj.insert(QStringLiteral("level"), qint64(ski.value().first));
+					skObj.insert(QStringLiteral("icon"), ski.value().second);
+					skillsArr.append(skObj);
+				}
+			}
+
+			QJsonObject healthObj;
+			healthObj.insert(QStringLiteral("current"), int(person->CurrentHitPoints()));
+			healthObj.insert(QStringLiteral("max"), int(person->MaxHitPoints()));
+			QJsonObject staminaObj;
+			staminaObj.insert(QStringLiteral("current"), int(person->CurrentStamina()));
+			staminaObj.insert(QStringLiteral("max"), int(person->MaxStamina()));
+			QJsonObject hungerObj;
+			hungerObj.insert(QStringLiteral("current"), int(person->CurrentHunger()));
+			hungerObj.insert(QStringLiteral("max"), int(person->MaxHunger()));
+			QJsonObject vitalsObj;
+			vitalsObj.insert(QStringLiteral("health"), healthObj);
+			vitalsObj.insert(QStringLiteral("stamina"), staminaObj);
+			vitalsObj.insert(QStringLiteral("hunger"), hungerObj);
+
+			QJsonObject familyObj;
+			familyObj.insert(QStringLiteral("childrenFathered"), int(person->Stats().m_ChildrenFathered));
+			familyObj.insert(QStringLiteral("childrenCarried"), int(person->Stats().m_ChildrenCarried));
+			familyObj.insert(QStringLiteral("childrenBorn"), int(person->Stats().m_ChildrenBorn));
+
+			QJsonObject economyObj;
+			economyObj.insert(QStringLiteral("creditLimit"), person->CreditLimit());
+
+			QJsonObject profileRoot;
+			profileRoot.insert(QStringLiteral("schemaVersion"), 1);
+			profileRoot.insert(QStringLiteral("generatedAt"), generatedAt);
+			profileRoot.insert(QStringLiteral("currencySymbol"), AuGlobal::CurrencySymbol());
+			profileRoot.insert(QStringLiteral("id"), person->Id().StringId());
+			profileRoot.insert(QStringLiteral("name"), person->Name());
+			profileRoot.insert(QStringLiteral("nameWithTitle"), nameWithTitle);
+			profileRoot.insert(QStringLiteral("selfie"), selfieFile.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(selfieFile));
+			profileRoot.insert(QStringLiteral("berth"), berthObj);
+			profileRoot.insert(QStringLiteral("home"), homeObj);
+			profileRoot.insert(QStringLiteral("biology"), bioObj);
+			profileRoot.insert(QStringLiteral("empire"), empireVal);
+			profileRoot.insert(QStringLiteral("bounties"), bountiesObj);
+			profileRoot.insert(QStringLiteral("activity"), activityObj);
+			profileRoot.insert(QStringLiteral("skills"), skillsArr);
+			profileRoot.insert(QStringLiteral("vitals"), vitalsObj);
+			profileRoot.insert(QStringLiteral("family"), familyObj);
+			profileRoot.insert(QStringLiteral("economy"), economyObj);
+			profileRoot.insert(QStringLiteral("stats"), statsObj);
+
+			if(!WriteJsonFile(QString("p%1.json").arg(person->Id().StringId()), profileRoot))
+				return false;
+		}
+
+		if(traceReport)
+			qDebug() << "ReportPlayers JSON Finished" << QDateTime::currentDateTime();
+		return true;
+	}
 
 	QFile file(avatarsFile);
 	if(file.open(QIODevice::WriteOnly))

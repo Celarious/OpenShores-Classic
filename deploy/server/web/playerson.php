@@ -40,11 +40,11 @@ function avatarProfileUrl(object $avatar): ?string
     if (!preg_match('/^[A-Za-z0-9_-]+$/', $avatar->id)) {
         return null;
     }
-    $filename = 'p' . $avatar->id . '.html';
+    $filename = 'p' . $avatar->id . '.json';
     if (!is_file('/var/lib/openshores/reports/avatars/' . $filename)) {
         return null;
     }
-    return '/reports/avatars/' . rawurlencode($filename);
+    return '/avatars/' . rawurlencode($avatar->id);
 }
 
 function avatarFlagUrl(object $avatar): ?string

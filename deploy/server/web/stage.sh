@@ -23,7 +23,7 @@ web_files=(
     Dockerfile openshores.conf php-fpm-openshores.conf
     index.php status-common.php smtp-mailer.php reset-api.php account-api.php server-status.php server-status.js account-form.js playerson.php galactic.php styles.css register.php reset.php emailchange.php passchange.php status.php health.php
     entrypoint.sh generate-standings.sh generate-avatars.sh generate-chat.sh generate-chat.php report-scheduler.sh api-status.php
-    news-common.php api-news.php news.php admin-news.php navbar.php
+    news-common.php api-news.php news.php admin-news.php standings.php avatars.php navbar.php
 )
 for image in "$web_dir"/images/*; do
     [[ -f "$image" ]] || continue
