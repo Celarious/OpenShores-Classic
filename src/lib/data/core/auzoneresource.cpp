@@ -780,7 +780,8 @@ int AuZoneResource::FetchProbability(COMMODITYID lCID) const
 	rockcount += m_Phlogiston;
 	rockcount += m_Polytaride;
 	rockcount += m_Radioactives;
-	rockcount += m_Stone * 40;		// Weight distribution toward stone.
+	int stone = m_Stone * 40;		// Weight distribution toward stone.
+	rockcount += stone;
 	rockcount += m_Vulcanite;
 	rockcount += m_Adamantite;
 	rockcount += m_Viathol;
@@ -924,9 +925,9 @@ int AuZoneResource::FetchProbability(COMMODITYID lCID) const
 		}
 		break;
 	case CID_Stone:
-		if(m_Stone)
+		if(stone)
 		{
-			int prob = m_Stone * 100 / rockcount;
+			int prob = stone * 100 / rockcount;
 			if(prob)
 				return prob;
 			return 1;			// We know it's here. Show a minimal probability.
