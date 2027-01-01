@@ -2819,10 +2819,43 @@ void ApplyLegacyRoadPaint(const DaWorldLL& world, const QVector<LegacyRoadPaintS
 	// as clean 2-axis intersections.
 	const double CosCollinear = 0.9659258262890683;	// cos(15 deg)
 	const double SinMinCross = 0.25881904510252074;	// sin(15 deg)
+	const double MaxAxisOffset = 2.0;				// Max lateral deviation (ft) for merging collinear segments into one axis.
 	const double AltTolerance = 32.0;
 	const double CrosswalkMargin = 14.0;
 	const double StopBarMargin = 10.0;
 	const double MinArmLength = 12.0;
+
+	QVector<double> streetStartPad(streets.size(), 0.0);
+	QVector<double> streetEndPad(streets.size(), 0.0);
+	for(int i = 0; i < streets.size(); ++i)
+	{
+		const LegacyRoadPaintSite& a = streets.at(i);
+		AuGlobeLL llStart, llEnd;
+		if(!world.LLOfLoc(llStart, a.placement.Project(AuPoint(0, -a.halfLength, 0)))
+			|| !world.LLOfLoc(llEnd, a.placement.Project(AuPoint(0, a.halfLength, 0)))) continue;
+		for(int j = 0; j < streets.size(); ++j)
+		{
+			if(i == j) continue;
+			const LegacyRoadPaintSite& b = streets.at(j);
+			if(std::abs(a.altitudeMSL - b.altitudeMSL) > AltTolerance) continue;
+			if(std::abs(a.dir.Dot(b.dir)) < CosCollinear) continue;
+			const double maxReach = a.radius + b.radius + 32.0;
+			if(a.center.Distance2(b.center) > maxReach * maxReach) continue;
+			if(streetStartPad[i] == 0.0)
+			{
+				const AuPoint p = b.inverse.Project(world.LocOfLL(llStart, b.altitudeMSL));
+				if(std::abs(p.x) <= b.halfWidth + 8.0 && std::abs(p.y) <= b.halfLength + 16.0)
+					streetStartPad[i] = 16.0;
+			}
+			if(streetEndPad[i] == 0.0)
+			{
+				const AuPoint p = b.inverse.Project(world.LocOfLL(llEnd, b.altitudeMSL));
+				if(std::abs(p.x) <= b.halfWidth + 8.0 && std::abs(p.y) <= b.halfLength + 16.0)
+					streetEndPad[i] = 16.0;
+			}
+			if(streetStartPad[i] > 0.0 && streetEndPad[i] > 0.0) break;
+		}
+	}
 
 	QVector<int> parent(streets.size());
 	for(int i = 0; i < streets.size(); ++i) parent[i] = i;
@@ -2853,10 +2886,8 @@ void ApplyLegacyRoadPaint(const DaWorldLL& world, const QVector<LegacyRoadPaintS
 				|| !world.LLOfLoc(ll1, b.placement.Project(AuPoint(0, b.halfLength, 0)))) continue;
 			const AuPoint p0 = a.inverse.Project(world.LocOfLL(ll0, a.altitudeMSL));
 			const AuPoint p1 = a.inverse.Project(world.LocOfLL(ll1, a.altitudeMSL));
-			const double minAbsX = qMin(std::abs(p0.x), std::abs(p1.x));
 			const double maxAbsX = qMax(std::abs(p0.x), std::abs(p1.x));
-			if(minAbsX > qMin(a.halfWidth, b.halfWidth) * 0.4 + 3.0) continue;
-			if(maxAbsX > qMax(a.halfWidth, b.halfWidth) * 0.75 + 6.0) continue;
+			if(maxAbsX > MaxAxisOffset) continue;
 			const double bMinY = qMin(p0.y, p1.y);
 			const double bMaxY = qMax(p0.y, p1.y);
 			if(bMaxY >= -a.halfLength - 16.0 && bMinY <= a.halfLength + 16.0)
@@ -2895,36 +2926,62 @@ void ApplyLegacyRoadPaint(const DaWorldLL& world, const QVector<LegacyRoadPaintS
 		}
 	}
 
-	QHash<int, int> rootToAxis;
-	QVector<LegacyRoadAxis> axes;
+	QHash<int, QVector<int>> rootMembers;
 	for(int i = 0; i < streets.size(); ++i)
-	{
-		const int root = findRoot(i);
-		int axisIdx = rootToAxis.value(root, -1);
-		if(axisIdx < 0)
-		{
-			axisIdx = axes.size();
-			rootToAxis.insert(root, axisIdx);
-			axes.append(LegacyRoadAxis());
-		}
-		axes[axisIdx].members.append(i);
-	}
+		rootMembers[findRoot(i)].append(i);
 
-	for(int aIdx = 0; aIdx < axes.size(); ++aIdx)
+	QVector<LegacyRoadAxis> axes;
+	axes.reserve(rootMembers.size());
+	for(QHash<int, QVector<int>>::const_iterator it = rootMembers.cbegin(); it != rootMembers.cend(); ++it)
 	{
-		LegacyRoadAxis& axis = axes[aIdx];
-		int baseIdx = axis.members.at(0);
-		for(int m = 1; m < axis.members.size(); ++m)
+		const QVector<int>& group = it.value();
+		int baseIdx = group.at(0);
+		for(int m = 1; m < group.size(); ++m)
 		{
-			if(streets.at(axis.members.at(m)).halfLength > streets.at(baseIdx).halfLength)
-				baseIdx = axis.members.at(m);
+			if(streets.at(group.at(m)).halfLength > streets.at(baseIdx).halfLength)
+				baseIdx = group.at(m);
 		}
 		const LegacyRoadPaintSite& base = streets.at(baseIdx);
+		LegacyRoadAxis axis;
 		axis.placement = base.placement;
 		axis.inverse = base.inverse;
 		axis.dir = base.dir;
 		axis.right = base.right;
 		axis.altitudeMSL = base.altitudeMSL;
+		axis.members.append(baseIdx);
+
+		double minY = -base.halfLength;
+		double maxY = base.halfLength;
+		double maxW = base.halfWidth;
+		double altSum = base.altitudeMSL;
+		QVector<int> splitMembers;
+		for(int m = 0; m < group.size(); ++m)
+		{
+			const int segIdx = group.at(m);
+			if(segIdx == baseIdx) continue;
+			const LegacyRoadPaintSite& seg = streets.at(segIdx);
+			AuGlobeLL ll0, ll1;
+			if(std::abs(base.dir.Dot(seg.dir)) < CosCollinear
+				|| !world.LLOfLoc(ll0, seg.placement.Project(AuPoint(0, -seg.halfLength, 0)))
+				|| !world.LLOfLoc(ll1, seg.placement.Project(AuPoint(0, seg.halfLength, 0))))
+			{
+				splitMembers.append(segIdx);
+				continue;
+			}
+			const AuPoint p0 = base.inverse.Project(world.LocOfLL(ll0, base.altitudeMSL));
+			const AuPoint p1 = base.inverse.Project(world.LocOfLL(ll1, base.altitudeMSL));
+			if(qMax(std::abs(p0.x), std::abs(p1.x)) > MaxAxisOffset)
+			{
+				splitMembers.append(segIdx);
+				continue;
+			}
+			axis.members.append(segIdx);
+			maxW = qMax(maxW, seg.halfWidth);
+			altSum += seg.altitudeMSL;
+			minY = qMin(minY, qMin(p0.y, p1.y));
+			maxY = qMax(maxY, qMax(p0.y, p1.y));
+		}
+
 		if(axis.members.size() == 1)
 		{
 			axis.center = base.center;
@@ -2935,31 +2992,37 @@ void ApplyLegacyRoadPaint(const DaWorldLL& world, const QVector<LegacyRoadPaintS
 		}
 		else
 		{
-			double minY = -base.halfLength;
-			double maxY = base.halfLength;
-			double maxW = base.halfWidth;
-			double altSum = 0.0;
-			for(int m = 0; m < axis.members.size(); ++m)
-			{
-				const LegacyRoadPaintSite& seg = streets.at(axis.members.at(m));
-				maxW = qMax(maxW, seg.halfWidth);
-				altSum += seg.altitudeMSL;
-				if(axis.members.at(m) == baseIdx) continue;
-				AuGlobeLL ll0, ll1;
-				if(!world.LLOfLoc(ll0, seg.placement.Project(AuPoint(0, -seg.halfLength, 0)))
-					|| !world.LLOfLoc(ll1, seg.placement.Project(AuPoint(0, seg.halfLength, 0)))) continue;
-				const AuPoint p0 = base.inverse.Project(world.LocOfLL(ll0, base.altitudeMSL));
-				const AuPoint p1 = base.inverse.Project(world.LocOfLL(ll1, base.altitudeMSL));
-				minY = qMin(minY, qMin(p0.y, p1.y));
-				maxY = qMax(maxY, qMax(p0.y, p1.y));
-			}
 			const double midY = (minY + maxY) * 0.5;
 			axis.altitudeMSL = altSum / axis.members.size();
 			axis.halfWidth = maxW;
 			axis.halfLength = (maxY - minY) * 0.5;
 			axis.yShift = -midY;
 			axis.center = axis.WorldPoint(0.0, 0.0);
+			AuGlobeLL centerLL;
+			if(world.LLOfLoc(centerLL, axis.center))
+				axis.center = world.LocOfLL(centerLL, axis.altitudeMSL);
 			axis.radius = qMax(axis.halfWidth, axis.halfLength);
+		}
+		axes.append(axis);
+
+		// Keep any transitively-drifted segments on their own exact frame.
+		for(int s = 0; s < splitMembers.size(); ++s)
+		{
+			const int segIdx = splitMembers.at(s);
+			const LegacyRoadPaintSite& seg = streets.at(segIdx);
+			LegacyRoadAxis single;
+			single.placement = seg.placement;
+			single.inverse = seg.inverse;
+			single.center = seg.center;
+			single.dir = seg.dir;
+			single.right = seg.right;
+			single.altitudeMSL = seg.altitudeMSL;
+			single.halfWidth = seg.halfWidth;
+			single.halfLength = seg.halfLength;
+			single.yShift = 0.0;
+			single.radius = seg.radius;
+			single.members.append(segIdx);
+			axes.append(single);
 		}
 	}
 
@@ -3419,30 +3482,33 @@ void ApplyLegacyRoadPaint(const DaWorldLL& world, const QVector<LegacyRoadPaintS
 		}
 
 		// 4. Plain single road or slab (mode 0).
-		for(int aIdx = 0; aIdx < axes.size(); ++aIdx)
+		// Project each street triangle in its own segment frame so chained or
+		// curved roads (especially on small moons) never drift off-center.
+		for(int sIdx = 0; sIdx < streets.size(); ++sIdx)
 		{
-			const LegacyRoadAxis& ax = axes.at(aIdx);
-			const double reach = 2.0 * (ax.radius + 32.8084) + triRadius + std::abs(altitude - ax.altitudeMSL);
-			if(center.Distance2(ax.center) > reach * reach) continue;
+			const LegacyRoadPaintSite& seg = streets.at(sIdx);
+			const double reach = 2.0 * (seg.radius + 32.8084) + triRadius + std::abs(altitude - seg.altitudeMSL);
+			if(center.Distance2(seg.center) > reach * reach) continue;
 			AuPoint local[3];
 			for(int corner = 0; corner < 3; ++corner)
-				local[corner] = ax.LocalPoint(world.LocOfLL(locations[corner], ax.altitudeMSL));
+				local[corner] = seg.inverse.Project(world.LocOfLL(locations[corner], seg.altitudeMSL));
 			const AuPoint minimum = local[0].Min(local[1]).Min(local[2]);
 			const AuPoint maximum = local[0].Max(local[1]).Max(local[2]);
-			if(maximum.x < -ax.halfWidth || minimum.x > ax.halfWidth
-				|| maximum.y < -ax.halfLength || minimum.y > ax.halfLength) continue;
+			if(maximum.x < -seg.halfWidth || minimum.x > seg.halfWidth
+				|| maximum.y < -seg.halfLength || minimum.y > seg.halfLength) continue;
 			const AuPoint middle = (local[0] + local[1] + local[2]) / 3.0;
-			const double pastEnd = qMax(0.0, std::abs(middle.y) - ax.halfLength);
+			const double pastEnd = qMax(0.0, std::abs(middle.y) - seg.halfLength);
 			const double distance = middle.x * middle.x + pastEnd * pastEnd;
 			if(distance >= triangle.m_RoadPaintDistance) continue;
 			triangle.m_RoadPaintDistance = distance;
-			const bool asphalt = AxisMaterialIsAsphalt(ax, streets, world, midLL);
-			const float width = float(asphalt ? -ax.halfWidth : ax.halfWidth);
-			const float length = float(2.0 * ax.halfLength);
+			const double startPad = streetStartPad.at(sIdx);
+			const double endPad = streetEndPad.at(sIdx);
+			const float width = float(seg.isAsphalt ? -seg.halfWidth : seg.halfWidth);
+			const float length = float(2.0 * seg.halfLength + startPad + endPad);
 			for(int corner = 0; corner < 3; ++corner)
 			{
 				triangle.m_RoadPaint[corner] = QVector4D(float(local[corner].x),
-					float(local[corner].y + ax.halfLength), length, width);
+					float(local[corner].y + seg.halfLength + startPad), length, width);
 				triangle.m_RoadPaint2[corner] = QVector4D();
 				triangle.m_RoadJunction[corner] = QVector4D();
 			}
