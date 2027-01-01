@@ -39,6 +39,7 @@ class AuScPart;
 class AuScParts;
 class AuSound;
 class AuStarMapQueryThread;
+class AuUdpControlThread;
 struct AuScDesignCacheLoad;
 namespace AuLegacyCityProtocol { struct Request; }
 namespace AuLegacyStudioProtocol { struct Request; }
@@ -102,7 +103,6 @@ private:
 	QMutex								m_muSceneUdpBuffer;
 	QByteArray							m_ChatTcpBuffer;		// Scene outgoing tcp chat stream buffer.
 	QByteArray							m_SceneTcpBuffer;		// Scene outgoing tcp stream buffer.
-	QUdpSocket 							m_SceneUdpSocket;		// Scene outgoing udp datagram socket.
 	quint16								m_UdpSequence;			// Helps the server discard bad packets.
 	quint32 m_LegacyScNextToken = 0;
 	quint32 m_LegacyCityNextToken = 0;
@@ -110,6 +110,7 @@ private:
 	QHash<quint64, std::shared_ptr<AuScDesignCacheLoad>> m_ScDesignCacheLoads;
 	QSet<quint32> m_PendingScDesigns;
 	AuStarMapQueryThread* m_StarMapQuery = nullptr;
+	AuUdpControlThread* m_tUdpControl = nullptr;
 	bool								m_wasConnected;			// true if we are ever connected to the server
 
 	// EstFirstEmpire data that must be resent when deferred.

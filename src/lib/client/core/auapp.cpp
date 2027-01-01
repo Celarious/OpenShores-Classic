@@ -59,10 +59,265 @@
 #include <QRunnable>
 #include <QThreadPool>
 #include <QSaveFile>
+#include <QMutexLocker>
 #include <QPointer>
 #include <QTimer>
+#include <QWaitCondition>
 #include <atomic>
 #include <utility>
+
+class AuUdpControlThread : public QThread
+{
+public:
+	explicit AuUdpControlThread(QObject* parent = nullptr)
+		: QThread(parent), m_TargetPort(0), m_WantConnected(false), m_ReconnectRequested(false), m_Stop(false) {}
+
+	void ConnectTo(const QString& host, quint16 port)
+	{
+		QMutexLocker lock(&m_Lock);
+		m_TargetHost = host;
+		m_TargetPort = port;
+		m_WantConnected = !host.isEmpty() && port != 0;
+		m_ReconnectRequested = true;
+		m_Queue.clear();
+		m_Wake.wakeOne();
+	}
+
+	void Disconnect()
+	{
+		QMutexLocker lock(&m_Lock);
+		m_WantConnected = false;
+		m_ReconnectRequested = false;
+		m_Queue.clear();
+		m_Wake.wakeOne();
+	}
+
+	void EnqueueControl(const QByteArray& body)
+	{
+		QMutexLocker lock(&m_Lock);
+		if(m_Stop || !m_WantConnected)
+			return;
+		static const int c_MaxQueuedPackets = 64;
+		if(m_Queue.size() >= c_MaxQueuedPackets)
+			m_Queue.removeFirst();
+		QueuedPacket item;
+		item.isControlBody = true;
+		item.data = body;
+		m_Queue.append(item);
+		m_Wake.wakeOne();
+	}
+
+	void EnqueueRaw(const QByteArray& packet)
+	{
+		QMutexLocker lock(&m_Lock);
+		if(m_Stop || !m_WantConnected)
+			return;
+		static const int c_MaxQueuedPackets = 64;
+		if(m_Queue.size() >= c_MaxQueuedPackets)
+			m_Queue.removeFirst();
+		QueuedPacket item;
+		item.isControlBody = false;
+		item.data = packet;
+		m_Queue.append(item);
+		m_Wake.wakeOne();
+	}
+
+	void Stop()
+	{
+		{
+			QMutexLocker lock(&m_Lock);
+			m_Stop = true;
+			m_WantConnected = false;
+			m_ReconnectRequested = false;
+			m_Queue.clear();
+			m_Wake.wakeOne();
+		}
+		wait();
+	}
+
+protected:
+	void run() override
+	{
+		QUdpSocket udpSocket;
+		quint16 udpSequence = 0;
+		bool socketOpen = false;
+		AuElapsedTimer lastConnectAttempt;
+
+		while(true)
+		{
+			bool wantConnected = false;
+			bool reconnect = false;
+			QString host;
+			quint16 port = 0;
+			QList<QueuedPacket> batch;
+
+			{
+				QMutexLocker lock(&m_Lock);
+				while(!m_Stop && !m_ReconnectRequested &&
+						((m_WantConnected && m_Queue.isEmpty()) || (!m_WantConnected && !socketOpen)))
+				{
+					m_Wake.wait(&m_Lock);
+				}
+				if(m_Stop)
+					break;
+				wantConnected = m_WantConnected;
+				reconnect = m_ReconnectRequested;
+				m_ReconnectRequested = false;
+				host = m_TargetHost;
+				port = m_TargetPort;
+				if(wantConnected)
+					batch.swap(m_Queue);
+				else
+					m_Queue.clear();
+			}
+
+			if(!gp_AuGlobal)
+				break;
+
+			if(udpSocket.state() != QAbstractSocket::UnconnectedState)
+			{
+				while(udpSocket.hasPendingDatagrams())
+				{
+					const qint64 pending = udpSocket.pendingDatagramSize();
+					if(pending <= 0)
+					{
+						char discard[1];
+						udpSocket.readDatagram(discard, sizeof(discard));
+						continue;
+					}
+					QByteArray datagram;
+					datagram.resize(int(qMin<qint64>(pending, 65536)));
+					udpSocket.readDatagram(datagram.data(), datagram.size());
+				}
+			}
+
+			if(!wantConnected)
+			{
+				if(udpSocket.state() != QAbstractSocket::UnconnectedState)
+				{
+					if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
+						g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: Disconnecting UDP connection, socket state %1.")
+								.arg(udpSocket.state()));
+					udpSocket.abort();
+				}
+				socketOpen = false;
+				continue;
+			}
+
+			if(reconnect || udpSocket.state() == QAbstractSocket::UnconnectedState)
+			{
+				if(!reconnect && lastConnectAttempt.isValid() && lastConnectAttempt.elapsed() < 500)
+					continue;
+				if(udpSocket.state() != QAbstractSocket::UnconnectedState)
+					udpSocket.abort();
+
+				if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
+					g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: Establishing client UDP connection to server %1 port %2...")
+							.arg(host).arg(port));
+				udpSequence = 0;
+				lastConnectAttempt.restart();
+				udpSocket.connectToHost(host, port);
+				udpSocket.waitForConnected(10000);
+				socketOpen = (udpSocket.state() != QAbstractSocket::UnconnectedState);
+				if(!socketOpen)
+				{
+					if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
+						g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: Client UDP connection attempt failed to server %1 port %2.")
+								.arg(host).arg(port));
+					qWarning("AuApp::SceneLoggedIn - UDP connection attempt failed.");
+					continue;
+				}
+				if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
+					g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: Client UDP connection established to server %1 port %2.")
+							.arg(host).arg(port));
+			}
+
+			if(batch.isEmpty())
+				continue;
+
+			if(udpSocket.state() != QAbstractSocket::ConnectedState)
+			{
+				if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
+					g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: UDP socket state %1 is not connected")
+							.arg(udpSocket.state()));
+				continue;
+			}
+
+			for(QList<QueuedPacket>::const_iterator it = batch.cbegin(); it != batch.cend(); ++it)
+			{
+				if(!gp_AuGlobal)
+					break;
+
+				// Wait for pending bytes to flush before sending another datagram so we don't flood the channel.
+				if(udpSocket.bytesToWrite() >= 1024)
+				{
+					if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
+						g_Au.Log(g_Au.CacheApp() + "/soh.txt",
+								QString("App: UDP socket waiting to send %1 bytes, flushing").arg(udpSocket.bytesToWrite()));
+					udpSocket.flush();
+					if(udpSocket.bytesToWrite() >= 1024)
+						continue;
+				}
+
+				QByteArray ba;
+				if((*it).isControlBody)
+				{
+					QDataStream pkt(&ba, QIODevice::WriteOnly);
+					pkt.setVersion(QDataStream::Qt_4_1);
+					pkt << (quint8)DtSceneServerPacket::PI_Control;
+					pkt << udpSequence++;
+					g_Au.CoordinatedTime() >> pkt;
+					ba.append((*it).data);
+				}
+				else
+				{
+					ba = (*it).data;
+				}
+
+				// Package the packet into an outer envelope authenticated with the player's session token.
+				const DgData& gd = g_Au.LockDataForRead();
+				quint32 idPlayer = gd.PlayerId();
+				const QByteArray sessionToken = gd.SessionToken();
+				g_Au.UnlockData();
+
+				const QByteArray mac = AuUtil::ComputeUdpPacketMac(sessionToken, idPlayer, ba);
+				if(mac.size() != 32)
+					continue;
+
+				QByteArray datagram;
+				QDataStream out(&datagram, QIODevice::WriteOnly);
+				out.setVersion(QDataStream::Qt_4_1);
+				out << idPlayer;
+				out << ba;
+				out << mac;
+
+				udpSocket.write(datagram);
+				if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
+					g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: UDP packet sent, %1 bytes").arg(datagram.count()));
+			}
+			udpSocket.flush();
+		}
+
+		if(udpSocket.state() != QAbstractSocket::UnconnectedState)
+			udpSocket.abort();
+	}
+
+private:
+	struct QueuedPacket
+	{
+		bool isControlBody;
+		QByteArray data;
+	};
+
+	QMutex m_Lock;
+	QWaitCondition m_Wake;
+	QString m_TargetHost;
+	quint16 m_TargetPort;
+	bool m_WantConnected;
+	bool m_ReconnectRequested;
+	bool m_Stop;
+	QList<QueuedPacket> m_Queue;
+};
 
 class AuStarMapQueryThread : public QThread
 {
@@ -466,6 +721,8 @@ AuApp::AuApp(int& argc, char** argv) : QApplication(argc, argv), m_KeyFilter(thi
 	m_SceneConnectedOnce = false;
 	m_tChatChannel = 0;		// Client communication with server.
 	m_tSceneChannel = 0;	// Client communication with server.
+	m_tUdpControl = new AuUdpControlThread();
+	m_tUdpControl->start();
 	m_UdpSequence = 0;
 	m_wasConnected = false;	// Until our run state indicates we're connected.
 	
@@ -499,6 +756,17 @@ AuApp::~AuApp()
 	{
 		m_StarMapQuery->quit();
 		m_StarMapQuery->wait();
+	}
+	if(m_Model)
+	{
+		m_Model->Kill();
+		m_Model->wait();
+	}
+	if(m_tUdpControl)
+	{
+		m_tUdpControl->Stop();
+		delete m_tUdpControl;
+		m_tUdpControl = nullptr;
 	}
 	delete m_I;
 
@@ -609,11 +877,8 @@ void AuApp::StopThreads()
 	//qDebug() << "AuApp::StopThreads";
 	if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
 		g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: Stop threads, disconnecting UDP and TCP connections."));
-	if(m_SceneUdpSocket.state() == QAbstractSocket::ConnectedState)
-	{
-		m_SceneUdpSocket.disconnect(this, SLOT(ConnectUdp()));	// Let it die without trying to reconnect.
-		m_SceneUdpSocket.close();
-	}
+	if(m_tUdpControl)
+		m_tUdpControl->Disconnect();
 
 	if(m_tChatChannel)
 	{
@@ -800,86 +1065,13 @@ void AuApp::QueueChatPacket(const QByteArray& ba)
 // Used by the client to send an array of bytes to the server as a datagram.
 void AuApp::SendUdpPacket(const QByteArray& ba)
 {
-	m_muSceneUdpBuffer.lock();
-	if(m_SceneUdpSocket.state() == QAbstractSocket::UnconnectedState)
-	{
-		// Attempt to make the connection.
-		ConnectUdp();
-		if(m_SceneUdpSocket.state() == QAbstractSocket::UnconnectedState)
-		{
-			m_muSceneUdpBuffer.unlock();
-			if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
-				g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: UDP socket failed to connect."));
-			return;	// We are still unconnected.
-		}
-	}
-
-	if(m_SceneUdpSocket.state() != QAbstractSocket::ConnectedState)
-	{
-		if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
-			g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: UDP socket state %1 is not connected")
-					.arg(m_SceneUdpSocket.state()));
-	}
-
-	// Wait for all bytes to be written before sending another packet, so we don't flood the channel.
-	if(m_SceneUdpSocket.bytesToWrite() >= 1024)
-	{
-		if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
-			g_Au.Log(g_Au.CacheApp() + "/soh.txt",
-					QString("App: UDP socket waiting to send %1 bytes, flushing").arg(m_SceneUdpSocket.bytesToWrite()));
-		m_SceneUdpSocket.flush();
-		m_muSceneUdpBuffer.unlock();
-		return;
-	}
-
-	// The packet is already formatted.
-	// Package the packet into an outer envelope authenticated with the player's session token.
-	const DgData& gd = g_Au.LockDataForRead();
-	quint32 idPlayer = gd.PlayerId();
-	const QByteArray sessionToken = gd.SessionToken();
-	g_Au.UnlockData();
-
-	const QByteArray mac = AuUtil::ComputeUdpPacketMac(sessionToken, idPlayer, ba);
-	if(mac.size() != 32)
-	{
-		m_muSceneUdpBuffer.unlock();
-		return;
-	}
-
-	QByteArray datagram;
-	QDataStream out(&datagram, QIODevice::WriteOnly);
-	out.setVersion(QDataStream::Qt_4_1);
-	out << idPlayer;
-	out << ba;
-	out << mac;
-
-	m_SceneUdpSocket.write(datagram);
-	m_muSceneUdpBuffer.unlock();
-	if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
-		g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: UDP packet sent, %1 bytes").arg(datagram.count()));
+	if(m_tUdpControl)
+		m_tUdpControl->EnqueueRaw(ba);
 }
 
 void AuApp::ReadPendingDatagrams()
 {
-	//qDebug("AuApp::ReadPendingDatagrams");
-	while(m_SceneUdpSocket.hasPendingDatagrams())
-	{
-		QByteArray datagram;
-		datagram.resize(m_SceneUdpSocket.pendingDatagramSize());
-		QHostAddress sender;
-		quint16 senderPort;
-		m_SceneUdpSocket.readDatagram(datagram.data(), datagram.size(),
-				&sender, &senderPort);
-
-		/*DHH I don't think we get datagrams any more.
-		// The only datagram we get from the server is a person update for our dude.
-		if(m_tSceneChannel)
-		{
-			//qDebug("AuApp::ReadPendingDatagrams - got one");
-			m_tSceneChannel->ReadPacket(datagram);
-		}
-		*/
-	}
+	// Handled on AuUdpControlThread.
 }
 
 int AuApp::TransmitChatBuffer(QTcpSocket& tcpSocket, const DtClientChat* channel)
@@ -1857,14 +2049,11 @@ void AuApp::ProcessControlInput(const AuId& toAtom, DiControlInputArray& aActive
 		// Process controls locally for smooth local response.
 		ProcessControlInput(CONTROL_Client, toAtom, aActiveControls, pos, chSelValue, msElapsed);
 
-		// Send controls to server for processing.
-		QByteArray ba;
-		QDataStream out(&ba, QIODevice::WriteOnly);
+		// Send controls to server for processing on the dedicated UDP control thread
+		// (never routed through the GUI event loop).
+		QByteArray payload;
+		QDataStream out(&payload, QIODevice::WriteOnly);
 		out.setVersion(QDataStream::Qt_4_1);
-		out << (quint8)DtSceneServerPacket::PI_Control;
-		out << NextUdpSequence();					// Helps the server discard packets received out of sequence.
-		g_Au.CoordinatedTime() >> out;							// Helps server discard packets too old.
-
 		out << toAtom;
 
 		quint8 hasWhat = 0;
@@ -1882,13 +2071,8 @@ void AuApp::ProcessControlInput(const AuId& toAtom, DiControlInputArray& aActive
 
 		aActiveControls.Tx(out);
 
-		// Signal the app to send the control packet on its owning thread; QUdpSocket
-		// must only be accessed from the thread that owns it.
-		g_AuClient.ControlPacket(ba);
-		if(QThread::currentThread() == thread())
-			SendControlPackets();
-		else
-			QMetaObject::invokeMethod(this, "SendControlPackets", Qt::QueuedConnection);
+		if(m_tUdpControl)
+			m_tUdpControl->EnqueueControl(payload);
 	}
 }
 
@@ -1946,14 +2130,8 @@ void AuApp::SceneDisconnected()
 	m_SyncDone = false;
 
 	// Disconnect udp socket from previous scene server. Next SceneLoggedIn signal received will connect it to the next server.
-	if(m_SceneUdpSocket.state() != QAbstractSocket::UnconnectedState)
-	{
-		if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
-			g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: Scene disconnected, disconnecting UDP connection, "
-						"socket state %1.").arg(m_SceneUdpSocket.state()));
-		m_SceneUdpSocket.disconnect(this, SLOT(ConnectUdp()));	// Let it die without trying to reconnect.
-		m_SceneUdpSocket.close();
-	}
+	if(m_tUdpControl)
+		m_tUdpControl->Disconnect();
 
 	// Disconnect chat channel from previous scene server. Next SceneLoggedIn signal received will connect it to the next server.
 	if(m_tChatChannel)
@@ -2033,46 +2211,8 @@ void AuApp::SceneLoggedIn()
 
 void AuApp::ConnectUdp()
 {
-	if(m_SceneUdpSocket.state() != QAbstractSocket::UnconnectedState)
-	{
-		// Disconnect the old connection since we have been told assertively to connect.
-		if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
-			g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: Connect UDP, disconnecting existing UDP connection, "
-						"socket state %1.").arg(m_SceneUdpSocket.state()));
-		m_SceneUdpSocket.disconnect(this, SLOT(ConnectUdp()));	// Let it die without trying to reconnect.
-		m_SceneUdpSocket.close();
-		if(m_SceneUdpSocket.state() != QAbstractSocket::UnconnectedState)
-			return;	// The connection isn't done disconnecting.
-		if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
-			g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: UDP disconnected, socket state %1.")
-					.arg(m_SceneUdpSocket.state()));
-	}
-
-	// Connect to server.
-	if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
-		g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: Establishing client UDP connection to server %1 port %2...")
-				.arg(g_Au.SceneServer()).arg(g_Au.ScenePort()));
-	m_UdpSequence = 0;
-	m_SceneUdpSocket.abort();
-	m_SceneUdpSocket.connectToHost(g_Au.SceneServer(), g_Au.ScenePort());
-	m_SceneUdpSocket.waitForConnected(10000);
-	connect(&m_SceneUdpSocket, SIGNAL(readyRead()), SLOT(ReadPendingDatagrams()), Qt::UniqueConnection);
-	connect(&m_SceneUdpSocket, SIGNAL(disconnected()), SLOT(ConnectUdp()), Qt::UniqueConnection);
-	if(m_SceneUdpSocket.state() == QAbstractSocket::UnconnectedState)
-	{
-		// The connection attempt failed. The server or the network is probably not up.
-		if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
-			g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: Client UDP connection attempt failed to server %1 port %2.")
-					.arg(g_Au.SceneServer()).arg(g_Au.ScenePort()));
-		qWarning("AuApp::SceneLoggedIn - UDP connection attempt failed.");
-	}
-	else
-	{
-		//qDebug("AuApp::ConnectUdp - UDP connection established");
-		if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
-			g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: Client UDP connection established to server %1 port %2.")
-					.arg(g_Au.SceneServer()).arg(g_Au.ScenePort()));
-	}
+	if(m_tUdpControl)
+		m_tUdpControl->ConnectTo(g_Au.SceneServer(), g_Au.ScenePort());
 }
 
 void AuApp::ConnectChat()
