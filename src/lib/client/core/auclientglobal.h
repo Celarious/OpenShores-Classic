@@ -1480,6 +1480,8 @@ public:
 	virtual void AddTocker(const AuId& atomId, quint8 atomType, const AuId& systemId, unsigned int desiredCycleMs);
 
 	virtual void UpdateOrAddTocker(const AuId& atomId, quint8 atomType, const AuId& systemId, unsigned int desiredCycleMs);
+
+	virtual void ScDesignNeeded(quint32 designId) override;
 };
 
 #define g_AuClient		((AuClientGlobal&)(*gp_AuGlobal))

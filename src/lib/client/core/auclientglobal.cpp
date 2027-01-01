@@ -2065,3 +2065,9 @@ void AuClientGlobal::UpdateOrAddTocker(const AuId& atomId, quint8 atomType, cons
 		AuGlobal::UpdateOrAddTocker(atomId, atomType, systemId, desiredCycleMs);
 }
 
+void AuClientGlobal::ScDesignNeeded(quint32 designId)
+{
+	if(designId && auApp)
+		QMetaObject::invokeMethod(auApp, "ScDesignNeeded", Qt::QueuedConnection, Q_ARG(quint32, designId));
+}
+

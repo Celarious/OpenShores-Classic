@@ -617,8 +617,11 @@ void AuApp::StopThreads()
 
 	if(m_tChatChannel)
 	{
+		QByteArray& txbuf = LockChatTcpBuffer("AuApp::StopThreads");
 		DtClientChat* chat = m_tChatChannel;
 		m_tChatChannel = 0;
+		txbuf.clear();
+		UnlockChatTcpBuffer("AuApp::StopThreads");
 		chat->disconnect(this, SLOT(ConnectChat()));	// Let it die without trying to reconnect.
 		chat->Kill();
 		//chat->wait(1000);
@@ -682,6 +685,7 @@ void AuApp::StartSceneClientThread()
 			m_Model->ConnectionEstablished();
 			if(Frame()->View()) Frame()->View()->ResetGameGeneration();
 			m_ScDesignCacheLoads.clear();
+			m_PendingScDesigns.clear();
 			m_EmpiresRequestedLock.lock();
 			m_EmpiresRequested.clear();
 			m_EmpiresRequestedLock.unlock();
@@ -775,14 +779,14 @@ void AuApp::QueueScenePacket(const QByteArray& ba)
 // Used by the client to send an array of bytes to the server in the tcp stream.
 void AuApp::QueueChatPacket(const QByteArray& ba)
 {
+	// The packet is already formatted. Add it to the transmit data stream.
+	QByteArray& txbuf = LockChatTcpBuffer("AuApp::QueueChatPacket");
 	if(!m_tChatChannel)
 	{
+		UnlockChatTcpBuffer("AuApp::QueueChatPacket");
 		//qWarning() << "warning: AuApp::QueueChatPacket size" << ba.size() << "bytes, no connection";
 		return;
 	}
-
-	// The packet is already formatted. Add it to the transmit data stream.
-	QByteArray& txbuf = LockChatTcpBuffer("AuApp::QueueChatPacket");
 	AuUtil::WritePacketSize(txbuf, ba.size());
 	txbuf.append(ba);
 	int txbufsize = txbuf.size();
@@ -878,7 +882,7 @@ void AuApp::ReadPendingDatagrams()
 	}
 }
 
-int AuApp::TransmitChatBuffer(QTcpSocket& tcpSocket)
+int AuApp::TransmitChatBuffer(QTcpSocket& tcpSocket, const DtClientChat* channel)
 {
 	// We cannot send anything unless the socket is connected.
 	if(tcpSocket.state() != QAbstractSocket::ConnectedState)
@@ -886,6 +890,11 @@ int AuApp::TransmitChatBuffer(QTcpSocket& tcpSocket)
 
 	int written = 0;
 	QByteArray& tba = LockChatTcpBuffer("AuApp::TransmitChatBuffer");
+	if(channel && channel != m_tChatChannel)
+	{
+		UnlockChatTcpBuffer("AuApp::TransmitChatBuffer");
+		return 0;
+	}
 	if(!tba.isEmpty())
 	{
 		// There is data to be sent. It is already formatted into packets with block sizes.
@@ -1745,6 +1754,7 @@ void AuApp::ConnectionEstablished()
 void AuApp::SceneLogout()
 {
 	m_ScDesignCacheLoads.clear();
+	m_PendingScDesigns.clear();
 	//qDebug("AuApp::SceneLogout");
 	if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
 		g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: Sending logout TCP packet."));
@@ -1950,8 +1960,11 @@ void AuApp::SceneDisconnected()
 	{
 		if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
 			g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: Scene disconnected, disconnecting chat TCP connection"));
+		QByteArray& txbuf = LockChatTcpBuffer("AuApp::SceneDisconnected");
 		DtClientChat* chat = m_tChatChannel;
 		m_tChatChannel = 0;
+		txbuf.clear();
+		UnlockChatTcpBuffer("AuApp::SceneDisconnected");
 		chat->disconnect(this, SLOT(ConnectChat()));	// Let it die without trying to reconnect.
 		chat->Kill();
 		m_ChatDisconnectTime.Set();
@@ -2072,8 +2085,11 @@ void AuApp::ConnectChat()
 		//qDebug() << "AuApp::ConnectChat closing chat connection";
 		if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
 			g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: Connect chat, disconnecting existing chat TCP connection."));
+		QByteArray& txbuf = LockChatTcpBuffer("AuApp::ConnectChat");
 		DtClientChat* chat = m_tChatChannel;
 		m_tChatChannel = 0;
+		txbuf.clear();
+		UnlockChatTcpBuffer("AuApp::ConnectChat");
 		chat->disconnect(this, SLOT(ConnectChat()));	// Let it die without trying to reconnect.
 		chat->Kill();
 		m_ChatDisconnectTime.Set();
@@ -2088,97 +2104,179 @@ void AuApp::ConnectChat()
 			g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: Establishing chat TCP connection to server %1 port %2...")
 					.arg(g_Au.SceneServer()).arg(g_Au.ChatPort()));
 		// Connect a chat channel to the next server.
-		m_tChatChannel = new DtClientChat(this);
-		if(m_tChatChannel)
+		DtClientChat* chat = new DtClientChat(this);
+		if(chat)
 		{
 			AuFrame* pFrame = Frame();
 
-			connect(m_tChatChannel, SIGNAL(ArenaReady(AuArenaReady)), SIGNAL(ArenaReadySignal(AuArenaReady)), Qt::QueuedConnection);
-			connect(m_tChatChannel, SIGNAL(AvatarsUpdated()), pFrame, SLOT(AvatarsUpdated()), Qt::QueuedConnection);
-			connect(m_tChatChannel, SIGNAL(ChannelOpened(QString, quint8, QString)), SLOT(ChannelOpened(QString, quint8, QString)));
-			connect(m_tChatChannel, SIGNAL(ChatReceived(QByteArray)), SLOT(ChatReceived(QByteArray)));
-			connect(m_tChatChannel, SIGNAL(CityHistoryReportReady(AuId, AuCityReportHistory)),
+			connect(chat, SIGNAL(ArenaReady(AuArenaReady)), SIGNAL(ArenaReadySignal(AuArenaReady)), Qt::QueuedConnection);
+			connect(chat, SIGNAL(AvatarsUpdated()), pFrame, SLOT(AvatarsUpdated()), Qt::QueuedConnection);
+			connect(chat, SIGNAL(ChannelOpened(QString, quint8, QString)), SLOT(ChannelOpened(QString, quint8, QString)));
+			connect(chat, SIGNAL(ChatReceived(QByteArray)), SLOT(ChatReceived(QByteArray)));
+			connect(chat, SIGNAL(CityHistoryReportReady(AuId, AuCityReportHistory)),
 					pFrame, SLOT(CityHistoryReportReady(AuId, AuCityReportHistory)));
-			connect(m_tChatChannel, SIGNAL(CityLastReportReady(AuId, AuCityReport)),
+			connect(chat, SIGNAL(CityLastReportReady(AuId, AuCityReport)),
 					pFrame, SLOT(CityLastReportReady(AuId, AuCityReport)));
-			//connect(m_tChatChannel, SIGNAL(Connected()), SLOT(ConnectionEstablished()));
-			connect(m_tChatChannel, SIGNAL(Disconnected()), SLOT(ConnectChat()));	// Reconnect if connection is lost.
+			//connect(chat, SIGNAL(Connected()), SLOT(ConnectionEstablished()));
+			connect(chat, SIGNAL(Disconnected()), SLOT(ConnectChat()));	// Reconnect if connection is lost.
 
-			connect(m_tChatChannel, SIGNAL(PlayersOnlineStatus(AuPlayerOnlineStatusVector)),
+			connect(chat, SIGNAL(PlayersOnlineStatus(AuPlayerOnlineStatusVector)),
 					SIGNAL(PlayersOnlineStatus(AuPlayerOnlineStatusVector)));
 
-			connect(m_tChatChannel, SIGNAL(BdExchangeBlueprintRating(quint32, QString, AuExchangeBlueprintRating)),
+			connect(chat, SIGNAL(BdExchangeBlueprintRating(quint32, QString, AuExchangeBlueprintRating)),
 					pFrame, SLOT(BlueprintRating(quint32, QString, AuExchangeBlueprintRating)));
-			connect(m_tChatChannel, SIGNAL(BdExchangeUpdated()), SIGNAL(BdExchangeUpdated()));
-			connect(m_tChatChannel, SIGNAL(BdLibraryUpdated()), SIGNAL(BdLibraryUpdated()));
+			connect(chat, SIGNAL(BdExchangeUpdated()), SIGNAL(BdExchangeUpdated()));
+			connect(chat, SIGNAL(BdLibraryUpdated()), SIGNAL(BdLibraryUpdated()));
 
-			connect(m_tChatChannel, SIGNAL(ScExchangeBlueprintRating(quint32, QString, AuExchangeBlueprintRating)),
+			connect(chat, SIGNAL(ScExchangeBlueprintRating(quint32, QString, AuExchangeBlueprintRating)),
 					pFrame, SLOT(BlueprintRating(quint32, QString, AuExchangeBlueprintRating)));
-			connect(m_tChatChannel, SIGNAL(ScExchangeUpdated()), SIGNAL(ScExchangeUpdated()));
-			connect(m_tChatChannel, SIGNAL(ScLibraryUpdated()), SIGNAL(ScLibraryUpdated()));
+			connect(chat, SIGNAL(ScExchangeUpdated()), SIGNAL(ScExchangeUpdated()));
+			connect(chat, SIGNAL(ScLibraryUpdated()), SIGNAL(ScLibraryUpdated()));
 
-			connect(m_tChatChannel, SIGNAL(EmpireRequested(quint32)),
+			connect(chat, SIGNAL(EmpireRequested(quint32)),
 					SLOT(EmpireRequested(quint32)), Qt::QueuedConnection);
 
-			connect(m_tChatChannel, SIGNAL(GameOver(quint8, QByteArray)), pFrame, SLOT(GameOver(quint8, QByteArray)));
-			connect(m_tChatChannel, SIGNAL(GameSelect(quint8, bool)), pFrame, SLOT(GameSelect(quint8, bool)));
-			connect(m_tChatChannel, SIGNAL(GameTurn(AuId)), pFrame, SLOT(GameTurn(AuId)));
-			connect(m_tChatChannel, SIGNAL(HangarQueryAnswered(QString, quint32, quint32)),
+			connect(chat, SIGNAL(GameOver(quint8, QByteArray)), pFrame, SLOT(GameOver(quint8, QByteArray)));
+			connect(chat, SIGNAL(GameSelect(quint8, bool)), pFrame, SLOT(GameSelect(quint8, bool)));
+			connect(chat, SIGNAL(GameTurn(AuId)), pFrame, SLOT(GameTurn(AuId)));
+			connect(chat, SIGNAL(HangarQueryAnswered(QString, quint32, quint32)),
 					pFrame, SLOT(HangarQueryAnswered(QString, quint32, quint32)));
-			connect(m_tChatChannel, SIGNAL(JobAvailable(AuJobOffer)), pFrame, SLOT(JobAvailable(AuJobOffer)));
-			connect(m_tChatChannel, SIGNAL(MissionSensorContactsReceived(QByteArray)),
+			connect(chat, SIGNAL(JobAvailable(AuJobOffer)), pFrame, SLOT(JobAvailable(AuJobOffer)));
+			connect(chat, SIGNAL(MissionSensorContactsReceived(QByteArray)),
 					pFrame, SLOT(MissionSensorContactsReceived(QByteArray)));
 
-			connect(m_tChatChannel, SIGNAL(OrdnanceReceived(AuId, QByteArray)),
+			connect(chat, SIGNAL(OrdnanceReceived(AuId, QByteArray)),
 					pFrame, SLOT(OrdnanceReceived(AuId, QByteArray)));
 
-			connect(m_tChatChannel, SIGNAL(ReplaceSpecies(DzSpecies)), SLOT(ReplaceSpecies(DzSpecies)));
+			connect(chat, SIGNAL(ReplaceSpecies(DzSpecies)), SLOT(ReplaceSpecies(DzSpecies)));
 
-			connect(m_tChatChannel, SIGNAL(BdDesign(AuBdDesign)), SLOT(BdDesign(AuBdDesign)));
-			connect(m_tChatChannel, SIGNAL(BdDesignDelete(quint32)), SLOT(BdDesignDelete(quint32)));
-			connect(m_tChatChannel, SIGNAL(BdDesignNeeded(quint32, quint8)), SLOT(BdDesignNeeded(quint32, quint8)));
+			connect(chat, SIGNAL(BdDesign(AuBdDesign)), SLOT(BdDesign(AuBdDesign)));
+			connect(chat, SIGNAL(BdDesignDelete(quint32)), SLOT(BdDesignDelete(quint32)));
+			connect(chat, SIGNAL(BdDesignNeeded(quint32, quint8)), SLOT(BdDesignNeeded(quint32, quint8)));
 
-			connect(m_tChatChannel, SIGNAL(ItDesign(AuItDesign)), SLOT(ItDesign(AuItDesign)));
-			connect(m_tChatChannel, SIGNAL(ItDesignDelete(quint32)), SLOT(ItDesignDelete(quint32)));
-			connect(m_tChatChannel, SIGNAL(ItDesignNeeded(quint32, quint8)), SLOT(ItDesignNeeded(quint32, quint8)));
+			connect(chat, SIGNAL(ItDesign(AuItDesign)), SLOT(ItDesign(AuItDesign)));
+			connect(chat, SIGNAL(ItDesignDelete(quint32)), SLOT(ItDesignDelete(quint32)));
+			connect(chat, SIGNAL(ItDesignNeeded(quint32, quint8)), SLOT(ItDesignNeeded(quint32, quint8)));
 
-			connect(m_tChatChannel, SIGNAL(ScDesign(AuScDesign)), SLOT(ScDesign(AuScDesign)));
-			connect(m_tChatChannel, &DtClientChat::ScDesignOwned, this, &AuApp::ScDesignOwned, Qt::QueuedConnection);
-			connect(m_tChatChannel, SIGNAL(LegacyScReplyReceived(QByteArray)),
+			connect(chat, SIGNAL(ScDesign(AuScDesign)), SLOT(ScDesign(AuScDesign)));
+			connect(chat, &DtClientChat::ScDesignOwned, this, &AuApp::ScDesignOwned, Qt::QueuedConnection);
+			connect(chat, SIGNAL(LegacyScReplyReceived(QByteArray)),
 					SIGNAL(LegacyScReplyReceived(QByteArray)), Qt::QueuedConnection);
-			connect(m_tChatChannel, SIGNAL(LegacyCityReplyReceived(QByteArray)),
+			connect(chat, SIGNAL(LegacyCityReplyReceived(QByteArray)),
 					SIGNAL(LegacyCityReplyReceived(QByteArray)), Qt::QueuedConnection);
-			connect(m_tChatChannel, SIGNAL(LegacyStudioReplyReceived(QByteArray)),
+			connect(chat, SIGNAL(LegacyStudioReplyReceived(QByteArray)),
 					SIGNAL(LegacyStudioReplyReceived(QByteArray)), Qt::QueuedConnection);
-			connect(m_tChatChannel, SIGNAL(ScDesignDelete(quint32)), SLOT(ScDesignDelete(quint32)));
-			connect(m_tChatChannel, SIGNAL(ScDesignNeeded(quint32, quint8)), SLOT(ScDesignNeeded(quint32, quint8)));
+			connect(chat, SIGNAL(ScDesignDelete(quint32)), SLOT(ScDesignDelete(quint32)));
+			connect(chat, SIGNAL(ScDesignNeeded(quint32, quint8)), SLOT(ScDesignNeeded(quint32, quint8)));
 
-			connect(m_tChatChannel, SIGNAL(TransporterPlace(AuTransporterTarget)),
+			connect(chat, SIGNAL(TransporterPlace(AuTransporterTarget)),
 					pFrame, SLOT(TransporterPlace(AuTransporterTarget)));
-			connect(m_tChatChannel, SIGNAL(TransporterShip(AuId, QString, QString)),
+			connect(chat, SIGNAL(TransporterShip(AuId, QString, QString)),
 					pFrame, SLOT(TransporterShip(AuId, QString, QString)));
-			connect(m_tChatChannel, SIGNAL(TransporterTransporter(AuId, QString, QString, quint16)),
+			connect(chat, SIGNAL(TransporterTransporter(AuId, QString, QString, quint16)),
 					pFrame, SLOT(TransporterTransporter(AuId, QString, QString, quint16)));
-			connect(m_tChatChannel, SIGNAL(BrokerShipment(AuShipment)),
+			connect(chat, SIGNAL(BrokerShipment(AuShipment)),
 					pFrame, SLOT(BrokerShipment(AuShipment)));
-			connect(m_tChatChannel, SIGNAL(BrokerShipmentsClear()),
+			connect(chat, SIGNAL(BrokerShipmentsClear()),
 					pFrame, SLOT(BrokerShipmentsClear()));
-			connect(m_tChatChannel, SIGNAL(BrokerTradeAgreement(AuTradeAgreement)),
+			connect(chat, SIGNAL(BrokerTradeAgreement(AuTradeAgreement)),
 					pFrame, SLOT(BrokerTradeAgreement(AuTradeAgreement)));
-			connect(m_tChatChannel, SIGNAL(BrokerTradeAgreementsClear()),
+			connect(chat, SIGNAL(BrokerTradeAgreementsClear()),
 					pFrame, SLOT(BrokerTradeAgreementsClear()));
-			connect(m_tChatChannel, SIGNAL(TransferCitizensAvailable(QByteArray)),
+			connect(chat, SIGNAL(TransferCitizensAvailable(QByteArray)),
 					pFrame, SLOT(TransferCitizensAvailable(QByteArray)));
-			m_tChatChannel->start(QThread::LowPriority);
 
-			// Send a hello packet to the client channel.
-			// When a new avatar has been created, our local unit id will still be null.
-			SendChatConnect();
+			// Queue PC_Connect at the front of the fresh TX buffer BEFORE exposing
+			// m_tChatChannel or starting the thread so concurrent QueueChatPacket()
+			// calls (e.g. SpeciesRequested from DtClient) cannot precede PC_Connect.
+			const QByteArray connectPacket = BuildChatConnectPacket();
+			{
+				QByteArray& txbuf = LockChatTcpBuffer("AuApp::ConnectChat");
+				txbuf.clear();
+				AuUtil::WritePacketSize(txbuf, connectPacket.size());
+				txbuf.append(connectPacket);
+				const int txbufsize = txbuf.size();
+				m_tChatChannel = chat;
+				UnlockChatTcpBuffer("AuApp::ConnectChat");
+				if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
+					g_Au.Log(g_Au.CacheApp() + "/soh.txt",
+							QString("App: TCP packet sent on chat channel, %1 bytes; tx buffer contains %2 bytes.")
+							.arg(connectPacket.size()).arg(txbufsize));
+			}
+			m_ChatDisconnectTime = AuTime();
+			chat->start(QThread::LowPriority);
 			if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
 				g_Au.Log(g_Au.CacheApp() + "/soh.txt", QString("App: Chat TCP connection established to server %1 port %2.")
 						.arg(g_Au.SceneServer()).arg(g_Au.ChatPort()));
+
+			// Re-request any spacecraft designs whose request arrived before chat
+			// connected or was interrupted by a chat reconnect.
+			const QList<quint32> pendingDesigns = m_PendingScDesigns.values();
+			for(const quint32 designId : pendingDesigns)
+				ScDesignNeeded(designId);
 		}
 	}
+}
+
+QByteArray AuApp::BuildChatConnectPacket()
+{
+	AuFrame* pFrame = Frame();
+
+	// Send a hello packet to the client channel.
+	const DgData& gd = g_Au.LockDataForRead();
+	quint32 idPlayer = gd.PlayerId();
+	quint32 confirmNum = gd.ConfirmationNumber();
+	QByteArray sessionToken = gd.SessionToken();
+	AuId idUnit = gd.ClientUnitId();	// Id of unit the player will be controlling.
+	g_Au.UnlockData();
+	//qDebug("AuApp::SendChatConnect unitId %d", idUnit.GetID());
+
+	// Include a list of the comm channels we are monitoring.
+	QStringList channelsOpen;
+	pFrame->ListOpenChannels(channelsOpen);
+	if(channelsOpen.isEmpty())
+	{
+		// Restore the list of last open channels. The comm window is going to reopen these. That way we will get the last
+		// five minutes of chat.
+		// Read open channels data from the local settings.
+		QByteArray ba;
+		g_Au.Settings().readEntry("Channels", ba);
+
+		// Extract open channels array from the byte array.
+		QDataStream in(ba);
+		in.setVersion(QDataStream::Qt_4_1);
+		quint16 chancount;
+		in >> chancount;
+		AuChannel channel;
+		while(chancount--)
+		{
+			in >> channel;
+			channelsOpen.append(channel.m_Name);
+		}
+
+		if(channelsOpen.isEmpty())
+			AuCommStdChannel::ListDefaultChannels(channelsOpen);
+	}
+
+	QByteArray ba;
+	QDataStream out(&ba, QIODevice::WriteOnly);
+	out.setVersion(QDataStream::Qt_4_1);
+	out << (quint8)DtChatChannelPacket::PC_Connect;
+	out << idPlayer;
+	out << confirmNum;
+	out << sessionToken;
+	out << idUnit;
+	out << (quint8)channelsOpen.count();
+	//qDebug() << "PC_Connect";
+	for(int chan=0; chan<channelsOpen.count(); chan++)
+	{
+		out << channelsOpen[chan].left(MaxNameLength()).trimmed();
+		//qDebug() << channelsOpen[chan].left(MaxNameLength()).trimmed();
+	}
+	m_ChatDisconnectTime >> out;		// So I will get chat messages received by the server since I disconnected.
+	InsertSquelchIds(out);				// Send squelch ids so we don't rx an initial blast of messages from a squelched person.
+	g_Au.Emojis().StoreVisages(out);	// Include my visage overrides because facial expression is controlled by the server.
+	return ba;
 }
 
 void AuApp::SendChatConnect()
@@ -2186,64 +2284,7 @@ void AuApp::SendChatConnect()
 	//qDebug("AuApp::SendChatConnect");
 	if(m_tChatChannel)
 	{
-		AuFrame* pFrame = Frame();
-
-		// Send a hello packet to the client channel.
-		const DgData& gd = g_Au.LockDataForRead();
-		quint32 idPlayer = gd.PlayerId();
-		quint32 confirmNum = gd.ConfirmationNumber();
-		QByteArray sessionToken = gd.SessionToken();
-		AuId idUnit = gd.ClientUnitId();	// Id of unit the player will be controlling.
-		g_Au.UnlockData();
-		//qDebug("AuApp::SendChatConnect unitId %d", idUnit.GetID());
-
-		// Include a list of the comm channels we are monitoring.
-		QStringList channelsOpen;
-		pFrame->ListOpenChannels(channelsOpen);
-		if(channelsOpen.isEmpty())
-		{
-			// Restore the list of last open channels. The comm window is going to reopen these. That way we will get the last
-			// five minutes of chat.
-			// Read open channels data from the local settings.
-			QByteArray ba;
-			g_Au.Settings().readEntry("Channels", ba);
-
-			// Extract open channels array from the byte array.
-			QDataStream in(ba);
-			in.setVersion(QDataStream::Qt_4_1);
-			quint16 chancount;
-			in >> chancount;
-			AuChannel channel;
-			while(chancount--)
-			{
-				in >> channel;
-				channelsOpen.append(channel.m_Name);
-			}
-
-			if(channelsOpen.isEmpty())
-				AuCommStdChannel::ListDefaultChannels(channelsOpen);
-		}
-
-		QByteArray ba;
-		QDataStream out(&ba, QIODevice::WriteOnly);
-		out.setVersion(QDataStream::Qt_4_1);
-		out << (quint8)DtChatChannelPacket::PC_Connect;
-		out << idPlayer;
-		out << confirmNum;
-		out << sessionToken;
-		out << idUnit;
-		out << (quint8)channelsOpen.count();
-		//qDebug() << "PC_Connect";
-		for(int chan=0; chan<channelsOpen.count(); chan++)
-		{
-			out << channelsOpen[chan].left(MaxNameLength()).trimmed();
-			//qDebug() << channelsOpen[chan].left(MaxNameLength()).trimmed();
-		}
-		m_ChatDisconnectTime >> out;		// So I will get chat messages received by the server since I disconnected.
-		InsertSquelchIds(out);				// Send squelch ids so we don't rx an initial blast of messages from a squelched person.
-		g_Au.Emojis().StoreVisages(out);	// Include my visage overrides because facial expression is controlled by the server.
-
-		QueueChatPacket(ba);
+		QueueChatPacket(BuildChatConnectPacket());
 
 		// Reset disconnect time for next disconnect.
 		m_ChatDisconnectTime = AuTime();
@@ -2779,6 +2820,7 @@ void AuApp::LoadScDesignCache(quint32 designId, int designState)
 			const bool available = actual != data.m_ScDesigns->end() && !actual->second.NeedsLegacyTextureMap()
 				&& !actual->second.NeedsLegacyDeckPlan() && (designState < 0 || int(actual->second.State()) == designState);
 			g_Au.UnlockScDesigns();
+			if(available) m_PendingScDesigns.remove(designId);
 			QByteArray packet;
 			QDataStream out(&packet, QIODevice::WriteOnly);
 			out.setVersion(QDataStream::Qt_4_1);
@@ -2805,10 +2847,15 @@ void AuApp::ScDesignNeeded(quint32 designId)
 		&& !cached->second.NeedsLegacyDeckPlan();
 	g_Au.UnlockScDesigns();
 	if(hasDesign)
-		return;													// We have the design now.
-	if(g_Au.IsSceneClient() && m_tChatChannel)
 	{
-		LoadScDesignCache(designId);
+		m_PendingScDesigns.remove(designId);
+		return;													// We have the design now.
+	}
+	if(g_Au.IsSceneClient())
+	{
+		m_PendingScDesigns.insert(designId);
+		if(m_tChatChannel)
+			LoadScDesignCache(designId);
 		return;
 	}
 
@@ -2872,9 +2919,11 @@ void AuApp::ScDesignNeeded(quint32 designId, quint8 designState)
 
 	if(!hasDesign)
 	{
-		if(g_Au.IsSceneClient() && m_tChatChannel)
+		if(g_Au.IsSceneClient())
 		{
-			LoadScDesignCache(designId, designState);
+			m_PendingScDesigns.insert(designId);
+			if(m_tChatChannel)
+				LoadScDesignCache(designId, designState);
 			return;
 		}
 		// We do not have the design.
@@ -2909,6 +2958,7 @@ void AuApp::ScDesignNeeded(quint32 designId, quint8 designState)
 
 	if(hasDesign && hasState == designState)
 	{
+		m_PendingScDesigns.remove(designId);
 		// We appear to have the correct design and the state matches the server.
 		// Notify the server that we have loaded this design from local cache.
 		QByteArray ba;
@@ -2933,6 +2983,7 @@ void AuApp::ScDesignNeeded(quint32 designId, quint8 designState)
 
 void AuApp::ScDesign(AuScDesign rec)
 {
+	m_PendingScDesigns.remove(rec.Id());
 	DgData& sdd = g_Au.LockScDesignsForWrite();
 	//bool hasDesign = sdd.ScDesignIsLoaded(rec.Id());
 	sdd.ScDesignIsLoaded(rec.Id());
@@ -2987,6 +3038,7 @@ void AuApp::ScDesignOwned(AuScDesignPtr design, AuScDesignPtr cacheDesign)
 				std::unique_ptr<AuScDesign>(new AuScDesign(std::move(*cacheDesign)))), -1);
 		return;
 	}
+	m_PendingScDesigns.remove(design->Id());
 	DgData& data = g_Au.LockScDesignsForWrite();
 	data.ScDesignAdd(std::move(*design));
 	g_Au.UnlockScDesigns();
@@ -3103,6 +3155,7 @@ void AuApp::BdDesignNeeded(quint32 designId, quint8 designState)
 
 	if(hasDesign && hasState == designState)
 	{
+		m_PendingScDesigns.remove(designId);
 		// We appear to have the correct design and the state matches the server.
 		// Notify the server that we have loaded this design from local cache.
 		QByteArray ba;
@@ -3493,6 +3546,7 @@ void AuApp::ItDesignNeeded(quint32 designId, quint8 designState)
 
 	if(hasDesign && hasState == designState)
 	{
+		m_PendingScDesigns.remove(designId);
 		// We appear to have the correct design and the state matches the server.
 		// Notify the server that we have loaded this design from local cache.
 		QByteArray ba;

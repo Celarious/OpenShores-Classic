@@ -3627,6 +3627,11 @@ bool DaSc::CreateLegacyDeviceObjects(AuAtomRenderInfo& ari)
 	{
 		UnlockDesign();
 		m_LegacyScModel.clear();
+		if(DesignId() && !m_LegacyTextureRequested)
+		{
+			m_LegacyTextureRequested = true;
+			g_Au.ScDesignNeeded(DesignId());
+		}
 		return false;
 	}
 	if(design->LegacyTextureMap().isEmpty())

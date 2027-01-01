@@ -108,6 +108,7 @@ private:
 	quint32 m_LegacyCityNextToken = 0;
 	quint32 m_LegacyStudioNextToken = 0;
 	QHash<quint64, std::shared_ptr<AuScDesignCacheLoad>> m_ScDesignCacheLoads;
+	QSet<quint32> m_PendingScDesigns;
 	AuStarMapQueryThread* m_StarMapQuery = nullptr;
 	bool								m_wasConnected;			// true if we are ever connected to the server
 
@@ -1047,7 +1048,7 @@ public:
 	void TransferTakeMoney(const AuId& otherShipId, double amountToTransfer);
 
 	// Returns the number of bytes transmitted.
-	int TransmitChatBuffer(QTcpSocket& tcpSocket);
+	int TransmitChatBuffer(QTcpSocket& tcpSocket, const DtClientChat* channel = nullptr);
 
 	// Returns the number of bytes transmitted.
 	int TransmitSceneBuffer(QTcpSocket& tcpSocket);
@@ -1691,6 +1692,7 @@ protected:
 		return m_SceneConnectedOnce;
 	}
 
+	QByteArray BuildChatConnectPacket();
 	void SendChatConnect();
 
 	void SendMail(AuMailMsg::MSGTYPE msgType, const AuId& fromId, const QString& fromName, const AuId& toId,

@@ -175,7 +175,7 @@ void DtClientChat::RxData(QTcpSocket& tcpSocket)
 
 void DtClientChat::TxData(QTcpSocket& tcpSocket)
 {
-	int written = auApp->TransmitChatBuffer(tcpSocket);
+	int written = auApp->TransmitChatBuffer(tcpSocket, this);
 	if(written)
 	{
 		m_BytesTx += written;
