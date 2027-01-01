@@ -85,6 +85,24 @@ const AuDNABase* AuView::TargetDNA() const
 	return 0;
 }
 
+double AuView::GetCompassHeading()
+{
+	DaPerson* person;
+	LockSceneAtom(&person);
+	if(!person)
+	{
+		UnlockSceneAtom();
+		return 0;
+	}
+
+	double speed, speedV, speedF, speedL, altitude, pitch, roll, heading, longitude, latitude;
+	person->FlightInstruments(AuPoint(0,0), 0, speed, speedF, speedL, speedV, altitude, pitch, roll, heading,
+			longitude, latitude);
+
+	UnlockSceneAtom();
+	return heading;
+}
+
 double AuView::GetLocationInfo(QString& worldName, BODY_TYPE& bodyType, QString& slonglat, QString& scity, QString& sdev,
 		INDUSTRYID& iid, QString& shipname, QString& shipinfo, SPACECRAFT_STRUCTURE& shipStruct, QString& sysNameDesc,
 		QString& secDesc, QString& secName, QString& oat, QString& wx, QString& wind, QString& sysPos, QString& secPos,

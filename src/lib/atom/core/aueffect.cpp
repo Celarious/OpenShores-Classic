@@ -449,11 +449,13 @@ bool AuEffect::Tick()
 
 	// Calculate seconds offset to start effect.
 	m_SecOff = (float)m_Start.MSecsTo(g_Au.CoordinatedTime()) / 1000.f;
-	if(m_SecOff < 0)
+	if(m_SecOff < -2.f)
 	{
 		//qDebug() << "AuEffect::Tick" << m_Visual << "secOff" << m_SecOff;
-		return false;	// 24hr wraparound occurred. Skip this one.
+		return false;	// Large clock skew or wraparound occurred. Skip this one.
 	}
+	if(m_SecOff < 0.f)
+		m_SecOff = 0.f;
 
 	// Stop some visual effects after a prescribed time.
 	// Determine if this effects has gotten too old.

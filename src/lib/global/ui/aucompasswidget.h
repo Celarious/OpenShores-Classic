@@ -16,6 +16,9 @@ class AUGLOBAL_DLL AuCompassWidget : public QWidget
 private:
 	QImage								m_Compass;
 	QImage								m_CompassShadow;
+	QImage								m_ScaledCompass;
+	QImage								m_ScaledCompassShadow;
+	QSize								m_ScaledSize;
 	double								m_Heading;				// In radians
 
 public:

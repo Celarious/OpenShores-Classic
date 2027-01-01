@@ -33,6 +33,7 @@ void AuLocatorCompassDock::UpdateTitleShortcut()
 AuLocatorPos::AuLocatorPos(QWidget* parent) : QWidget(parent)
 {
 	m_Timer = 0;
+	m_CompassTimer = 0;
 
 	m_City = new QLabel(this);
 	m_City->setToolTip(tr("<html>"
@@ -192,6 +193,44 @@ void AuLocatorPos::showEvent(QShowEvent* event)
 	}
 	if(!m_Timer->isActive())
 		m_Timer->start(250);
+
+	// Update the compass at ~60 Hz so turning feels smooth without running the full location query every frame.
+	if(!m_CompassTimer)
+	{
+		m_CompassTimer = new QTimer(this);
+		connect(m_CompassTimer, SIGNAL(timeout()), SLOT(UpdateCompass()));
+	}
+	if(!m_CompassTimer->isActive())
+		m_CompassTimer->start(16);
+}
+
+void AuLocatorPos::hideEvent(QHideEvent* event)
+{
+	QWidget::hideEvent(event);
+
+	if(m_Timer && m_Timer->isActive())
+		m_Timer->stop();
+	if(m_CompassTimer && m_CompassTimer->isActive())
+		m_CompassTimer->stop();
+}
+
+void AuLocatorPos::UpdateCompass()
+{
+	if(!isVisible())
+	{
+		if(m_CompassTimer && m_CompassTimer->isActive())
+			m_CompassTimer->stop();
+		return;
+	}
+
+	if(!m_Compass->isVisible())
+		return;
+
+	AuView* pView = auApp->Frame()->View();
+	if(!pView)
+		return;
+
+	m_Compass->SetHeading(pView->GetCompassHeading());
 }
 
 void AuLocatorPos::UpdateContents()

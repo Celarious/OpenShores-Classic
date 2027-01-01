@@ -49,17 +49,23 @@ AuLocatorMapWidget::AuLocatorMapWidget(QWidget* parent) : QWidget(parent), m_Cur
 	m_CanBeamVehicle = false;
 	m_CenterLat = 0;
 	m_CenterLong = 0;
+	m_Compass.load(":data/Compass.png");
 	m_CompassLoc = QPoint(-1,-1);
+	m_CompassShadow.load(":data/CompassShadow.png");
 	m_CompassSize = 0;
+	m_CompassTimer = 0;
 	m_FollowPerson = true;
+	m_Heading = 0;
 	m_IsCrew = false;
 	m_IsNewbieEmperor = false;
 	m_IsRingSection = false;
 	m_LeftButtonMode = 0;
 	m_MagnifierScale = 1;
+	m_MapDirty = true;
 	m_PlanetLatDivs = 0;
 	m_PlanetLonDivs = 0;
 	m_Scale = 1;
+	m_ScaledCompassSize = 0;
 	m_SunlightEnable = g_Au.Settings().readBoolEntry("Widget/LocatorMap/ShowSunlight", true);
 	m_timer = 0;
 
@@ -75,6 +81,9 @@ void AuLocatorMapWidget::showEvent(QShowEvent* event)
 {
 	QWidget::showEvent(event);
 
+	// Always refresh the cached map when shown (e.g. tab switch or dock reopen).
+	m_MapDirty = true;
+
 	// Create a timer to keep this page updated.
 	if(!m_timer)
 	{
@@ -83,11 +92,52 @@ void AuLocatorMapWidget::showEvent(QShowEvent* event)
 	}
 	if(!m_timer->isActive())
 		m_timer->start(500);
+
+	// Update the compass at ~60 Hz using the cached map backing so turning feels smooth.
+	if(!m_CompassTimer)
+	{
+		m_CompassTimer = new QTimer(this);
+		connect(m_CompassTimer, SIGNAL(timeout()), SLOT(UpdateCompass()));
+	}
+	if(!m_CompassTimer->isActive())
+		m_CompassTimer->start(16);
+}
+
+void AuLocatorMapWidget::hideEvent(QHideEvent* event)
+{
+	QWidget::hideEvent(event);
+
+	m_MapDirty = true;
+	if(m_timer && m_timer->isActive())
+		m_timer->stop();
+	if(m_CompassTimer && m_CompassTimer->isActive())
+		m_CompassTimer->stop();
 }
 
 QSize AuLocatorMapWidget::sizeHint() const
 {
 	return QSize(800,400);
+}
+
+void AuLocatorMapWidget::UpdateCompass()
+{
+	if(!isVisible())
+	{
+		if(m_CompassTimer && m_CompassTimer->isActive())
+			m_CompassTimer->stop();
+		return;
+	}
+
+	AuView* pView = auApp->Frame()->View();
+	if(!pView)
+		return;
+
+	double heading = pView->GetCompassHeading();
+	if(heading == m_Heading)
+		return;
+
+	m_Heading = heading;
+	update();
 }
 
 void AuLocatorMapWidget::UpdateContents()
@@ -99,13 +149,65 @@ void AuLocatorMapWidget::UpdateContents()
 			m_timer->stop();
 		return;
 	}
+	m_MapDirty = true;
 	update();
 }
 
 void AuLocatorMapWidget::paintEvent(QPaintEvent* pe)
 {
-	QPainter p(this);
+	if(width() > 0 && height() > 0)
+	{
+		if(m_MapDirty || m_MapBacking.size() != size())
+		{
+			m_MapBacking = QPixmap(size());
+			QPainter mp(&m_MapBacking);
+			RenderMap(mp);
+			mp.end();
+			m_MapDirty = false;
+		}
 
+		QPainter p(this);
+		p.drawPixmap(0, 0, m_MapBacking);
+		DrawCompass(p);
+		p.end();
+	}
+
+	QWidget::paintEvent(pe);
+}
+
+void AuLocatorMapWidget::DrawCompass(QPainter& p)
+{
+	if(m_CompassSize <= 0)
+		return;
+
+	if(m_ScaledCompassSize != m_CompassSize)
+	{
+		m_ScaledCompassShadow = m_CompassShadow.scaledToWidth(m_CompassSize, Qt::SmoothTransformation);
+		m_ScaledCompass = m_Compass.scaledToWidth(m_CompassSize, Qt::SmoothTransformation);
+		m_ScaledCompassSize = m_CompassSize;
+	}
+
+	int compx = m_CompassLoc.x();
+	int compy = m_CompassLoc.y();
+	if(compx < 0 || compy < 0)
+	{
+		compx = width() - m_ScaledCompass.width()/2 - 4;
+		compy = m_ScaledCompass.height()/2 + 4;
+	}
+
+	p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+	p.translate(compx+5, compy+5);
+	p.rotate(-m_Heading*RAD2DEG);
+	p.drawImage(-m_ScaledCompassShadow.width()/2,-m_ScaledCompassShadow.height()/2, m_ScaledCompassShadow);
+	p.setTransform(QTransform());	// Reset to identity matrix.
+	p.translate(compx, compy);
+	p.rotate(-m_Heading*RAD2DEG);
+	p.drawImage(-m_ScaledCompass.width()/2,-m_ScaledCompass.height()/2, m_ScaledCompass);
+	p.setWorldMatrixEnabled(false);
+}
+
+void AuLocatorMapWidget::RenderMap(QPainter& p)
+{
 	// Fill background with a dark color.
 	QBrush brBack(QColor(0,0,0));
 	p.fillRect(0,0, width(),height(), brBack);
@@ -116,7 +218,7 @@ void AuLocatorMapWidget::paintEvent(QPaintEvent* pe)
 	INDUSTRYID iid;
 	SPACECRAFT_STRUCTURE shipStruct;
 	BODY_TYPE bodyType;
-	double rheading = pView->GetLocationInfo(m_PlanetName, bodyType, slonglat, scity, sdev, iid, shipname, shipinfo, shipStruct,
+	m_Heading = pView->GetLocationInfo(m_PlanetName, bodyType, slonglat, scity, sdev, iid, shipname, shipinfo, shipStruct,
 			sysNameDesc, secDesc, secName, oat, wx, wind, sysPos, secPos, galPos, galName);
 
 	// Draw planet map, if we have one.
@@ -807,27 +909,6 @@ void AuLocatorMapWidget::paintEvent(QPaintEvent* pe)
 	}
 	pView->UnlockSceneAtom();
 
-	// Draw compass image with a drop shadow.
-	QImage imcompassshad(":data/CompassShadow.png");
-	QImage imcompass(":data/Compass.png");
-	imcompassshad = imcompassshad.scaledToWidth(m_CompassSize, Qt::SmoothTransformation);
-	imcompass = imcompass.scaledToWidth(m_CompassSize, Qt::SmoothTransformation);
-	int compx = m_CompassLoc.x();
-	int compy = m_CompassLoc.y();
-	if(compx < 0 || compy < 0)
-	{
-		compx = width() - imcompass.width()/2 - 4;
-		compy = imcompass.height()/2 + 4;
-	}
-	p.translate(compx+5, compy+5);
-	p.rotate(-rheading*RAD2DEG);
-	p.drawImage(-imcompassshad.width()/2,-imcompassshad.height()/2, imcompassshad);
-	p.setTransform(QTransform());	// Reset to identity matrix.
-	p.translate(compx, compy);
-	p.rotate(-rheading*RAD2DEG);
-	p.drawImage(-imcompass.width()/2,-imcompass.height()/2, imcompass);
-	p.setWorldMatrixEnabled(false);
-
 	// Location name and optional long/lat coordinates.
 	p.setFont(QFont(g_Au.TypefaceSans(),12));
 	const int lineht = p.fontMetrics().height();
@@ -944,14 +1025,9 @@ void AuLocatorMapWidget::paintEvent(QPaintEvent* pe)
 	// Compass resizer control
 	{
 		// Pick up the dimensions of the magnifier button.
-		QImage compass(":data/Compass.png");
 		m_CompMagnifier = QRect(width()-magnifier.width(), height()/2-magnifier.height()/2, magnifier.width(), magnifier.height());
-		p.drawImage(m_CompMagnifier, compass);
+		p.drawImage(m_CompMagnifier, m_Compass);
 	}
-
-	p.end();
-	
-	QWidget::paintEvent(pe);
 }
 
 void AuLocatorMapWidget::mousePressEvent(QMouseEvent* e)
@@ -1002,7 +1078,10 @@ void AuLocatorMapWidget::mouseDoubleClickEvent(QMouseEvent* e)
 			double pxperlly = (double)m_PlanetLatDivs / PI;	// Surface image pixels per radian.
 			double dy = ((m_MouseDownPt.y() - height()/2) / m_Scale) /pxperlly;
 			if(fabs(dy) >= PIf/2)
+			{
 				m_FollowPerson = true;
+				m_MapDirty = true;
+			}
 			else
 				LookAt(m_MouseDownPt);
 		}
@@ -1046,6 +1125,7 @@ void AuLocatorMapWidget::mouseMoveEvent(QMouseEvent* e)
 			{
 				m_CenterLong = posLong;
 				m_CenterLat = posLat;
+				m_MapDirty = true;
 				update();
 			}
 
@@ -1090,7 +1170,10 @@ void AuLocatorMapWidget::mouseMoveEvent(QMouseEvent* e)
 			m_Scale = .5f;
 		
 		if(m_Scale != oldScale)
+		{
+			m_MapDirty = true;
 			update();
+		}
 	}
 	else if(m_LeftButtonMode == 3)
 	{
@@ -1258,6 +1341,7 @@ void AuLocatorMapWidget::mouseReleaseEvent(QMouseEvent* e)
 		else if(action == followMe)
 		{
 			m_FollowPerson = true;
+			m_MapDirty = true;
 			update();
 		}
 		else if(action == lookAt)
@@ -1273,6 +1357,7 @@ void AuLocatorMapWidget::mouseReleaseEvent(QMouseEvent* e)
 		{
 			m_SunlightEnable = !m_SunlightEnable;
 			g_Au.Settings().writeEntry("Widget/LocatorMap/ShowSunlight", m_SunlightEnable);
+			m_MapDirty = true;
 			update();
 		}
 		else if(action == hoverAt)
@@ -1318,7 +1403,11 @@ void AuLocatorMapWidget::LookAt(const QPoint& pos)
 	if(IsAtPlanet())
 	{
 		// Stop following the person. We could change our mind on this.
-		m_FollowPerson = false;
+		if(m_FollowPerson)
+		{
+			m_FollowPerson = false;
+			m_MapDirty = true;
+		}
 
 		// Calculate lat long of mouse click location.
 		double posLong, posLat;
@@ -1343,6 +1432,7 @@ void AuLocatorMapWidget::LookAt(const QPoint& pos)
 		{
 			m_CenterLong = posLong;
 			m_CenterLat = posLat;
+			m_MapDirty = true;
 			update();
 		}
 	}
@@ -1413,7 +1503,10 @@ void AuLocatorMapWidget::wheelEvent(QWheelEvent *e)
 	QWidget::wheelEvent(e);
 	
 	if(m_Scale != oldScale)
+	{
+		m_MapDirty = true;
 		update();
+	}
 }
 
 void AuLocatorMapWidget::CompassSizeChanged(int size)
@@ -1431,6 +1524,7 @@ void AuLocatorMapWidget::setVisible(bool visible)
 	QWidget::setVisible(visible);
 	if(visible)
 	{
+		m_MapDirty = true;
 		SetCompassSize(g_Au.Settings().readNumEntry("Widget/LocatorMap/CompassSize", 64));
 		emit CompassSizeRestored(m_CompassSize);
 	}

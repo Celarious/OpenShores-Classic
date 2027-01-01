@@ -41,9 +41,16 @@ void AuTime::Rx16(QDataStream& in, qint64 serverTimeOffset)
 	quint16 twoBytes;
 	in >> twoBytes;
 
-	// Combine the two bytes we received with the local time, coordinated with the server.
-	m_MSecsSinceEpoch = (CurrentMSecsSinceEpoch() + serverTimeOffset) & 0xffffffffffff0000;	// Mask off the bottom 16 bits.
-	m_MSecsSinceEpoch |= twoBytes;		// OR in the two bytes we received from the server.
+	// Combine the two bytes we received with the local time, coordinated with the server,
+	// choosing the 65,536ms window closest to now so wraparound across 0x0000 does not jump 65.5s.
+	const qint64 now = CurrentMSecsSinceEpoch() + serverTimeOffset;
+	qint64 candidate = (now & 0xffffffffffff0000LL) | twoBytes;
+	const qint64 diff = candidate - now;
+	if(diff > 32768)
+		candidate -= 65536;
+	else if(diff < -32768)
+		candidate += 65536;
+	m_MSecsSinceEpoch = candidate;
 }
 
 void AuTime::Rx32(QDataStream& in, qint64 serverTimeOffset)

@@ -629,13 +629,17 @@ public:
 	}
 
 	// Returns true if any are added.
-	inline bool AddNewer(const AuEffectArray& effects, const AuTime& sinceWhen)
+	inline bool AddNewer(const AuEffectArray& effects, const AuTime& sinceWhen, AuTime* newestStart = 0)
 	{
 		bool anyAdded = false;
 		for(QList<AuEffect>::const_iterator it = effects.m_Effects.cbegin(); it != effects.m_Effects.cend(); it++)
 			if((*it).IsNew(sinceWhen))
 				if(AddIfUnique(*it))
+				{
 					anyAdded = true;
+					if(newestStart && (newestStart->IsNull() || (*it).StartTime() > *newestStart))
+						*newestStart = (*it).StartTime();
+				}
 		return anyAdded;
 	}
 

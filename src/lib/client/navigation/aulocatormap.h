@@ -14,6 +14,7 @@
 #include "auglobell.h"
 #include "auid.h"
 #include "aupoint.h"
+#include <QPixmap>
 #include <QWidget>
 
 class QShowEvent;
@@ -29,17 +30,23 @@ private:
 	bool								m_CanBeamVehicle;
 	double								m_CenterLat;			// In map units
 	double								m_CenterLong;			// In map units
+	QImage								m_Compass;
 	QPoint								m_CompassLoc;
+	QImage								m_CompassShadow;
 	int									m_CompassSize;
+	QTimer*								m_CompassTimer;
 	QRect								m_CompMagnifier;
 	QCursor								m_Cursor;				// Crosshair cursor
 	AuFogOfWarData						m_FogOfWarData;
 	QImage								m_FogOfWarImg;			// Fog of war overlay
 	bool								m_FollowPerson;			// true while map lat/long follows the person.
+	double								m_Heading;				// In radians
 	bool								m_IsCrew;				// true if current person can issue crew orders
 	bool								m_IsNewbieEmperor;		// True if current person is a newbie emperor.
 	bool								m_IsRingSection;		// true if the map is showing a ring section
 	int									m_LeftButtonMode;		// 0=none, 1=pan, 2=zoom, 3=resize compass
+	QPixmap								m_MapBacking;			// Cached map render for fast compass-only repaints
+	bool								m_MapDirty;
 	bool								m_SunlightEnable;		// true to show sunlight overlay.
 	QImage								m_SunlightMap;			// Sunlight overlay
 	AuElapsedTimer						m_SunlightTime;			// For update to the sunlight overlay.
@@ -52,6 +59,9 @@ private:
 	int									m_PlanetLonDivs;		// Non-zero when at a planet with a surface image.
 	QString								m_PlanetName;
 	float								m_Scale;
+	QImage								m_ScaledCompass;
+	QImage								m_ScaledCompassShadow;
+	int									m_ScaledCompassSize;
 	AuId								m_SystemId;				// solar system id that contains the planet
 	QTimer*								m_timer;
 
@@ -93,7 +103,11 @@ public:
 
 	void SetMapScale(float mapScale)
 	{
-		m_Scale = mapScale;
+		if(m_Scale != mapScale)
+		{
+			m_Scale = mapScale;
+			m_MapDirty = true;
+		}
 	}
 
 	virtual QSize sizeHint() const;
@@ -111,6 +125,8 @@ public slots:
 	virtual void setVisible(bool visible);
 
 protected:
+	void DrawCompass(QPainter& p);
+	virtual void hideEvent(QHideEvent* event);
 	virtual void mouseDoubleClickEvent(QMouseEvent* e);
 	virtual void mouseMoveEvent(QMouseEvent* e);
 	virtual void mousePressEvent(QMouseEvent* e);
@@ -118,10 +134,12 @@ protected:
 	virtual void paintEvent(QPaintEvent* event);
 	AuGlobeLLF PlanetLongLat(const QPoint& pos) const;
 	QPoint PlanetLongLatPos(const AuGlobeLLF& ll) const;
+	void RenderMap(QPainter& p);
 	virtual void showEvent(QShowEvent* event);
 	virtual void wheelEvent(QWheelEvent* e);
 
 protected slots:
+	void UpdateCompass();
 	void UpdateContents();
 };
 

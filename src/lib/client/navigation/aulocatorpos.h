@@ -22,6 +22,7 @@ class AUCLIENT_DLL AuLocatorPos : public QWidget
 	Q_OBJECT;
 private:
 	QTimer*								m_Timer;
+	QTimer*								m_CompassTimer;
 
 	// Widgets
 	QLabel*								m_City;
@@ -49,8 +50,10 @@ public:
 
 protected:
 	virtual void showEvent(QShowEvent* event);
+	virtual void hideEvent(QHideEvent* event);
 
 protected slots:
+	void UpdateCompass();
 	void UpdateContents();
 };
 

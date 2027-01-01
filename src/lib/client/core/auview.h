@@ -37,6 +37,9 @@ public:
 
 	virtual QString DesignAnalysis();
 
+	// Returns just the scene atom's compass heading in radians without formatting location strings.
+	double GetCompassHeading();
+
 	// In arena, these fields are returned blank: worldName, secDesc, secName, secPos, galPos, galName
 	double GetLocationInfo(QString& bodyName, BODY_TYPE& bodyType, QString& slonglat, QString& scity, QString& sdev,
 			INDUSTRYID& iid, QString& shipname, QString& shipinfo, SPACECRAFT_STRUCTURE& shipStruct, QString& sysNameDesc,

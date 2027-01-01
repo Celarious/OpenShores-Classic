@@ -34,43 +34,36 @@ void AuCompassWidget::paintEvent(QPaintEvent* pe)
 	QBrush brBack(QColor(0,0,0));
 	p.fillRect(0,0, width(),height(), brBack);
 
-	// Draw compass image scaled to fit my rectangle, with a drop shadow.
-	QImage imcompassshad;
-	QImage imcompass;
-	if(width() < height())
+	if(width() > 0 && height() > 0)
 	{
-		imcompassshad = m_CompassShadow.scaledToWidth(width(), Qt::SmoothTransformation);
-		imcompass = m_Compass.scaledToWidth(width(), Qt::SmoothTransformation);
-	}
-	else
-	{
-		imcompassshad = m_CompassShadow.scaledToHeight(height(), Qt::SmoothTransformation);
-		imcompass = m_Compass.scaledToHeight(height(), Qt::SmoothTransformation);
-	}
-	int compx = width()/2;
-	int compy = height()/2;
-	p.translate(compx+5, compy+5);
-	p.rotate(-m_Heading*RAD2DEG);
-	p.drawImage(-imcompassshad.width()/2,-imcompassshad.height()/2, imcompassshad);
-	p.setTransform(QTransform());	// Reset to identity matrix.
-	p.translate(compx, compy);
-	p.rotate(-m_Heading*RAD2DEG);
-	p.drawImage(-imcompass.width()/2,-imcompass.height()/2, imcompass);
-	p.setWorldMatrixEnabled(false);
+		// Cache compass images scaled to fit my rectangle, rescaling only when the widget size changes.
+		if(m_ScaledSize != size())
+		{
+			if(width() < height())
+			{
+				m_ScaledCompassShadow = m_CompassShadow.scaledToWidth(width(), Qt::SmoothTransformation);
+				m_ScaledCompass = m_Compass.scaledToWidth(width(), Qt::SmoothTransformation);
+			}
+			else
+			{
+				m_ScaledCompassShadow = m_CompassShadow.scaledToHeight(height(), Qt::SmoothTransformation);
+				m_ScaledCompass = m_Compass.scaledToHeight(height(), Qt::SmoothTransformation);
+			}
+			m_ScaledSize = size();
+		}
 
-	// Draw compass image with a drop shadow.
-	/*
-	int compx = width()/2;
-	int compy = height()/2;
-	p.translate(compx+5, compy+5);
-	p.rotate(-m_Heading*RAD2DEG);
-	p.drawImage(-m_CompassShadow.width()/2,-m_CompassShadow.height()/2, m_CompassShadow);
-	p.setTransform(QTransform());	// Reset to identity matrix.
-	p.translate(compx, compy);
-	p.rotate(-m_Heading*RAD2DEG);
-	p.drawImage(-m_Compass.width()/2,-m_Compass.height()/2, m_Compass);
-	p.setWorldMatrixEnabled(false);
-	*/
+		p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+		int compx = width()/2;
+		int compy = height()/2;
+		p.translate(compx+5, compy+5);
+		p.rotate(-m_Heading*RAD2DEG);
+		p.drawImage(-m_ScaledCompassShadow.width()/2,-m_ScaledCompassShadow.height()/2, m_ScaledCompassShadow);
+		p.setTransform(QTransform());	// Reset to identity matrix.
+		p.translate(compx, compy);
+		p.rotate(-m_Heading*RAD2DEG);
+		p.drawImage(-m_ScaledCompass.width()/2,-m_ScaledCompass.height()/2, m_ScaledCompass);
+		p.setWorldMatrixEnabled(false);
+	}
 
 	p.end();
 	

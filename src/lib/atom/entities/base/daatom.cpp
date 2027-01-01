@@ -397,8 +397,9 @@ bool DaAtom::Refresh(DaAtom* pAtom, AuAtomRenderInfo* ari)
 		// The source atom has some nu audio/visual effects for me.
 		if(!m_Effects)
 			m_Effects = new AuEffectArray;
-		if(m_Effects->AddNewer(*pAtom->m_Effects, m_tmEffectsChange))
-			m_tmEffectsChange.Set();
+		AuTime newestStart;
+		if(m_Effects->AddNewer(*pAtom->m_Effects, m_tmEffectsChange, &newestStart) && !newestStart.IsNull())
+			m_tmEffectsChange = newestStart.AddMSecs(1);
 	}
 	m_EffectsLock.unlock();
 	pAtom->m_EffectsLock.unlock();
