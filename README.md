@@ -1,8 +1,8 @@
-# OpenShores Classic
+# ClassicShores
 
-Pick any star in the night sky and fly to it. Build cities, design your own starships deck by deck, and walk aboard.
+_Pick any star in the night sky and fly to it. Build cities, design your own starships deck by deck, and walk aboard._
 
-OpenShores Classic is a nostalgic fork of a community volunteer project continuing development of **Shores of Hazeron**, with the goal of keeping the game alive and free to play. This repository is dedicated to recreating a classic experience of the game, defined as 2016 and previously, with improvements to remove bugs that existed during that period.
+**ClassicShores** is a nostalgic fork of a community volunteer project continuing development of **Shores of Hazeron**, with the goal of keeping the game alive and free to play. This repository is dedicated to recreating a classic experience of the game, defined as 2016 and previously, with improvements to remove bugs that existed during that period.
 
 Please also check out the main OpenShores server [here!](https://github.com/Open-Shores/OpenShoresMain)
 
@@ -10,12 +10,11 @@ The original game was created by **David (“Haxus”) Hoeft**. Haxus' passion f
 
 Support Haxus by purchasing [Hazeron Starship on Steam](https://store.steampowered.com/app/2239520/Hazeron_Starship/), the official single-player version of the game.
 
-Shores of Hazeron is copyright © 2026 **Hazeron Freehold LLC**. See [LICENSE](LICENSE) for usage and distribution terms. You can find the original source repository provided by David [here](https://github.com/Hazeron-Freehold-LLC/Shores-of-Hazeron).
-
+Shores of Hazeron is copyright © 2027 **Hazeron Freehold LLC**. See [LICENSE](LICENSE) for usage and distribution terms. You can find the original source repository provided by David [here](https://github.com/Hazeron-Freehold-LLC/Shores-of-Hazeron).
 
 Original project notes: [README-legacy.md](README-legacy.md).
 
-## Requirements
+## Development Requirements
 
 - Docker Engine
 - Optional: Docker Desktop's WSL2 engine
