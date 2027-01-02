@@ -2,7 +2,7 @@
 
 _Pick any star in the night sky and fly to it. Build cities, design your own starships deck by deck, and walk aboard._
 
-**ClassicShores** is a nostalgic fork of a community volunteer project continuing development of **Shores of Hazeron**, with the goal of keeping the game alive and free to play. This repository is dedicated to recreating a classic experience of the game, defined as 2016 and previously, with improvements to remove bugs that existed during that period.
+**ClassicShores** is a nostalgic fork of OpenShores, and a community project continuing development of **Shores of Hazeron**, with the goal of keeping the game alive and free to play. This repository is dedicated to recreating a classic experience of the game, defined as 2016 and previously, with improvements to remove bugs that existed during that period.
 
 Please also check out the main OpenShores server [here!](https://github.com/Open-Shores/OpenShoresMain)
 
