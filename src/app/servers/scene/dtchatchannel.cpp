@@ -421,6 +421,7 @@ void DtChatChannel::run()
 		emit error(tcpSocket.error());
 		return;
 	}
+	tcpSocket.setSocketOption(QAbstractSocket::LowDelayOption, 1);
 
 	m_tmConnect.Set();
 	//qDebug("DtChatChannel::run - Connection established.");

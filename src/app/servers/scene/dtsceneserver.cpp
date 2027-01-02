@@ -570,6 +570,7 @@ void DtSceneServer::run()
 		emit error(tcpSocket.error());
 		return;
 	}
+	tcpSocket.setSocketOption(QAbstractSocket::LowDelayOption, 1);
 	static const quint32 c_MaxScenePacketSize = 2 * 1024 * 1024;
 	tcpSocket.setReadBufferSize(c_MaxScenePacketSize + 4);
 
@@ -586,31 +587,27 @@ void DtSceneServer::run()
 	AuElapsedTimer syncTimer;
 	syncTimer.start();
 
-	// Login check interval must be longer than the cache decay time in the login server.
-	const int loginCheckInterval = 20 * 60;	// seconds between login checks
-	while(tcpSocket.state() == QAbstractSocket::ConnectedState && !tcpSocket.waitForDisconnected(10))
-	{
-		// Still connected so check to see if we have anything to send.
+	auto flushTx = [&]() {
 		m_muTxBuffer.lock();
-		if(!m_TxBuffer.isEmpty())
+		const bool hasData = !m_TxBuffer.isEmpty();
+		if(hasData && tcpSocket.state() == QAbstractSocket::ConnectedState)
 		{
-			// There is data to be sent.
-			// It is already formatted into packets with block sizes.
-			if(tcpSocket.state() == QAbstractSocket::ConnectedState)
-			{
-				int written = tcpSocket.write(m_TxBuffer);
-				m_BytesTx += written;
-				m_TxBuffer.clear();
-
-				// Sometimes we must flush the output stream.
-				if(m_TxBufferFlush)
-				{
-					tcpSocket.flush();
-					m_TxBufferFlush = false;
-				}
-			}
+			int written = tcpSocket.write(m_TxBuffer);
+			m_BytesTx += written;
+			m_TxBuffer.clear();
+			m_TxBufferFlush = false;
 		}
 		m_muTxBuffer.unlock();
+		if(hasData && tcpSocket.state() == QAbstractSocket::ConnectedState)
+			tcpSocket.flush();
+	};
+
+	// Login check interval must be longer than the cache decay time in the login server.
+	const int loginCheckInterval = 20 * 60;	// seconds between login checks
+	while(tcpSocket.state() == QAbstractSocket::ConnectedState)
+	{
+		// Still connected so check to see if we have anything to send.
+		flushTx();
 		if(tcpSocket.state() != QAbstractSocket::ConnectedState)
 			break;
 
@@ -713,6 +710,14 @@ void DtSceneServer::run()
 			if(timeToSync && !m_idUnit.IsNull() && g_Au.IsSceneWorker())
 				IdleClient();
 		}
+
+		// Flush any packets queued during RxData/SyncClient/Defer immediately instead of sleeping first.
+		flushTx();
+		if(tcpSocket.state() != QAbstractSocket::ConnectedState)
+			break;
+
+		// Sleep up to 10ms while idle, waking immediately when client TCP bytes arrive or the peer disconnects.
+		tcpSocket.waitForReadyRead(10);
 	}
 
 	//qDebug("DtSceneServer::run - Player %d disconnected.", m_idPlayer);
@@ -2093,7 +2098,12 @@ void DtSceneServer::SyncClient()
 	m_isUnitNewbie = pSceneAtom->Is(emperorId) && pSceneAtom->IsNewbieEmperor();
 
 	// We wait until now to ret for this reason so we can set the on line time on the scene atom.
-	if(syncCount - syncLastCount >= 2)
+	// Scale the in-flight sync window to the client's RTT so higher-latency links can sustain
+	// smooth 30 Hz syncs instead of stalling in stop-and-go bursts, while still capping backlogs.
+	const quint32 nominalSyncTime = 1000 / 30;
+	const quint32 rttMs = qMax<quint32>(SyncAveragePing(), SyncLastPing()) * 2;
+	const quint32 maxInFlight = qBound<quint32>(4, (rttMs + 60) / nominalSyncTime + 2, 16);
+	if(syncCount >= syncLastCount && (syncCount - syncLastCount) >= maxInFlight)
 	{
 		// Client has fallen behind sending sync complete's.
 		g_Au.UnlockEtheriumDelete();

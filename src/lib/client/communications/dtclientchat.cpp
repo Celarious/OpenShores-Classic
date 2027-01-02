@@ -70,6 +70,7 @@ void DtClientChat::run()
 		//qWarning("DtClientChat::run - tcp connection attempt failed");
 		return;
 	}
+	tcpSocket.setSocketOption(QAbstractSocket::LowDelayOption, 1);
 	m_isConnected = true;
 	emit Connected();
 	//qDebug("DtClientChat::run - connected to %s:%d", (const char*)g_Au.SceneServer().toAscii(), g_Au.ScenePort());
@@ -178,6 +179,7 @@ void DtClientChat::TxData(QTcpSocket& tcpSocket)
 	int written = auApp->TransmitChatBuffer(tcpSocket, this);
 	if(written)
 	{
+		tcpSocket.flush();
 		m_BytesTx += written;
 		m_LastComm.restart();
 	}

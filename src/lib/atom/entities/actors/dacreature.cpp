@@ -3551,11 +3551,19 @@ void DaCreature::SetupCamera(AuMatrix4x4& tCamera, double& rNearClip, double& rF
 		const AuPoint forward = tCamera.ProjectVector(0, 0, -1);
 		const double aspect = ari.glw ? AuGLEffects::WindowAspectRatio(ari.glw->rect()) : 1.;
 		const double fovy = AuGLEffects::WindowFieldOfViewY(aspect, g_Au.FieldOfViewY());
-		const double edgeSlope = tan(fovy / 2.) / aspect;
-		for(double slope : {0., -edgeSlope, edgeSlope})
+		const double ySlope = tan(fovy / 2.);
+		const double xSlope = ySlope / aspect;
+		const double rays[][2] = {
+			{0., 0.},
+			{-xSlope, 0.},
+			{xSlope, 0.},
+			{0., -ySlope},
+			{0., ySlope},
+		};
+		for(const auto& ray : rays)
 		{
 			const double depth = rNearClip + clearance;
-			const AuPoint end = tCamera.Project(slope * depth, 0, -depth);
+			const AuPoint end = tCamera.Project(ray[0] * depth, ray[1] * depth, -depth);
 			AuPoint hit;
 			unsigned int part = 0;
 			bool shield = false;

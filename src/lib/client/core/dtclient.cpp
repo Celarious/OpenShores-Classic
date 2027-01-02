@@ -203,17 +203,22 @@ void DtClient::run()
 	{
 		while(Alive() && tcpSocket.state() != QAbstractSocket::UnconnectedState)
 		{
-			if(!tcpSocket.waitForDisconnected(10))
-			{
-				// Send anything that's ready to go.
+			// Send anything that's ready to go.
+			TxData(tcpSocket);
+
+			// Pull in any data that is waiting for us.
+			// Note: If we wait for the signal, it appears to come from the gui
+			// thread, which causes us grief. It's better for us to get the data
+			// when it's there.
+			RxData(tcpSocket);
+
+			// Flush replies queued during RxData (such as P_SyncComplete) immediately.
+			if(Alive() && tcpSocket.state() == QAbstractSocket::ConnectedState)
 				TxData(tcpSocket);
 
-				// Pull in any data that is waiting for us.
-				// Note: If we wait for the signal, it appears to come from the gui
-				// thread, which causes us grief. It's better for us to get the data
-				// when it's there.
-				RxData(tcpSocket);
-			}
+			// Sleep up to 10ms while idle, waking immediately when server bytes arrive or the peer disconnects.
+			if(Alive() && tcpSocket.state() != QAbstractSocket::UnconnectedState)
+				tcpSocket.waitForReadyRead(10);
 		}
 
 		if(!Alive() || !gp_AuGlobal)
@@ -342,6 +347,7 @@ void DtClient::RxData(QTcpSocket& tcpSocket)
 
 void DtClient::SendGenerationCapability(QTcpSocket& tcpSocket)
 {
+	tcpSocket.setSocketOption(QAbstractSocket::LowDelayOption, 1);
 	AuGameGenerationIdentity capability = AuLegacyGenerationCapability();
 	m_CachedLegacyIdentity = AuGameGenerationIdentity();
 	m_CachedLegacyCatalogue.clear();
@@ -359,6 +365,7 @@ void DtClient::SendGenerationCapability(QTcpSocket& tcpSocket)
 	AuWriteGameGenerationIdentity(out, capability);
 	m_BytesTx += AuUtil::WritePacketSize(tcpSocket, bytes.size());
 	m_BytesTx += tcpSocket.write(bytes);
+	tcpSocket.flush();
 	m_LastComm.restart();
 }
 
@@ -419,6 +426,7 @@ void DtClient::TxData(QTcpSocket& tcpSocket)
 	int written = auApp->TransmitSceneBuffer(tcpSocket);
 	if(written)
 	{
+		tcpSocket.flush();
 		m_BytesTx += written;
 		m_LastComm.restart();
 	}
@@ -432,6 +440,7 @@ void DtClient::TxData(QTcpSocket& tcpSocket)
 		out << (quint8)DtSceneServerPacket::PL_KeepAlive;
 		int written = AuUtil::WritePacketSize(tcpSocket, ba.size());
 		written += tcpSocket.write(ba);
+		tcpSocket.flush();
 		m_BytesTx += written;
 		m_LastComm.restart();
 		if(g_Au.m_LogMessages & LOG_ConnectDisconnect)
