@@ -14,6 +14,9 @@ Shores of Hazeron is copyright © 2027 **Hazeron Freehold LLC**. See [LICENSE](L
 
 Original project notes: [README-legacy.md](README-legacy.md).
 
+## How to play
+If you just want to play on the official ClassicShores server, simply register an account [here](https://classicshores.com/register) then install ClassicShores using the [community launcher](https://github.com/Norway174/OpenShores-Launcher/releases/latest).
+
 ## Development Requirements
 
 - Docker Engine
